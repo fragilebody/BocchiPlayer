@@ -80,4 +80,5 @@ jobs:
           gh release upload "$RELEASE_TAG" \
             "${{ steps.build.outputs.dmg }}" \
             "${{ steps.build.outputs.sha }}" \
+            --repo "${{ github.repository }}" \
             --clobber
