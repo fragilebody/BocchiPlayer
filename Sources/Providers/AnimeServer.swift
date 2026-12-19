@@ -1,0 +1,430 @@
+//
+//  AnimeServer.swift
+//  BocchiPlayer
+//
+//  BocchiPlayer's `MediaServer`: AniList says what there is to watch and remembers what was
+//  watched; the video comes from BitTorrent (`SourceResolver`). KitaCore's player, detail page and
+//  play queue only see this. Resume points stay on this Mac (`WatchHistory`).
+//
+
+import Foundation
+import os
+import KitaCore
+import TorrentKit
+
+nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
+    let kind: ServerKind = .anilist
+
+    private let catalog: AnimeCatalog
+    private let history: WatchHistory
+    private let torrents: TorrentService
+    private let lock = NSLock()
+    private var session: ServerSession?
+
+    init(catalog: AnimeCatalog = .shared, history: WatchHistory = .shared, torrents: TorrentService = .shared) {
+        self.catalog = catalog
+        self.history = history
+        self.torrents = torrents
+    }
+
+    /// Signed in to nothing: browsing works, lists and progress stay on this Mac.
+    static let guestSession = ServerSession(kind: .anilist, serverURL: BocchiConstants.AniList.site,
+                                            userId: BocchiConstants.guestUserID, userName: "Guest")
+
+    var isGuest: Bool { lock.withLock { session?.userId ?? BocchiConstants.guestUserID } == BocchiConstants.guestUserID }
+
+    private var language: TitleLanguage { BocchiSettings.titleLanguage }
+
+    // MARK: - Authenticating
+
+    func signIn(serverURL: URL, username: String, password: String) async throws -> (session: ServerSession, token: String) {
+        // AniList signs in through the browser (`AniListAuth`), never with a password.
+        throw AnimeServerError.passwordSignInUnsupported
+    }
+
+    func restore(session: ServerSession, token: String) {
+        lock.withLock { self.session = session }
+        let isGuest = session.userId == BocchiConstants.guestUserID
+        catalog.client.token = isGuest ? nil : token
+        guard !isGuest, let id = Int(session.userId) else {
+            catalog.viewer = nil
+            return
+        }
+        catalog.viewer = ALViewer(id: id, name: session.userName)
+        // The avatar and preferences come with the full answer.
+        Task { [catalog] in
+            if let viewer = try? await catalog.client.viewer(), viewer.id == id { catalog.viewer = viewer }
+        }
+    }
+
+    func signOut() {
+        lock.withLock { session = nil }
+        catalog.client.token = nil
+        catalog.forgetAccount()
+    }
+
+    func isReachable(timeout: TimeInterval) async -> Bool {
+        var request = URLRequest(url: BocchiConstants.AniList.graphQL, timeoutInterval: timeout)
+        request.httpMethod = "HEAD"
+        do {
+            _ = try await URLSession.shared.data(for: request)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - Browsing
+
+    /// The user's lists, as libraries.
+    func libraries() async throws -> [MediaLibrary] {
+        guard !isGuest else { return [] }
+        return ALListStatus.allCases.map { MediaLibrary(id: "list:\($0.rawValue)", name: $0.label, kind: .shows) }
+    }
+
+    func items(_ query: ItemQuery, start: Int, limit: Int) async throws -> ItemPage {
+        var media: [ALMedia]
+        if let parent = query.parentId, parent.hasPrefix("list:"),
+           let status = ALListStatus(rawValue: String(parent.dropFirst(5))) {
+            media = try await catalog.lists()[status] ?? []
+        } else {
+            var search = ALSearch(search: query.searchTerm, sort: query.searchTerm == nil ? ["TRENDING_DESC"] : ["SEARCH_MATCH"])
+            if !BocchiSettings.showAdult { search.isAdult = false }
+            if query.favoritesOnly { search.onList = true }
+            let page = start / max(limit, 1) + 1
+            media = try await catalog.search(search, page: page, perPage: min(limit, 50)).media
+            let items = media.map { AniListMapper.item($0, language: language, history: history.snapshot) }
+            return ItemPage(items: items, totalCount: start + items.count + (items.count == limit ? limit : 0))
+        }
+        if query.kinds == [.movie] { media = media.filter(\.isMovie) }
+        let all = media.map { AniListMapper.item($0, language: language, history: history.snapshot) }
+        let page = Array(all.dropFirst(start).prefix(limit))
+        return ItemPage(items: page, totalCount: all.count)
+    }
+
+    /// Episodes started here and not finished, newest first.
+    func continueWatching(limit: Int) async throws -> [MediaItem] {
+        var candidates: [(ALMedia, Int)] = []
+        for (id, _) in history.inProgress(limit: limit * 2) {
+            guard let parsed = AnimeID(id), let episode = parsed.episode else { continue }
+            guard let media = await knownMedia(parsed.mediaId) else { continue }
+            candidates.append((media, episode))
+        }
+        let items = await episodeItems(candidates)
+        return Array(items.compactMap { $0 }.filter { !$0.isPlayed }.prefix(limit))
+    }
+
+    /// The next episode of each show being watched: from the AniList list when signed in, else from
+    /// what was watched here.
+    func nextUp(limit: Int) async throws -> [MediaItem] {
+        var candidates: [(ALMedia, Int)] = []
+        if !isGuest {
+            let lists = try await catalog.lists()
+            for media in (lists[.current] ?? []) + (lists[.repeating] ?? []) {
+                let next = (media.mediaListEntry?.progress ?? 0) + 1
+                if next <= media.playableEpisodeCount { candidates.append((media, next)) }
+            }
+        } else {
+            for recent in history.recentAnime(limit: limit * 2) {
+                guard let media = await knownMedia(recent.mediaId), let episode = AnimeID(recent.episodeId)?.episode else { continue }
+                let next = recent.entry.isPlayed ? episode + 1 : episode
+                if next <= media.playableEpisodeCount { candidates.append((media, next)) }
+            }
+        }
+        return await episodeItems(Array(candidates.prefix(limit))).compactMap { $0 }
+    }
+
+    /// The episodes as their show's page has them: with TMDB's (else ani.zip's) picture and title for
+    /// each, where they have them, rather than the show's banner and "Episode 9". In order; nil where
+    /// an episode isn't out.
+    ///
+    /// What is kept comes at once when it has the episode. An episode that came out since its show's
+    /// data was kept waits a little for ani.zip and TMDB; when they take longer, the row shows it
+    /// generic and `episodeDataChanged` is posted once they have answered, so Home asks again.
+    private func episodeItems(_ episodes: [(ALMedia, Int)]) async -> [MediaItem?] {
+        let snapshot = history.snapshot
+        let language = language
+        let aniZip = catalog.aniZip
+        return await withTaskGroup(of: (Int, MediaItem?).self) { group in
+            for (index, (media, number)) in episodes.enumerated() {
+                group.addTask {
+                    let build: @Sendable (AniZipData?, TMDBDetails?) -> MediaItem? = { zip, tmdb in
+                        AniListMapper.episodes(media, zip: zip, tmdb: tmdb, language: language, history: snapshot)
+                            .first { $0.episodeNumber == number }
+                    }
+                    let kept = aniZip.kept(anilistId: media.id)
+                    // Detached, so a fetch the row stops waiting for still finishes and is kept.
+                    let zipWork = Task.detached(priority: .userInitiated) {
+                        await aniZip.data(anilistId: media.id, malId: media.idMal, needing: number)
+                    }
+                    let tmdbWork = Task.detached(priority: .userInitiated) {
+                        await TMDBMetadata.details(for: media, mappings: kept?.mappings, needing: number)
+                    }
+                    async let tmdbAnswer = Self.result(of: tmdbWork, within: BocchiConstants.TMDB.wait)
+                    // A kept copy with the episode is used at once (`zipWork` refreshes it when old).
+                    let zipAnswer: AniZipData?? = kept?.episode(number)?.bestTitle != nil
+                        ? .some(kept)
+                        : await Self.result(of: zipWork, within: BocchiConstants.Cache.homeEpisodeDataWait)
+                    let tmdb = await tmdbAnswer
+                    let item = build(zipAnswer ?? kept, tmdb ?? nil)
+                    if let item, zipAnswer == nil || tmdb == nil {
+                        Task.detached(priority: .utility) {
+                            let late = build(await zipWork.value ?? kept, await tmdbWork.value)
+                            guard let late, late.title != item.title || late.artwork[.thumb] != item.artwork[.thumb] else { return }
+                            await MainActor.run { NotificationCenter.default.post(name: .episodeDataChanged, object: media.id) }
+                        }
+                    }
+                    return (index, item)
+                }
+            }
+            var items = [MediaItem?](repeating: nil, count: episodes.count)
+            for await (index, item) in group { items[index] = item }
+            return items
+        }
+    }
+
+    /// `work`'s answer if it comes within `limit`, else nil. The work goes on either way.
+    private static func result<T: Sendable>(of work: Task<T, Never>, within limit: Duration) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await work.value }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// What is airing now, most talked about first.
+    func latest(limit: Int) async throws -> [MediaItem] {
+        var search = ALSearch(sort: ["TRENDING_DESC"], statuses: ["RELEASING"])
+        if !BocchiSettings.showAdult { search.isAdult = false }
+        return try await catalog.search(search, perPage: min(limit, 50)).media
+            .map { AniListMapper.item($0, language: language, history: history.snapshot) }
+    }
+
+    /// AniList has no seasons: each season is an entry of its own, linked as sequel and prequel.
+    func seasons(seriesId: String) async throws -> [MediaItem] { [] }
+
+    func episodes(seriesId: String, seasonId: String?) async throws -> [MediaItem] {
+        guard let id = AnimeID(seriesId)?.mediaId else { throw AnimeServerError.notFound }
+        let media = try await catalog.media(id)
+        // The newest episode out: ani.zip and TMDB are asked again sooner while they have nothing for it.
+        let latest = media.playableEpisodeCount > 0 ? media.playableEpisodeCount : nil
+        async let zip = catalog.aniZip.data(anilistId: media.id, malId: media.idMal, needing: latest)
+        async let tmdb = TMDBMetadata.details(for: media, mappings: catalog.aniZip.kept(anilistId: media.id)?.mappings,
+                                              needing: latest, waitingAtMost: BocchiConstants.TMDB.wait)
+        return AniListMapper.episodes(media, zip: await zip, tmdb: await tmdb, language: language, history: history.snapshot)
+    }
+
+    func item(id: String) async throws -> MediaItem {
+        if let direct = DirectTorrentID(id) { return direct.item }
+        #if DEBUG
+        if let path = Self.debugFilePath(id) { return Self.debugFileItem(path: path) }
+        #endif
+        guard let parsed = AnimeID(id) else { throw AnimeServerError.notFound }
+        switch parsed {
+        case .media(let mediaId):
+            let media = try await catalog.media(mediaId)
+            // ani.zip's TV ids, for skip segments, from the copy kept when the episodes were listed
+            // (playing always lists them first); an anime page doesn't wait for ani.zip.
+            let mappings = catalog.aniZip.kept(anilistId: media.id)?.mappings
+            let tmdb = await TMDBMetadata.details(for: media, mappings: mappings, waitingAtMost: BocchiConstants.TMDB.wait)
+            return AniListMapper.item(media, language: language, history: history.snapshot, mappings: mappings, tmdb: tmdb)
+        case .episode:
+            let episodes = try await episodes(seriesId: AnimeID.media(parsed.mediaId).string, seasonId: nil)
+            guard let episode = episodes.first(where: { $0.id == id }) else { throw AnimeServerError.notFound }
+            return episode
+        }
+    }
+
+    /// Watched episodes move the AniList entry forward (never back, unless marked unwatched).
+    func setPlayed(_ played: Bool, itemId: String) async throws {
+        guard let parsed = AnimeID(itemId) else { return }
+        let media = try await catalog.media(parsed.mediaId, maxAge: 60)
+        switch parsed {
+        case .episode(_, let episode):
+            history.setPlayed(played, itemId)
+            if played { Task { @MainActor in ReleaseWatcher.shared.watched(itemId) } }
+            guard !isGuest else { return }
+            let change = played ? ListProgress.afterWatching(episode: episode, of: media)
+                                : ListProgress.afterUnwatching(episode: episode, of: media)
+            if let change { try await catalog.save(change, mediaId: media.id) }
+        case .media:
+            if media.isMovie { history.setPlayed(played, AnimeID.episode(media.id, 1).string) }
+            guard !isGuest else { return }
+            let change = played
+                ? AniListClient.EntryChange(status: .completed, progress: media.episodes ?? media.playableEpisodeCount,
+                                            completedAt: .from(Date()))
+                : AniListClient.EntryChange(status: .planning, progress: 0)
+            try await catalog.save(change, mediaId: media.id)
+        }
+    }
+
+    func setFavorite(_ favorite: Bool, itemId: String) async throws {
+        guard !isGuest, let parsed = AnimeID(itemId) else { return }
+        try await catalog.setFavourite(favorite, mediaId: parsed.mediaId)
+    }
+
+    /// From memory or disk, else AniList.
+    private func knownMedia(_ id: Int) async -> ALMedia? {
+        if let cached = catalog.cached(id) { return cached }
+        return try? await catalog.media(id)
+    }
+
+    // MARK: - Artwork
+
+    func artworkURL(for item: MediaItem, kind: ArtworkKind, pixelWidth: Int) -> URL? {
+        let token: String?
+        switch kind {
+        case .logo: token = item.artwork[.logo]
+        case .thumb: token = item.artwork[.thumb] ?? item.artwork[.backdrop] ?? item.artwork[.poster]
+        case .backdrop: token = item.artwork[.backdrop] ?? item.artwork[.thumb]
+        case .poster: token = item.artwork[.poster]
+        }
+        return token.flatMap { Self.imageURL($0, pixelWidth: pixelWidth) }
+    }
+
+    func personImageURL(for person: MediaPerson, pixelWidth: Int) -> URL? {
+        person.imageToken.flatMap { Self.imageURL($0, pixelWidth: pixelWidth) }
+    }
+
+    /// AniList's and ani.zip's pictures are URLs; TMDB's are "tmdb:" tokens sized when asked for.
+    private static func imageURL(_ token: String, pixelWidth: Int) -> URL? {
+        TMDBImage.url(token: token, pixelWidth: pixelWidth) ?? URL(string: token)
+    }
+
+    func userAvatarURL(pixelWidth: Int) -> URL? {
+        (catalog.viewer?.avatar?.large ?? catalog.viewer?.avatar?.medium).flatMap(URL.init(string:))
+    }
+
+    func trickplaySheetRequest(for item: MediaItem, manifest: TrickplayManifest, sheet: Int) -> URLRequest? { nil }
+
+    // MARK: - Playback
+
+    func playbackSource(for item: MediaItem, request: PlaybackRequest) async throws -> PlaybackSource {
+        #if DEBUG
+        if let path = Self.debugFilePath(item.id) {
+            return PlaybackSource(url: URL(fileURLWithPath: path), method: .directPlay, sourceId: item.id)
+        }
+        #endif
+        if let direct = DirectTorrentID(item.id) {
+            let handle = try await torrents.open(direct.source)
+            let videos = TorrentService.videoFiles(in: handle.files)
+            let file = direct.fileIndex.flatMap { index in handle.files.first { $0.index == index } } ?? videos.first
+            guard let file else { throw AnimeServerError.noVideoInTorrent }
+            // A torrent kept on disk goes on downloading its other files while one plays.
+            let kept = await MainActor.run { TorrentLibrary.shared.isKept(handle.infoHash) }
+            return try torrents.playbackSource(for: handle, file: file, downloadOthers: kept)
+        }
+        guard let parsed = AnimeID(item.id) else { throw AnimeServerError.notFound }
+        let media = try await catalog.media(parsed.mediaId)
+        let episode = parsed.episode ?? 1
+        return try await SourceResolver.resolve(media: media, episode: episode)
+    }
+
+    func reportStart(_ report: PlaybackReport) async {}
+
+    func reportProgress(_ report: PlaybackReport) async {
+        await record(report, saveWithin: BocchiConstants.Playback.historySaveInterval)
+    }
+
+    func reportStopped(_ report: PlaybackReport) async throws {
+        await record(report, saveWithin: 0)
+    }
+
+    /// The stop report only keeps the resume point here: AniList's progress moves on through `setPlayed`.
+    var marksPlayedFromStopReport: Bool { false }
+
+    /// Keeps the resume point. A movie's is kept under its one episode.
+    private func record(_ report: PlaybackReport, saveWithin: TimeInterval) async {
+        guard let parsed = AnimeID(report.itemId) else { return }
+        let id = parsed.episode == nil ? AnimeID.episode(parsed.mediaId, 1).string : parsed.string
+        let duration = await MainActor.run { AetherPlayer.shared.duration }
+        history.record(id, position: report.positionSeconds, duration: duration, saveWithin: saveWithin)
+    }
+
+    // MARK: - Downloading
+
+    func downloadPlan(for item: MediaItem, quality: DownloadQuality, audioLanguage: String?) async throws -> DownloadPlan {
+        // Torrents are kept on disk by the torrent manager, not as HTTP downloads.
+        throw DownloadError.notDownloadable
+    }
+
+    func cancelTranscode(sessionId: String) async {}
+}
+
+nonisolated enum AnimeServerError: LocalizedError, Equatable {
+    case passwordSignInUnsupported
+    case notFound
+    case noVideoInTorrent
+
+    var errorDescription: String? {
+        switch self {
+        case .passwordSignInUnsupported: return "Sign in to AniList in the browser."
+        case .notFound: return "That anime could not be found."
+        case .noVideoInTorrent: return "The torrent has no video file."
+        }
+    }
+}
+
+#if DEBUG
+extension AnimeServer {
+    /// Development: a local video played as is (`file|<path>`), for measuring the player without
+    /// the torrent engine (`BOCCHI_PLAY_FILE`).
+    nonisolated static func debugFilePath(_ id: String) -> String? {
+        id.hasPrefix("file|") ? String(id.dropFirst(5)) : nil
+    }
+
+    nonisolated static func debugFileItem(path: String) -> MediaItem {
+        MediaItem(id: "file|" + path, title: (path as NSString).lastPathComponent, kind: .movie)
+    }
+}
+#endif
+
+/// A torrent opened directly (a magnet link, a .torrent file), not through an anime's page:
+/// `bt|<file index>|<magnet>`.
+nonisolated struct DirectTorrentID: Equatable {
+    var magnet: String
+    var fileIndex: Int?
+    var title: String
+
+    init(magnet: String, fileIndex: Int? = nil, title: String? = nil) {
+        self.magnet = magnet
+        self.fileIndex = fileIndex
+        self.title = title ?? Self.displayName(ofMagnet: magnet) ?? "Torrent"
+    }
+
+    init?(_ id: String) {
+        let parts = id.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, parts[0] == "bt" else { return nil }
+        self.init(magnet: parts[2], fileIndex: Int(parts[1]))
+    }
+
+    var id: String { "bt|\(fileIndex.map(String.init) ?? "")|\(magnet)" }
+
+    var source: TorrentSource { .magnet(magnet) }
+
+    var item: MediaItem {
+        MediaItem(id: id, title: title, kind: .movie)
+    }
+
+    /// The magnet's `dn` (display name).
+    static func displayName(ofMagnet magnet: String) -> String? {
+        URLComponents(string: magnet)?.queryItems?.first { $0.name == "dn" }?.value
+    }
+}
+
+extension AppState {
+    /// Whether the account in use is the guest. Not the saved session: while a saved account's
+    /// token can't be read, a guest stands in for the launch and the saved account is kept.
+    var isBrowsingAsGuest: Bool { Self.isGuest(server) }
+
+    /// The server is usually KitaCore's offline layer around the `AnimeServer`; look through it.
+    nonisolated static func isGuest(_ server: (any MediaServer)?) -> Bool {
+        let base = (server as? CachingMediaServer)?.base ?? server
+        return (base as? AnimeServer)?.isGuest ?? true
+    }
+}

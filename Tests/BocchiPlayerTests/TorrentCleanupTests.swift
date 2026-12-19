@@ -1,0 +1,43 @@
+//
+//  TorrentCleanupTests.swift
+//  BocchiPlayerTests
+//
+//  The launch sweep of the download folder: what torrents own is kept, the rest is found.
+//
+
+import Foundation
+import Testing
+@testable import BocchiPlayer
+
+@Suite struct TorrentCleanupTests {
+    @Test func namesComeFromEachFilesTopFolderAndThePartFile() {
+        let names = TorrentManager.claimedNames([
+            ("abc", ["[Group] Show - 01.mkv"]),
+            ("def", ["[Group] Show (Batch)/Show - 01.mkv", "[Group] Show (Batch)/Extras/NCOP.mkv"]),
+        ])
+        #expect(names == [".abc.parts", "[Group] Show - 01.mkv", ".def.parts", "[Group] Show (Batch)"])
+    }
+
+    @Test func onlyUnclaimedItemsAreOrphans() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sweep-\(UUID().uuidString)")
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder.appendingPathComponent("Kept Batch"), withIntermediateDirectories: true)
+        for name in ["kept.mkv", "left.mkv", ".abc.parts", ".old.parts", ".DS_Store"] {
+            try Data("x".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        try fm.createDirectory(at: folder.appendingPathComponent("Left Batch"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+
+        let orphans = TorrentManager.orphans(in: folder, claimed: ["kept.mkv", "Kept Batch", ".abc.parts"])
+        #expect(Set(orphans.map(\.lastPathComponent)) == ["left.mkv", ".old.parts", "Left Batch"])
+    }
+
+    /// A torrent comes back where its files are, even after Settings moved new downloads elsewhere.
+    @Test func resumeDataKeepsItsFolder() {
+        let path = "/Volumes/Anime/Torrents"
+        let data = Data("d11:file-formati1e9:save_path\(path.utf8.count):\(path)e".utf8)
+        #expect(TorrentManager.savePath(inResumeData: data)?.path == path)
+        #expect(TorrentManager.savePath(inResumeData: Data("d11:file-formati1ee".utf8)) == nil)
+        #expect(TorrentManager.savePath(inResumeData: Data("junk".utf8)) == nil)
+    }
+}

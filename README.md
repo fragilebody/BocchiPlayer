@@ -1,0 +1,47 @@
+# BocchiPlayer
+
+A native macOS anime bittorrent video player written in Swift, SwiftUI, and Metal.
+
+![example screenshot](example.webp)
+
+## Features
+
+- AniList Integration: Browse trending, seasonal, and top anime, manage watchlists, sync episode progress automatically, or browse in guest mode with local watch history.
+- Instant BitTorrent Streaming: Streams episodes directly over BitTorrent via `libtorrent`.
+- Shiru Source Extensions: Uses Shiru extensions as sources for anime.
+- Native Playback & ASS Subtitles: Hardware-accelerated video decoding (with HDR support), Picture-in-Picture, and full styled ASS/SSA subtitle rendering (`libass`).
+- Real-Time 4K Upscaling on Apple Silicon:
+  - ArtCNN (Quality / Fast, with optional Denoise & Sharpen) — closer to the original image.
+  - Tomori — real-time Apple Neural Engine upscaler for sharper, cleaner 1080p→4K playback.
+- Skip Segments & Episode Metadata: Automatic intro/outro/recap skipping.
+
+## Requirements
+
+- Apple Silicon Mac (`arm64`)
+- macOS 15.0 (Sequoia) or later
+
+## Installation
+
+1. Download the latest `BocchiPlayer-<version>-arm64.dmg` from [Releases](../../releases).
+2. Open the `.dmg` and drag **BocchiPlayer** into `/Applications`.
+3. Because releases are ad-hoc signed (not notarized with a paid Apple Developer account), macOS Gatekeeper will block the first launch. Clear the quarantine attribute in Terminal:
+
+   ```bash
+   xattr -cr /Applications/BocchiPlayer.app
+   ```
+
+   Then open **BocchiPlayer** normally from Applications.
+
+## Credits
+
+- [AetherEngine](https://github.com/fragilebody/AetherEngine) - video player
+- [Shiru](https://github.com/RockinChaos/Shiru) - this app relies on extensions built for Shiru
+- [Anitomy](https://github.com/erengy/anitomy) - filename parsing
+- [libtorrent](https://github.com/arvidn/libtorrent) - bittorrent library
+- [libass](https://github.com/libass/libass) - ASS subs rendering
+- [SwiftAssRenderer](https://github.com/mihaiseremet/swift-ass-renderer) - libass swift library
+- [ArtCNN](https://github.com/Artoriuz/ArtCNN) - built-in upscaler
+
+## Disclaimer
+
+Made with Claude Opus 5.5 and Gemini 4 Neon. No sources for anime or any kind of media are provided in releases.

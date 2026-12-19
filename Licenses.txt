@@ -1,0 +1,119 @@
+BocchiPlayer — Third-Party Software Licenses & Notices
+=======================================================
+
+BocchiPlayer is licensed under the MIT License (see LICENSE).
+Prebuilt releases include or link the following open-source software:
+
+------------------------------------------------------------------------
+1. AetherEngine — GNU Lesser General Public License v3.0 (LGPL-3.0)
+   with Apple App Store / DRM Exception
+------------------------------------------------------------------------
+Copyright (C) 2026 Vincent Herbst
+Source: https://github.com/fragilebody/AetherEngine
+License: https://www.gnu.org/licenses/lgpl-3.0.txt
+
+AetherEngine is dynamically linked in BocchiPlayer.app/Contents/Frameworks/
+so recipients may replace or relink it under the terms of LGPL-3.0.
+
+------------------------------------------------------------------------
+2. FFmpeg (via FFmpegBuild) — GNU Lesser General Public License v2.1+
+------------------------------------------------------------------------
+Copyright (c) the FFmpeg developers
+Source: https://github.com/superuser404notfound/FFmpegBuild
+Upstream: https://ffmpeg.org
+License: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+
+Dynamically linked via AetherLib*.framework in Contents/Frameworks/.
+
+------------------------------------------------------------------------
+3. Anitomy — Mozilla Public License Version 2.0 (MPL-2.0)
+------------------------------------------------------------------------
+Copyright (c) Eren Okka (erengy/anitomy)
+Upstream: https://github.com/erengy/anitomy
+License: https://www.mozilla.org/en-US/MPL/2.0/
+
+Includes a macOS 15 compatibility patch in anitomy/detail/util.hpp
+(replacing floating-point std::from_chars with strtof_l). Source is
+available upon request under MPL-2.0.
+
+------------------------------------------------------------------------
+4. libtorrent-rasterbar 2.0.15 — BSD 3-Clause License
+------------------------------------------------------------------------
+Copyright (c) 2003-2025, Arvid Norberg
+Upstream: https://github.com/arvidn/libtorrent
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+  * Neither the name of the author nor the names of its contributors
+    may be used to endorse or promote products derived from this
+    software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.
+
+------------------------------------------------------------------------
+5. OpenSSL 3.x — Apache License 2.0
+------------------------------------------------------------------------
+Copyright (c) 1998-2025 The OpenSSL Project Authors
+Upstream: https://github.com/openssl/openssl
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+------------------------------------------------------------------------
+6. libass — ISC License
+------------------------------------------------------------------------
+Copyright (c) 2006-2025 libass contributors
+Upstream: https://github.com/libass/libass
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS.
+
+------------------------------------------------------------------------
+7. SwiftAssRenderer — MIT License
+------------------------------------------------------------------------
+Copyright (c) 2024 Mihai Seremet
+Upstream: https://github.com/mihaiseremet/swift-ass-renderer
+
+------------------------------------------------------------------------
+8. ArtCNN — MIT License
+------------------------------------------------------------------------
+Copyright (c) Artoriuz
+Upstream: https://github.com/Artoriuz/ArtCNN
+
+------------------------------------------------------------------------
+9. libdovi — MIT License
+------------------------------------------------------------------------
+Copyright (c) quietvoid
+Upstream: https://github.com/quietvoid/dovi_tool
+
+------------------------------------------------------------------------
+10. GRDB.swift — MIT License
+------------------------------------------------------------------------
+Copyright (c) 2015-2025 Gwendal Roue
+Upstream: https://github.com/groue/GRDB.swift
+
+------------------------------------------------------------------------
+11. libwebp — BSD 3-Clause License
+------------------------------------------------------------------------
+Copyright (c) 2010, Google Inc. All rights reserved.
+Packaging: https://github.com/SDWebImage/libwebp-Xcode
+
+------------------------------------------------------------------------
+12. combine-schedulers / swift-concurrency-extras / swift-issue-reporting
+    — MIT License
+------------------------------------------------------------------------
+Copyright (c) Point-Free, Inc.
+Upstream: https://github.com/pointfreeco

@@ -1,0 +1,358 @@
+//
+//  AniListModels.swift
+//  BocchiPlayer
+//
+//  AniList's GraphQL types, as much of them as BocchiPlayer asks for. Field names are AniList's.
+//
+
+import Foundation
+
+nonisolated struct ALTitle: Codable, Hashable, Sendable {
+    var romaji: String?
+    var english: String?
+    var native: String?
+    var userPreferred: String?
+
+    /// Every title it has, preferred first, without repeats.
+    var all: [String] {
+        var seen = Set<String>()
+        return [userPreferred, romaji, english, native].compactMap { $0 }.filter { seen.insert($0).inserted }
+    }
+}
+
+nonisolated struct ALFuzzyDate: Codable, Hashable, Sendable {
+    var year: Int?
+    var month: Int?
+    var day: Int?
+
+    var date: Date? {
+        guard let year else { return nil }
+        return DateComponents(calendar: Calendar(identifier: .gregorian), timeZone: .gmt,
+                              year: year, month: month ?? 1, day: day ?? 1).date
+    }
+
+    static func from(_ date: Date) -> ALFuzzyDate {
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return ALFuzzyDate(year: c.year, month: c.month, day: c.day)
+    }
+}
+
+nonisolated struct ALCoverImage: Codable, Hashable, Sendable {
+    var extraLarge: String?
+    var large: String?
+    var medium: String?
+    /// "#e4a15d"
+    var color: String?
+
+    var best: String? { extraLarge ?? large ?? medium }
+}
+
+nonisolated struct ALTag: Codable, Hashable, Sendable {
+    var name: String
+    var rank: Int?
+    var isGeneralSpoiler: Bool?
+    var isMediaSpoiler: Bool?
+}
+
+nonisolated struct ALNextAiring: Codable, Hashable, Sendable {
+    var episode: Int
+    var airingAt: Int?
+    var timeUntilAiring: Int?
+}
+
+nonisolated struct ALAiring: Codable, Hashable, Sendable {
+    var episode: Int
+    var airingAt: Int
+}
+
+nonisolated struct ALAiringConnection: Codable, Hashable, Sendable {
+    var nodes: [ALAiring]?
+}
+
+nonisolated struct ALTrailer: Codable, Hashable, Sendable {
+    var id: String?
+    var site: String?
+}
+
+nonisolated struct ALStreamingEpisode: Codable, Hashable, Sendable {
+    var title: String?
+    var thumbnail: String?
+}
+
+nonisolated enum ALListStatus: String, Codable, Hashable, Sendable, CaseIterable {
+    case current = "CURRENT"
+    case planning = "PLANNING"
+    case completed = "COMPLETED"
+    case dropped = "DROPPED"
+    case paused = "PAUSED"
+    case repeating = "REPEATING"
+
+    var label: String {
+        switch self {
+        case .current: return "Watching"
+        case .planning: return "Planning"
+        case .completed: return "Completed"
+        case .dropped: return "Dropped"
+        case .paused: return "Paused"
+        case .repeating: return "Rewatching"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .current: return "play.circle"
+        case .planning: return "bookmark"
+        case .completed: return "checkmark.circle"
+        case .dropped: return "xmark.circle"
+        case .paused: return "pause.circle"
+        case .repeating: return "arrow.clockwise.circle"
+        }
+    }
+}
+
+nonisolated struct ALListEntry: Codable, Hashable, Sendable {
+    var id: Int
+    var status: ALListStatus?
+    var progress: Int?
+    var `repeat`: Int?
+    /// 0–10 (POINT_10 format).
+    var score: Double?
+    var updatedAt: Int?
+    var startedAt: ALFuzzyDate?
+    var completedAt: ALFuzzyDate?
+}
+
+/// A related entry (sequel, prequel, side story…), with enough to show a card.
+nonisolated struct ALRelationEdge: Codable, Hashable, Sendable {
+    var relationType: String?
+    var node: ALMediaSummary
+}
+
+nonisolated struct ALRelations: Codable, Hashable, Sendable {
+    var edges: [ALRelationEdge]?
+}
+
+nonisolated struct ALMediaSummary: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var idMal: Int?
+    var type: String?
+    var format: String?
+    var status: String?
+    var episodes: Int?
+    var seasonYear: Int?
+    var isAdult: Bool?
+    var title: ALTitle?
+    var coverImage: ALCoverImage?
+    var startDate: ALFuzzyDate?
+    var endDate: ALFuzzyDate?
+    var averageScore: Int?
+}
+
+nonisolated struct ALStudios: Codable, Hashable, Sendable {
+    struct Studio: Codable, Hashable, Sendable { var name: String }
+    var nodes: [Studio]?
+}
+
+nonisolated struct ALRecommendations: Codable, Hashable, Sendable {
+    struct Node: Codable, Hashable, Sendable { var mediaRecommendation: ALMediaSummary? }
+    var nodes: [Node]?
+}
+
+nonisolated struct ALMedia: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var idMal: Int?
+    var title: ALTitle
+    var description: String?
+    var startDate: ALFuzzyDate?
+    var endDate: ALFuzzyDate?
+    /// WINTER, SPRING, SUMMER, FALL
+    var season: String?
+    var seasonYear: Int?
+    /// TV, TV_SHORT, MOVIE, SPECIAL, OVA, ONA, MUSIC
+    var format: String?
+    /// FINISHED, RELEASING, NOT_YET_RELEASED, CANCELLED, HIATUS
+    var status: String?
+    var episodes: Int?
+    /// Minutes per episode.
+    var duration: Int?
+    var averageScore: Int?
+    var genres: [String]?
+    var tags: [ALTag]?
+    var isFavourite: Bool?
+    var coverImage: ALCoverImage?
+    var isAdult: Bool?
+    var bannerImage: String?
+    var synonyms: [String]?
+    var popularity: Int?
+    var trending: Int?
+    var countryOfOrigin: String?
+    var source: String?
+    var nextAiringEpisode: ALNextAiring?
+    var trailer: ALTrailer?
+    var streamingEpisodes: [ALStreamingEpisode]?
+    var mediaListEntry: ALListEntry?
+    var airingSchedule: ALAiringConnection?
+    var relations: ALRelations?
+    var studios: ALStudios?
+    var recommendations: ALRecommendations?
+
+    static func == (a: ALMedia, b: ALMedia) -> Bool { a.id == b.id && a.mediaListEntry == b.mediaListEntry && a.isFavourite == b.isFavourite }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    var isMovie: Bool { format == "MOVIE" }
+    var isAiring: Bool { status == "RELEASING" }
+    var isFinished: Bool { status == "FINISHED" }
+
+    /// The highest episode that has aired (or all of them, once finished). Nil when unknown.
+    var airedEpisodes: Int? {
+        if let next = nextAiringEpisode?.episode { return max(0, next - 1) }
+        if status == "NOT_YET_RELEASED" { return 0 }
+        if let episodes { return episodes }
+        if let last = airingSchedule?.nodes?.filter({ $0.airingAt <= Int(Date().timeIntervalSince1970) }).map(\.episode).max() {
+            return last
+        }
+        return nil
+    }
+
+    /// The episode count to offer: aired episodes while airing, the total otherwise. Movies have one.
+    var playableEpisodeCount: Int {
+        if isMovie && (episodes ?? 1) <= 1 { return 1 }
+        return airedEpisodes ?? episodes ?? 0
+    }
+
+    /// The overview without AniList's HTML.
+    var plainDescription: String? {
+        guard var text = description, !text.isEmpty else { return nil }
+        text = text.replacingOccurrences(of: "<br>", with: "\n", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "<br />", with: "\n", options: .caseInsensitive)
+        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        for (entity, char) in [("&amp;", "&"), ("&quot;", "\""), ("&#039;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&mdash;", "—")] {
+            text = text.replacingOccurrences(of: entity, with: char)
+        }
+        text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var summary: ALMediaSummary {
+        ALMediaSummary(id: id, idMal: idMal, type: "ANIME", format: format, status: status, episodes: episodes,
+                       seasonYear: seasonYear, isAdult: isAdult, title: title, coverImage: coverImage,
+                       startDate: startDate, endDate: endDate, averageScore: averageScore)
+    }
+}
+
+nonisolated struct ALPageInfo: Codable, Hashable, Sendable {
+    var hasNextPage: Bool?
+    var total: Int?
+}
+
+nonisolated struct ALViewer: Codable, Hashable, Sendable {
+    struct Avatar: Codable, Hashable, Sendable { var large: String?; var medium: String? }
+    struct Options: Codable, Hashable, Sendable { var titleLanguage: String?; var displayAdultContent: Bool? }
+    var id: Int
+    var name: String
+    var avatar: Avatar?
+    var options: Options?
+}
+
+nonisolated struct ALListGroup: Codable, Hashable, Sendable {
+    struct Entry: Codable, Hashable, Sendable { var media: ALMedia }
+    var status: ALListStatus?
+    var entries: [Entry]
+}
+
+nonisolated struct ALScheduleEntry: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var episode: Int
+    var airingAt: Int
+    var media: ALMedia
+}
+
+/// One AniList notification (airing episodes, new related entries).
+nonisolated struct ALNotification: Codable, Hashable, Sendable, Identifiable {
+    var id: Int
+    var type: String?
+    var episode: Int?
+    var createdAt: Int?
+    var media: ALMediaSummary?
+}
+
+// MARK: - Search variables
+
+/// What the Search page and the home rows ask AniList for. Nil fields are left out.
+nonisolated struct ALSearch: Hashable, Sendable {
+    var search: String?
+    var sort: [String] = ["POPULARITY_DESC"]
+    var season: String?
+    var seasonYear: Int?
+    var formats: [String]?
+    var statuses: [String]?
+    var genres: [String]?
+    var genresNot: [String]?
+    var tags: [String]?
+    var tagsNot: [String]?
+    var onList: Bool?
+    var ids: [Int]?
+    var isAdult: Bool?
+
+    var variables: [String: GQLValue] {
+        var v: [String: GQLValue] = ["sort": .list(sort.map(GQLValue.string))]
+        if let search, !search.isEmpty { v["search"] = .string(search) }
+        if let season { v["season"] = .string(season) }
+        if let seasonYear { v["seasonYear"] = .int(seasonYear) }
+        if let formats, !formats.isEmpty { v["format"] = .list(formats.map(GQLValue.string)) }
+        if let statuses, !statuses.isEmpty { v["status"] = .list(statuses.map(GQLValue.string)) }
+        if let genres, !genres.isEmpty { v["genre"] = .list(genres.map(GQLValue.string)) }
+        if let genresNot, !genresNot.isEmpty { v["genreNot"] = .list(genresNot.map(GQLValue.string)) }
+        if let tags, !tags.isEmpty { v["tag"] = .list(tags.map(GQLValue.string)) }
+        if let tagsNot, !tagsNot.isEmpty { v["tagNot"] = .list(tagsNot.map(GQLValue.string)) }
+        if let onList { v["onList"] = .bool(onList) }
+        if let ids { v["ids"] = .list(ids.map(GQLValue.int)) }
+        if let isAdult { v["isAdult"] = .bool(isAdult) }
+        return v
+    }
+
+    /// A stable key for caching.
+    var cacheKey: String {
+        let data = (try? JSONEncoder.sorted.encode(variables)) ?? Data()
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+}
+
+/// A GraphQL variable value.
+nonisolated enum GQLValue: Encodable, Hashable, Sendable {
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case bool(Bool)
+    case list([GQLValue])
+    case object([String: GQLValue])
+    case null
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .int(let v): try c.encode(v)
+        case .double(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .bool(let v): try c.encode(v)
+        case .list(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+
+    static func date(_ d: ALFuzzyDate?) -> GQLValue {
+        guard let d else { return .null }
+        return .object(["year": d.year.map(GQLValue.int) ?? .null,
+                        "month": d.month.map(GQLValue.int) ?? .null,
+                        "day": d.day.map(GQLValue.int) ?? .null])
+    }
+}
+
+extension JSONEncoder {
+    nonisolated static var sorted: JSONEncoder {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        return e
+    }
+}

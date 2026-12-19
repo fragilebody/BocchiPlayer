@@ -1,0 +1,83 @@
+name: Build Release DMG
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: xcode-27
+    steps:
+      - name: Check required secrets
+        env:
+          MONOREPO_TOKEN: ${{ secrets.MONOREPO_TOKEN }}
+          MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
+        run: |
+          if [[ -z "$MONOREPO_TOKEN" || -z "$MONOREPO_REPO" ]]; then
+            echo "ERROR: Configure MONOREPO_TOKEN and MONOREPO_REPO in repository Actions secrets." >&2
+            exit 1
+          fi
+
+      - name: Configure git credentials for private dependencies
+        env:
+          MONOREPO_TOKEN: ${{ secrets.MONOREPO_TOKEN }}
+        run: |
+          git config --global --add url."https://x-access-token:${MONOREPO_TOKEN}@github.com/".insteadOf "git@github-fragilebody:"
+          git config --global --add url."https://x-access-token:${MONOREPO_TOKEN}@github.com/".insteadOf "ssh://git@github-fragilebody/"
+          git config --global --add url."https://x-access-token:${MONOREPO_TOKEN}@github.com/".insteadOf "git@github.com:"
+
+      - name: Checkout build workspace
+        env:
+          MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
+          MONOREPO_BRANCH: ${{ vars.MONOREPO_BRANCH || 'bocchiplayer' }}
+        run: |
+          git clone --depth 1 --branch "$MONOREPO_BRANCH" "git@github-fragilebody:${MONOREPO_REPO}.git" _monorepo
+          git -C _monorepo submodule update --init --depth 1 Packages/SwiftAssRenderer
+
+      - name: Checkout released BocchiPlayer ref
+        uses: actions/checkout@v4
+        with:
+          path: _monorepo/BocchiPlayer
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Restore cached TorrentKitCore.xcframework
+        id: cache-torrentkit
+        uses: actions/cache@v4
+        with:
+          path: _monorepo/Packages/TorrentKit/Frameworks/TorrentKitCore.xcframework
+          key: torrentkit-macos15-arm64-${{ hashFiles('_monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh', '_monorepo/Packages/TorrentKit/scripts/patches/**', '_monorepo/Packages/TorrentKit/Wrapper/**') }}
+
+      - name: Build TorrentKitCore.xcframework (on cache miss)
+        if: steps.cache-torrentkit.outputs.cache-hit != 'true'
+        run: |
+          brew install cmake ninja openssl@3
+          _monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh >/tmp/torrentkit-build.log 2>&1 || {
+            tail -n 50 /tmp/torrentkit-build.log >&2
+            exit 1
+          }
+
+      - name: Build and audit Release DMG
+        id: build
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          _monorepo/scripts/release-bocchi.sh --version "$VERSION" --quiet
+          DMG="_monorepo/dist/BocchiPlayer-${VERSION}-arm64.dmg"
+          (cd _monorepo/dist && shasum -a 256 "BocchiPlayer-${VERSION}-arm64.dmg" > "BocchiPlayer-${VERSION}-arm64.dmg.sha256")
+          echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
+          echo "sha=${DMG}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            "${{ steps.build.outputs.dmg }}" \
+            "${{ steps.build.outputs.sha }}" \
+            --clobber

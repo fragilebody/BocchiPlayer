@@ -1,0 +1,6 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+
+# Optional local TMDB credentials (see Support/Secrets.example.plist)
+Sources/Config/Secrets.plist

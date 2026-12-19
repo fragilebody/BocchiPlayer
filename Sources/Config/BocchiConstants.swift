@@ -1,0 +1,82 @@
+//
+//  BocchiConstants.swift
+//  BocchiPlayer
+//
+//  BocchiPlayer's own constants. The player's tuning values are KitaCore's `AppConstants`.
+//
+
+import Foundation
+
+enum BocchiConstants {
+    enum AniList {
+        /// BocchiPlayer's AniList API client (anilist.co/settings/developer), redirecting to `redirectURL`.
+        static let clientID = "57644"
+        static let callbackScheme = "bocchiplayer"
+        static let redirectURL = URL(string: "bocchiplayer://auth")!
+        static let graphQL = URL(string: "https://graphql.anilist.co")!
+        static var authorizeURL: URL {
+            URL(string: "https://anilist.co/api/v2/oauth/authorize?client_id=\(clientID)&response_type=token")!
+        }
+        /// What a session's `serverURL` is: AniList itself.
+        static let site = URL(string: "https://anilist.co")!
+    }
+
+    /// How long AniList's answers are used before asking again. AniList allows about 30 requests a
+    /// minute; pages go over that quickly when each visit asks again. Long on purpose: an entry is
+    /// asked again anyway once its next episode has aired (`AnimeCatalog.isFresh`), the user's own
+    /// changes update the kept lists at once, and View ▸ Refresh always asks.
+    nonisolated enum Cache {
+        static let lists: TimeInterval = 15 * 60
+        static let browse: TimeInterval = 3 * 3600
+        static let textSearch: TimeInterval = 3600
+        static let media: TimeInterval = 12 * 3600
+        static let schedule: TimeInterval = 6 * 3600
+        static let pastSchedule: TimeInterval = 3 * 24 * 3600
+        static let aniZip: TimeInterval = 24 * 3600
+        /// An ani.zip answer without AniDB's id (`AniZipClient.maxAge`).
+        static let aniZipUnlinked: TimeInterval = 3600
+        /// How long the home rows wait for ani.zip's episode pictures and titles not kept yet.
+        static let homeEpisodeDataWait: Duration = .seconds(3)
+        /// How soon ani.zip or TMDB are asked again for an episode their kept answer has nothing
+        /// for (it came out since): often enough to pick it up, without asking on every visit for
+        /// a show the sources haven't caught up on.
+        static let missingEpisodeRetry: TimeInterval = 15 * 60
+        /// TMDB's series, films and finished seasons.
+        static let tmdb: TimeInterval = 7 * 24 * 3600
+        /// A TMDB season still airing, or whose last episode aired within `tmdbSettledSeason`: new
+        /// episodes, titles and stills are still coming.
+        static let tmdbAiringSeason: TimeInterval = 12 * 3600
+        static let tmdbSettledSeason: TimeInterval = 14 * 24 * 3600
+    }
+
+    nonisolated enum TMDB {
+        /// How long a page or row waits for TMDB data not kept yet before showing AniList's.
+        static let wait: Duration = .seconds(3)
+        /// Cast members shown on a page.
+        static let castLimit = 20
+    }
+
+    enum Playback {
+        /// The longest a resume point waits in memory during playback before it's written to disk.
+        /// Stopping and quitting write it at once.
+        static let historySaveInterval: TimeInterval = 30
+    }
+
+    enum Torrent {
+        /// Video files a torrent may hold, by extension.
+        static let videoExtensions: Set<String> = ["mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "flv"]
+        /// Where torrents are saved unless Settings say otherwise.
+        static var defaultDownloadFolder: URL {
+            let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
+                .appendingPathComponent("Torrents", isDirectory: true)
+        }
+        /// How long a torrent may take to send its file list before playback gives up.
+        static let metadataTimeout: Duration = .seconds(90)
+    }
+
+    /// The id of a guest session (signed in to nothing; lists and progress stay on this Mac).
+    static let guestUserID = "guest"
+    static let guestToken = "guest"
+}

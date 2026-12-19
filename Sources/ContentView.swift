@@ -1,0 +1,66 @@
+//
+//  ContentView.swift
+//  BocchiPlayer
+//
+//  The window: the video surface, the library over it while nothing plays, and the player's
+//  controls over the video while it does. The same layering as KitaPlayer's.
+//
+
+import SwiftUI
+import KitaCore
+
+struct ContentView: View {
+    @ObservedObject var appState = AppState.shared
+    @ObservedObject var windowSizer = PlayerWindowSizer.shared
+    @ObservedObject var router = BocchiRouter.shared
+    @ObservedObject var picker = TorrentPickerPresenter.shared
+
+    var body: some View {
+        ZStack {
+            Color.black
+                .ignoresSafeArea()
+                .opacity(appState.isPresentingPlayer ? 1 : 0)
+
+            VideoSurfaceView(player: AetherPlayer.shared, isActive: appState.isPresentingPlayer)
+                .opacity(appState.isPresentingPlayer ? 1 : 0)
+                .allowsHitTesting(false)
+                .ignoresSafeArea()
+
+            if appState.isAuthenticated && !appState.isPresentingPlayer {
+                MainView()
+            }
+
+            if appState.isPresentingPlayer {
+                PlayerContainerView()
+                    .transition(.opacity)
+                    .zIndex(100)
+            }
+        }
+        .animation(.easeInOut(duration: AppConstants.Animation.standard), value: appState.isPresentingPlayer)
+        .frame(minWidth: windowSizer.usesPlayerMinimum ? AppConstants.Layout.playerWindowMinWidth : AppConstants.Layout.windowMinWidth,
+               minHeight: windowSizer.usesPlayerMinimum ? AppConstants.Layout.playerWindowMinHeight : AppConstants.Layout.windowMinHeight)
+        .background(PlayerWindowAccessor())
+        .sheet(isPresented: $router.isShowingOpenMagnet) {
+            OpenMagnetSheet()
+        }
+        .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
+            TorrentPickerSheet(request: request)
+        }
+        .overlay(alignment: .bottom) {
+            if picker.isSearching {
+                Label("Searching sources…", systemImage: "magnifyingglass")
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 24)
+            }
+        }
+        .alert("Error", isPresented: Binding(
+            get: { appState.errorMessage != nil },
+            set: { if !$0 { appState.errorMessage = nil } }
+        )) {
+            Button("OK") { appState.errorMessage = nil }
+        } message: {
+            if let message = appState.errorMessage { Text(message) }
+        }
+    }
+}
