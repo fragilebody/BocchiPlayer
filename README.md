@@ -13,7 +13,7 @@ A native macOS anime bittorrent video player written in Swift, SwiftUI, and Meta
 - Real-Time 4K Upscaling on Apple Silicon:
   - ArtCNN (Quality / Fast, with optional Denoise & Sharpen) — closer to the original image.
   - Tomori — real-time Apple Neural Engine upscaler for sharper, cleaner 1080p→4K playback.
-- Skip Segments & Episode Metadata: Automatic intro/outro/recap skipping.
+- Skip Segments & Episode Metadata: Automatic intro/outro/recap skipping (via ani-skip API).
 
 ## Requirements
 
