@@ -97,6 +97,7 @@ struct AnimeDetailView: View {
         .background(DetailStyle.background.padding(.leading, -leadingSafeArea).ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .environment(\.offersDownloads, false)
+        .environment(\.offersEpisodeFavorites, false)
         .navigationTitle(model.item?.title ?? "")
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
@@ -233,15 +234,19 @@ struct AnimeActionBar: View {
             Button { KeepOnDisk.start(media) } label: {
                 Label("Keep on Disk…", systemImage: "internaldrive")
             }
+            .help(media.isMovie
+                  ? "Pick a torrent to download in full and keep on disk in Library"
+                  : "Pick a torrent (prefers season batches) to download in full and keep on disk in Library")
             .disabled(media.playableEpisodeCount == 0)
-            .help("Download the whole season (or the movie) and keep it")
             Button {
                 TorrentPickerPresenter.shared.choose(media: media, episode: model.selectedEpisode?.episodeNumber ?? 1)
             } label: {
                 Label("Choose Torrent…", systemImage: "list.bullet.rectangle.portrait")
             }
+            .help(media.isMovie
+                  ? "Pick which torrent release to stream instead of auto-selecting the top match"
+                  : "Pick which torrent release to stream for the selected episode instead of auto-selecting the top match")
             .disabled(media.playableEpisodeCount == 0)
-            .help("Pick the release to play, instead of the best one")
         }
         .controlSize(.large)
     }
