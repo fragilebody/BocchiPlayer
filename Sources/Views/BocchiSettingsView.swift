@@ -369,6 +369,16 @@ private struct TorrentFilesPane: View {
                 RowLabel("Seeding")
                 Stepper("Up to \(settings.seedingLimit) finished torrents", value: $settings.seedingLimit, in: 0...50)
             }
+            GridRow {
+                RowLabel("Ratio limit")
+                HStack {
+                    TextField("Ratio limit", value: $settings.seedingRatioLimit,
+                              format: .number.precision(.fractionLength(0...2)))
+                        .labelsHidden()
+                        .frame(width: 70)
+                    Text("0 for no limit (e.g. 2.0)").foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

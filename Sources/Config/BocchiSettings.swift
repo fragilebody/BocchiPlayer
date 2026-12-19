@@ -58,7 +58,15 @@ final class BocchiSettings: ObservableObject {
     @Published var downloadLimitMBps: Double { didSet { save(downloadLimitMBps, .downloadLimit); applyTorrentSettings() } }
     @Published var uploadLimitMBps: Double { didSet { save(uploadLimitMBps, .uploadLimit); applyTorrentSettings() } }
     @Published var maxConnections: Int { didSet { save(maxConnections, .maxConnections); applyTorrentSettings() } }
-    @Published var seedingLimit: Int { didSet { save(seedingLimit, .seedingLimit) } }
+    @Published var seedingLimit: Int { didSet { save(seedingLimit, .seedingLimit); TorrentManager.shared.enforceSeedingLimit() } }
+    /// Stop seeding a finished torrent once its upload/download ratio reaches this (0 for no limit).
+    @Published var seedingRatioLimit: Double {
+        didSet {
+            if seedingRatioLimit < 0 { seedingRatioLimit = 0; return }
+            save(seedingRatioLimit, .seedingRatioLimit)
+            TorrentManager.shared.seedingRatioLimitChanged()
+        }
+    }
     @Published var listenPort: Int { didSet { save(listenPort, .listenPort); applyTorrentSettings() } }
     @Published var enableDHT: Bool { didSet { save(enableDHT, .enableDHT); applyTorrentSettings() } }
     @Published var enablePEX: Bool { didSet { save(enablePEX, .enablePEX); applyTorrentSettings() } }
@@ -84,7 +92,7 @@ final class BocchiSettings: ObservableObject {
 
     private enum Key: String {
         case titleLanguage, showAdult, hideSpoilerTags, homeSections
-        case downloadFolder, keepFiles, streamedDownload, downloadLimit, uploadLimit, maxConnections, seedingLimit
+        case downloadFolder, keepFiles, streamedDownload, downloadLimit, uploadLimit, maxConnections, seedingLimit, seedingRatioLimit
         case listenPort, enableDHT, enablePEX, enableUTP, extraTrackers
         case autoSelect, resolution, preferredAudio, preferredGroups
         case notifyNewEpisodes, notifyDubs, notifyPlanning, rssFeeds
@@ -106,6 +114,7 @@ final class BocchiSettings: ObservableObject {
         uploadLimitMBps = value(.uploadLimit, 0)
         maxConnections = value(.maxConnections, 200)
         seedingLimit = value(.seedingLimit, 5)
+        seedingRatioLimit = max(value(.seedingRatioLimit, 0.0), 0.0)
         listenPort = value(.listenPort, 0)
         enableDHT = value(.enableDHT, true)
         enablePEX = value(.enablePEX, true)

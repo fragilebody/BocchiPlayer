@@ -40,4 +40,20 @@ import Testing
         #expect(TorrentManager.savePath(inResumeData: Data("d11:file-formati1ee".utf8)) == nil)
         #expect(TorrentManager.savePath(inResumeData: Data("junk".utf8)) == nil)
     }
+
+    @Test func seedingRatioLimitPausesTorrentsAtOrAboveThreshold() {
+        let seeding = [("a", 0.5), ("b", 2.0), ("c", 2.7), ("d", 1.99)]
+        #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 5, maxRatio: 2.0) == ["b", "c"])
+        // Zero means no ratio limit.
+        #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 5, maxRatio: 0).isEmpty)
+        // Playing torrent and manually resumed torrents are spared from the ratio limit.
+        #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 5, maxRatio: 2.0,
+                                               playing: "b", bypassedRatio: ["c"]).isEmpty)
+    }
+
+    @Test func seedingCountLimitRunsAfterRatioLimit() {
+        let seeding = [("a", 0.5), ("b", 1.2), ("c", 1.8), ("d", 2.5)]
+        // "d" is stopped by ratio (2.5 >= 2.0), leaving 3 torrents for maxCount=2 -> highest remaining ("c") also stops.
+        #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 2, maxRatio: 2.0) == ["c", "d"])
+    }
 }

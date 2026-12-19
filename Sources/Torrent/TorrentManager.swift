@@ -36,6 +36,8 @@ final class TorrentManager: ObservableObject {
     private var events: Task<Void, Never>?
     private var lastResumeSave = Date.distantPast
     private var waitingResume: [String: CheckedContinuation<Void, Never>] = [:]
+    /// Torrents the user manually resumed after hitting the ratio limit (respected until the limit changes).
+    private var ratioLimitBypassed: Set<String> = []
 
     init(service: TorrentService = .shared, library: TorrentLibrary = .shared) {
         self.service = service
@@ -157,6 +159,7 @@ final class TorrentManager: ObservableObject {
                        status: status, mediaId: entry?.mediaId, keep: entry?.keep ?? false, savePath: handle.savePath)
         }.sorted { ($0.status.state == .seeding ? 1 : 0, $0.name) < ($1.status.state == .seeding ? 1 : 0, $1.name) }
         if fresh != rows { rows = fresh }
+        enforceSeedingLimit()
         announceFinishedStream()
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
@@ -178,10 +181,25 @@ final class TorrentManager: ObservableObject {
 
     // MARK: - Actions
 
-    func pause(_ hash: String) { service.engine.torrent(infoHash: hash)?.pause(); tick() }
-    func resume(_ hash: String) { service.engine.torrent(infoHash: hash)?.resume(); tick() }
+    func pause(_ hash: String) {
+        ratioLimitBypassed.remove(hash)
+        service.engine.torrent(infoHash: hash)?.pause()
+        tick()
+    }
+
+    func resume(_ hash: String) {
+        if let handle = service.engine.torrent(infoHash: hash) {
+            let ratioLimit = BocchiSettings.shared.seedingRatioLimit
+            if ratioLimit > 0, handle.status.ratio >= ratioLimit {
+                ratioLimitBypassed.insert(hash)
+            }
+            handle.resume()
+        }
+        tick()
+    }
 
     func remove(_ hash: String, deleteFiles: Bool) {
+        ratioLimitBypassed.remove(hash)
         if let handle = service.engine.torrent(infoHash: hash) { service.engine.remove(handle, deleteFiles: deleteFiles) }
         library.forget(hash)
         tick()
@@ -198,19 +216,58 @@ final class TorrentManager: ObservableObject {
         tick()
     }
 
-    /// Finished torrents beyond the seeding limit stop, the one that has shared the most first.
-    /// What is playing never stops.
+    /// Called when the user changes the ratio limit in Settings.
+    func seedingRatioLimitChanged() {
+        ratioLimitBypassed.removeAll()
+        enforceSeedingLimit()
+    }
+
+    /// Finished torrents that have hit the share-ratio limit, or sit beyond the max seeding count
+    /// (highest ratio first), are paused. What is currently playing never stops.
     func enforceSeedingLimit() {
-        let limit = max(BocchiSettings.shared.seedingLimit, 0)
+        let countLimit = max(BocchiSettings.shared.seedingLimit, 0)
+        let ratioLimit = max(BocchiSettings.shared.seedingRatioLimit, 0)
         let playing = PlaybackManager.shared.currentSource?.sourceId?.split(separator: ":").first.map(String.init)
-        let seeding = service.engine.torrents.filter {
-            let s = $0.status
-            return (s.state == .seeding || s.state == .finished) && !s.isPaused && $0.infoHash != playing
+        let handles = service.engine.torrents
+        let candidates = handles.compactMap { handle -> (hash: String, ratio: Double)? in
+            let s = handle.status
+            guard (s.state == .seeding || s.state == .finished), !s.isPaused else { return nil }
+            return (handle.infoHash, s.ratio)
         }
-        guard seeding.count > limit else { return }
-        for handle in seeding.sorted(by: { $0.status.ratio > $1.status.ratio }).prefix(seeding.count - limit) {
+        let toPause = Self.torrentsToPause(seeding: candidates, maxCount: countLimit, maxRatio: ratioLimit,
+                                           playing: playing, bypassedRatio: ratioLimitBypassed)
+        guard !toPause.isEmpty else { return }
+        for handle in handles where toPause.contains(handle.infoHash) {
             handle.pause()
+            if handle.hasMetadata { handle.requestResumeData() }
         }
+    }
+
+    /// Pure selection of active finished/seeding torrent hashes to pause:
+    /// 1. Any torrent (not playing, not manually resumed past the limit) with `ratio >= maxRatio` (when `maxRatio > 0`).
+    /// 2. Any remaining torrents (not playing) beyond `maxCount`, highest ratio first.
+    nonisolated static func torrentsToPause(
+        seeding: [(hash: String, ratio: Double)],
+        maxCount: Int,
+        maxRatio: Double,
+        playing: String? = nil,
+        bypassedRatio: Set<String> = []
+    ) -> Set<String> {
+        let eligible = seeding.filter { $0.hash != playing }
+        var pause: Set<String> = []
+        if maxRatio > 0 {
+            for item in eligible where item.ratio >= maxRatio && !bypassedRatio.contains(item.hash) {
+                pause.insert(item.hash)
+            }
+        }
+        let remaining = eligible.filter { !pause.contains($0.hash) }
+        let limit = max(maxCount, 0)
+        if remaining.count > limit {
+            for item in remaining.sorted(by: { ($0.ratio, $0.hash) > ($1.ratio, $1.hash) }).prefix(remaining.count - limit) {
+                pause.insert(item.hash)
+            }
+        }
+        return pause
     }
 
     /// At quit: every torrent's resume data written, waiting at most `timeout`.
