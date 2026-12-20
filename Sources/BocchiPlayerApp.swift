@@ -46,6 +46,7 @@ struct BocchiPlayerApp: App {
             if startsTorrents { TorrentManager.shared.start() }
             AppNotifications.shared.setUp()
             ReleaseWatcher.shared.start()
+            AppUpdater.shared.start()
             ExtensionRuntime.shared.warmUp()
         }
     }
@@ -63,6 +64,11 @@ struct BocchiPlayerApp: App {
         .windowStyle(.hiddenTitleBar)
         .handlesExternalEvents(matching: ["*"])
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    AppUpdater.shared.checkForUpdates(userInitiated: true)
+                }
+            }
             SidebarCommands()
             CommandGroup(before: .sidebar) {
                 Button("Refresh") { BocchiNavigation.shared.refresh() }
@@ -110,7 +116,7 @@ struct BocchiPlayerApp: App {
                 Log.network.error("The saved AniList sign-in's token couldn't be read; browsing as a guest for this launch")
                 appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession,
                                                  token: BocchiConstants.guestToken)
-                appState.errorMessage = "BocchiPlayer couldn't read your AniList sign-in from the Keychain, so you're browsing as a guest for now. Quit and reopen to try again, or sign in again in Settings › Account."
+                appState.errorMessage = "BocchiPlayer couldn't read your AniList sign-in from the Keychain, so you're browsing as a guest for now. Quit and reopen to try again, or sign in again in Settings › General."
             }
         }
     }

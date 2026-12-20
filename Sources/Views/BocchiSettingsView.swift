@@ -11,20 +11,21 @@
 import SwiftUI
 import AppKit
 import KitaCore
+import AetherEngine
 
 struct BocchiSettingsView: View {
     enum Tab: String {
-        case account, sources, torrents, playback, subtitles, interface, notifications, advanced
+        case general, sources, torrents, playback, subtitles, interface, notifications, advanced
     }
 
     /// Opens on the tab used last, as Apple's guidelines ask.
-    @AppStorage("BocchiSettingsTab") private var tab = Tab.account
+    @AppStorage("BocchiSettingsTab") private var tab = Tab.general
 
     var body: some View {
         TabView(selection: $tab) {
-            AccountSettingsTab()
-                .tabItem { Label("Account", systemImage: "person.crop.circle") }
-                .tag(Tab.account)
+            GeneralSettingsTab()
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(Tab.general)
             SourcesSettingsTab()
                 .tabItem { Label("Sources", systemImage: "shippingbox") }
                 .tag(Tab.sources)
@@ -51,10 +52,12 @@ struct BocchiSettingsView: View {
     }
 }
 
-// MARK: - Account
+// MARK: - General
 
-struct AccountSettingsTab: View {
+struct GeneralSettingsTab: View {
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var bocchiSettings = BocchiSettings.shared
+    @ObservedObject private var updater = AppUpdater.shared
     @State private var auth = AniListAuth()
     @State private var isWorking = false
     @State private var error: String?
@@ -62,37 +65,114 @@ struct AccountSettingsTab: View {
     private var isGuest: Bool { _ = settings.session; return AppState.shared.isBrowsingAsGuest }
 
     var body: some View {
-        SettingsPage {
-            GridRow {
-                RowLabel("AniList")
-                if isGuest {
-                    Button("Sign In with AniList…") {
-                        isWorking = true
-                        Task {
-                            defer { isWorking = false }
-                            do { try await auth.signIn() } catch { self.error = error.localizedDescription }
+        VStack(alignment: .leading, spacing: 20) {
+            SettingsInfoCard(title: "About", rows: [
+                ("Application", AppConstants.App.clientName),
+                ("Version", AppConstants.App.clientVersion),
+                ("Playback Engine", "AetherEngine \(AetherEngine.version)"),
+            ])
+
+            SettingsCard(title: "Updates") {
+                HStack(alignment: .center) {
+                    Text("Automatically check for updates")
+                    Spacer(minLength: 16)
+                    Toggle("Automatically check for updates", isOn: $bocchiSettings.autoCheckForUpdates)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(.vertical, 8)
+                Divider()
+                SettingsInfoRow("Status", updateStatusText)
+            } footer: {
+                HStack(spacing: 8) {
+                    if let update = updater.availableUpdate, !updater.state.isBusy {
+                        Button(updater.installCapability.canInstall && update.hasInstallableAsset
+                               ? "Install Update…" : "View Update…") {
+                            updater.showAvailableUpdate()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Button("Check for Updates…") {
+                        updater.checkForUpdates(userInitiated: true)
+                    }
+                    .disabled(updater.state.isBusy)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsInfoCard(title: "AniList", rows: aniListRows) {
+                    HStack(alignment: .center, spacing: 16) {
+                        Text(isGuest
+                             ? "Sign in to see your lists on Home and Watchlist, and to keep your progress up to date as you watch."
+                             : "Your lists and progress are kept on AniList and updated as you watch.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 4)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 16)
+                        if isGuest {
+                            Button("Sign In with AniList…") {
+                                isWorking = true
+                                error = nil
+                                Task {
+                                    defer { isWorking = false }
+                                    do { try await auth.signIn() } catch { self.error = error.localizedDescription }
+                                }
+                            }
+                            .disabled(isWorking)
+                        } else {
+                            Button("Sign Out") { auth.signOut() }
                         }
                     }
-                    .disabled(isWorking)
-                } else {
-                    HStack(spacing: 12) {
-                        Text("Signed in as \(settings.session?.userName ?? "")")
-                        Button("Sign Out") { auth.signOut() }
-                    }
+                }
+                if let error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.leading, 4)
                 }
             }
-            GridRow {
-                RowLabel()
-                Note(isGuest
-                     ? "Sign in to see your lists on Home and Watchlist, and to keep your progress up to date as you watch."
-                     : "Your lists and progress are kept on AniList and updated as you watch.")
+        }
+        .padding(20)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var aniListRows: [(String, String)] {
+        guard !isGuest, let session = settings.session else {
+            return [("Status", "Not signed in")]
+        }
+        return [
+            ("Service", "AniList"),
+            ("User", session.userName),
+            ("User ID", session.userId),
+        ]
+    }
+
+    private var updateStatusText: String {
+        switch updater.state {
+        case .checking:
+            return "Checking for updates…"
+        case .downloading(let update, let progress, _, _):
+            return "Downloading \(update.version.description) (\(Int((progress * 100).rounded()))%)"
+        case .verifying(let update):
+            return "Verifying \(update.version.description)…"
+        case .installing(let update):
+            return "Installing \(update.version.description)…"
+        case .available(let update):
+            return "Version \(update.version.description) available"
+        case .upToDate(let date):
+            return "Up to date · checked \(date.formatted(date: .abbreviated, time: .shortened))"
+        case .failed:
+            return "Last check failed"
+        case .idle:
+            if let update = updater.availableUpdate {
+                return "Version \(update.version.description) available"
             }
-            if let error {
-                GridRow {
-                    RowLabel()
-                    Text(error).font(.caption).foregroundStyle(.red).controlColumn()
-                }
+            if let last = bocchiSettings.lastUpdateCheck {
+                return "Last checked \(last.formatted(date: .abbreviated, time: .shortened))"
             }
+            return "Not checked yet"
         }
     }
 }

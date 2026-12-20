@@ -76,6 +76,19 @@ enum BocchiConstants {
         static let metadataTimeout: Duration = .seconds(90)
     }
 
+    enum Updates {
+        static let latestReleaseURL = URL(string: "https://api.github.com/repos/fragilebody/BocchiPlayer/releases/latest")!
+        static let releasesPageURL = URL(string: "https://github.com/fragilebody/BocchiPlayer/releases")!
+        static let checkInterval: TimeInterval = 24 * 3600
+        static let launchCheckDelay: Duration = .seconds(5)
+        static var downloadCacheFolder: URL {
+            let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
+                .appendingPathComponent("Updates", isDirectory: true)
+        }
+    }
+
     /// The id of a guest session (signed in to nothing; lists and progress stay on this Mac).
     static let guestUserID = "guest"
     static let guestToken = "guest"

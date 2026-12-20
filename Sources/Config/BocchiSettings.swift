@@ -82,6 +82,22 @@ final class BocchiSettings: ObservableObject {
     /// Release groups to prefer, comma-separated.
     @Published var preferredGroups: String { didSet { save(preferredGroups, .preferredGroups) } }
 
+    // Updates
+    /// Automatically check GitHub Releases for newer versions on launch and once a day.
+    @Published var autoCheckForUpdates: Bool { didSet { save(autoCheckForUpdates, .autoCheckForUpdates) } }
+    /// Version string the user chose to skip during automatic checks (manual checks still show it).
+    @Published var skippedUpdateVersion: String { didSet { save(skippedUpdateVersion, .skippedUpdateVersion) } }
+    /// When BocchiPlayer last successfully checked for updates.
+    @Published var lastUpdateCheck: Date? {
+        didSet {
+            if let lastUpdateCheck {
+                defaults.set(lastUpdateCheck.timeIntervalSince1970, forKey: Key.lastUpdateCheck.rawValue)
+            } else {
+                defaults.removeObject(forKey: Key.lastUpdateCheck.rawValue)
+            }
+        }
+    }
+
     // Notifications
     @Published var notifyNewEpisodes: Bool { didSet { save(notifyNewEpisodes, .notifyNewEpisodes) } }
     /// Dubbed releases too (AniSchedule's English dub feed), not only Japanese airings.
@@ -96,6 +112,7 @@ final class BocchiSettings: ObservableObject {
         case listenPort, enableDHT, enablePEX, enableUTP, extraTrackers
         case autoSelect, resolution, preferredAudio, preferredGroups
         case notifyNewEpisodes, notifyDubs, notifyPlanning, rssFeeds
+        case autoCheckForUpdates, skippedUpdateVersion, lastUpdateCheck
         case didApplyPlayerDefaults
     }
 
@@ -128,6 +145,10 @@ final class BocchiSettings: ObservableObject {
         notifyDubs = value(.notifyDubs, false)
         notifyPlanning = value(.notifyPlanning, false)
         rssFeeds = value(.rssFeeds, [String]())
+        autoCheckForUpdates = value(.autoCheckForUpdates, true)
+        skippedUpdateVersion = value(.skippedUpdateVersion, "")
+        let lastCheckEpoch = defaults.object(forKey: Key.lastUpdateCheck.rawValue) as? TimeInterval
+        lastUpdateCheck = lastCheckEpoch.map(Date.init(timeIntervalSince1970:))
     }
 
     /// KitaCore's player defaults, changed once for anime: watched at 85% (Shiru's default, the
