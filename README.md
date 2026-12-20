@@ -1,15 +1,21 @@
 # BocchiPlayer
 
-A native macOS anime bittorrent video player written in Swift, SwiftUI, and Metal.
+A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI, and Metal.
 
 ![example screenshot](example.webp)
 
 ## Features
 
-- AniList Integration: Browse trending, seasonal, and top anime, manage watchlists, sync episode progress automatically, or browse in guest mode with local watch history.
-- Instant BitTorrent Streaming: Streams episodes directly over BitTorrent via `libtorrent`.
-- Shiru Source Extensions: Uses Shiru extensions as sources for anime.
-- Native Playback & ASS Subtitles: Hardware-accelerated video decoding (with HDR support), Picture-in-Picture, and full styled ASS/SSA subtitle rendering (`libass`).
+- AniList Integration:
+  - Browse trending, seasonal, and top anime
+  - Manage your AniList watchlist
+  - Syncs episode progress automatically
+- Instant BitTorrent Streaming: Streams episodes directly over BitTorrent via `libtorrent`
+- Shiru Source Extensions: Uses Shiru extensions as sources for anime
+- Native Playback & ASS Subtitles:
+  - Hardware-accelerated video decoding (with HDR support)
+  - Picture-in-Picture (with subtitles in the PIP window)
+  - Full styled ASS/SSA subtitle rendering (`libass`)
 - Real-Time 4K Upscaling on Apple Silicon:
   - ArtCNN (Quality / Fast, with optional Denoise & Sharpen) — closer to the original image.
   - Tomori — real-time Apple Neural Engine upscaler for sharper, cleaner 1080p→4K playback.
