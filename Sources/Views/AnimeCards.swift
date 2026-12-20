@@ -13,6 +13,8 @@ struct AnimePosterCard: View {
     let media: ALMedia
     var width: CGFloat = AppConstants.Layout.posterSize.width
     @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.scoreFormat) private var scoreFormat
     @State private var isHovered = false
 
     private var height: CGFloat { width * 1.5 }
@@ -56,10 +58,18 @@ struct AnimePosterCard: View {
                         // Two lines kept for every title, so cards side by side are the same height.
                         .lineLimit(2, reservesSpace: true)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(subtitle)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let score = userScore {
+                            Spacer(minLength: 2)
+                            UserRatingBadge(score: score, format: scoreFormat, compact: true)
+                                .fixedSize()
+                                .help("Your rating")
+                        }
+                    }
+                    .font(.caption)
                 }
                 .frame(width: width, alignment: .leading)
             }
@@ -67,6 +77,11 @@ struct AnimePosterCard: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu { AnimeContextMenu(media: media) }
+    }
+
+    private var userScore: Double? {
+        guard !isGuest, let score = media.mediaListEntry?.score, score > 0 else { return nil }
+        return score
     }
 
     private var subtitle: String {
@@ -172,6 +187,18 @@ enum ListActions {
         }
     }
 
+    static func setScore(_ score: Double, format: ALScoreFormat, for media: ALMedia) {
+        let normalized = format.normalized(score)
+        if normalized <= 0, media.mediaListEntry == nil { return }
+        Task {
+            do {
+                try await AnimeCatalog.shared.save(AniListClient.EntryChange(score: normalized), mediaId: media.id)
+            } catch {
+                AppState.shared.errorMessage = "Couldn't update your rating: \(error.localizedDescription)"
+            }
+        }
+    }
+
     static func remove(_ media: ALMedia) {
         Task {
             do {
@@ -209,11 +236,79 @@ struct AnimeGrid: View {
     }
 }
 
+/// The user's personal AniList rating in yellow, formatted for their AniList scoring system.
+struct UserRatingBadge: View {
+    let score: Double
+    let format: ALScoreFormat
+    var compact: Bool = false
+
+    var body: some View {
+        Group {
+            if format == .point3 {
+                SmileyRatingIcon(level: Int(score.rounded()), size: compact ? 11 : 15)
+            } else {
+                HStack(spacing: compact ? 2 : 4) {
+                    Image(systemName: "star.fill")
+                        .imageScale(compact ? .small : .medium)
+                    Text(format.formatted(score))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .foregroundStyle(.yellow)
+    }
+}
+
+/// Crisp vector smiley for AniList's 3-point scoring format (`1` = frown, `2` = neutral, `3` = smile).
+struct SmileyRatingIcon: View {
+    let level: Int
+    var size: CGFloat = 15
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height)
+            let lineWidth = max(1.2, s * 0.11)
+            let inset = lineWidth / 2 + 0.5
+            let circleRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
+            let style = GraphicsContext.Shading.foreground
+
+            context.stroke(Path(ellipseIn: circleRect), with: style, lineWidth: lineWidth)
+
+            let eyeRadius = max(0.9, s * 0.075)
+            let eyeY = s * 0.39
+            for eyeX in [s * 0.35, s * 0.65] {
+                let eye = CGRect(x: eyeX - eyeRadius, y: eyeY - eyeRadius, width: eyeRadius * 2, height: eyeRadius * 2)
+                context.fill(Path(ellipseIn: eye), with: style)
+            }
+
+            var mouth = Path()
+            let leftX = s * 0.31
+            let rightX = s * 0.69
+            switch level {
+            case ...1:
+                mouth.move(to: CGPoint(x: leftX, y: s * 0.72))
+                mouth.addQuadCurve(to: CGPoint(x: rightX, y: s * 0.72), control: CGPoint(x: s * 0.5, y: s * 0.54))
+            case 2:
+                mouth.move(to: CGPoint(x: leftX, y: s * 0.65))
+                mouth.addLine(to: CGPoint(x: rightX, y: s * 0.65))
+            default:
+                mouth.move(to: CGPoint(x: leftX, y: s * 0.60))
+                mouth.addQuadCurve(to: CGPoint(x: rightX, y: s * 0.60), control: CGPoint(x: s * 0.5, y: s * 0.78))
+            }
+            context.stroke(mouth, with: style, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel(level <= 1 ? "Disliked" : level == 2 ? "Neutral" : "Liked")
+    }
+}
+
 extension EnvironmentValues {
     /// The language titles show in (Settings ▸ Interface), for cards.
     @Entry var titleLanguage: TitleLanguage = .romaji
     /// No AniList account: list actions are left out.
     @Entry var isBrowsingAsGuest = true
+    /// The signed-in user's AniList scoring format, for poster cards and rating controls.
+    @Entry var scoreFormat: ALScoreFormat = .point10
 }
 
 /// Puts what every card reads into the environment, once for the window. A card observing
@@ -227,5 +322,6 @@ struct CardEnvironment: ViewModifier {
         content
             .environment(\.titleLanguage, settings.titleLanguage)
             .environment(\.isBrowsingAsGuest, appState.isBrowsingAsGuest)
+            .environment(\.scoreFormat, settings.scoreFormat)
     }
 }

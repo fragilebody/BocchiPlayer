@@ -165,6 +165,55 @@ private func entry(_ status: ALListStatus?, progress: Int, repeatCount: Int = 0,
         #expect(data.mappings?.themoviedb_id?.value == "209867")
     }
 
+    @Test func scoreFormatBoundsNormalizationAndFormatting() {
+        #expect(ALScoreFormat.point100.maxValue == 100)
+        #expect(ALScoreFormat.point100.step == 1)
+        #expect(ALScoreFormat.point100.isSlider == true)
+        #expect(ALScoreFormat.point100.normalized(84.6) == 85)
+        #expect(ALScoreFormat.point100.normalized(150) == 100)
+        #expect(ALScoreFormat.point100.normalized(-5) == 0)
+        #expect(ALScoreFormat.point100.formatted(75) == "75")
+
+        #expect(ALScoreFormat.point10Decimal.maxValue == 10)
+        #expect(ALScoreFormat.point10Decimal.step == 0.1)
+        #expect(ALScoreFormat.point10Decimal.isSlider == true)
+        #expect(ALScoreFormat.point10Decimal.normalized(7.54) == 7.5)
+        #expect(ALScoreFormat.point10Decimal.formatted(7.5) == "7.5")
+
+        #expect(ALScoreFormat.point10.maxValue == 10)
+        #expect(ALScoreFormat.point10.step == 1)
+        #expect(ALScoreFormat.point10.isSlider == true)
+        #expect(ALScoreFormat.point10.normalized(7.4) == 7)
+        #expect(ALScoreFormat.point10.formatted(7) == "7")
+
+        #expect(ALScoreFormat.point5.maxValue == 5)
+        #expect(ALScoreFormat.point5.isSlider == false)
+        #expect(ALScoreFormat.point5.normalized(6) == 5)
+        #expect(ALScoreFormat.point5.formatted(4) == "4/5")
+
+        #expect(ALScoreFormat.point3.maxValue == 3)
+        #expect(ALScoreFormat.point3.isSlider == false)
+        #expect(ALScoreFormat.point3.normalized(4) == 3)
+        #expect(ALScoreFormat.point3.formatted(3) == "")
+    }
+
+    @Test func viewerScoreFormatDecodesAndFallsBackSafely() throws {
+        let hundred = try JSONDecoder().decode(ALViewer.self, from: Data(#"""
+        {"id":1,"name":"bocchi","mediaListOptions":{"scoreFormat":"POINT_100"}}
+        """#.utf8))
+        #expect(hundred.mediaListOptions?.format == .point100)
+
+        let smiley = try JSONDecoder().decode(ALViewer.self, from: Data(#"""
+        {"id":2,"name":"kita","mediaListOptions":{"scoreFormat":"POINT_3"}}
+        """#.utf8))
+        #expect(smiley.mediaListOptions?.format == .point3)
+
+        let unknown = try JSONDecoder().decode(ALViewer.self, from: Data(#"""
+        {"id":3,"name":"ryo","mediaListOptions":{"scoreFormat":"FUTURE_SCALE"}}
+        """#.utf8))
+        #expect(unknown.mediaListOptions?.format == .point10)
+    }
+
     @Test func rateLimiterSpacesRequests() async throws {
         let limiter = AniListRateLimiter(capacity: 3, window: .seconds(60), spacing: .milliseconds(50))
         let clock = ContinuousClock()

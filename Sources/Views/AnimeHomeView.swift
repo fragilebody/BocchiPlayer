@@ -147,9 +147,20 @@ final class AnimeHomeFeed: ObservableObject {
         }
     }
 
-    /// The lists as kept now (after a change the user made), without asking AniList.
+    /// The lists and cards as kept now (after a change the user made), without asking AniList.
     func applyKeptLists() {
         if let lists = catalog.cachedLists() { applyLists(lists) }
+        for (section, items) in rows {
+            var updated = items
+            var changed = false
+            for index in updated.indices {
+                if let fresh = catalog.cached(updated[index].id), fresh != updated[index] {
+                    updated[index] = fresh
+                    changed = true
+                }
+            }
+            if changed { rows[section] = updated }
+        }
     }
 
     private func applyLists(_ lists: [ALListStatus: [ALMedia]]) {
@@ -262,21 +273,21 @@ struct AnimeHomeView: View {
     private func showAll(_ section: HomeSection) -> (() -> Void)? {
         let navigation = BocchiNavigation.shared
         switch section {
-        case .watching: return { navigation.watchlistStatus = .current; navigation.open(.watchlist) }
-        case .planning: return { navigation.watchlistStatus = .planning; navigation.open(.watchlist) }
-        case .recentlyCompleted: return { navigation.watchlistStatus = .completed; navigation.open(.watchlist) }
+        case .watching: return { navigation.open(.watchlist) { navigation.watchlistStatus = .current } }
+        case .planning: return { navigation.open(.watchlist) { navigation.watchlistStatus = .planning } }
+        case .recentlyCompleted: return { navigation.open(.watchlist) { navigation.watchlistStatus = .completed } }
         case .thisSeason:
             let now = AnimeSeason.current()
-            return { navigation.searchText = ""; navigation.searchFilters = SearchFilters(season: now.season, year: now.year); navigation.open(.search) }
+            return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters(season: now.season, year: now.year) } }
         case .nextSeason:
             let next = AnimeSeason.next()
-            return { navigation.searchText = ""; navigation.searchFilters = SearchFilters(season: next.season, year: next.year); navigation.open(.search) }
+            return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters(season: next.season, year: next.year) } }
         case .trending:
-            return { navigation.searchText = ""; navigation.searchFilters = SearchFilters(sort: "TRENDING_DESC"); navigation.open(.search) }
+            return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters(sort: "TRENDING_DESC") } }
         case .airingNow:
-            return { navigation.searchText = ""; navigation.searchFilters = SearchFilters(status: "RELEASING"); navigation.open(.search) }
+            return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters(status: "RELEASING") } }
         case .popular:
-            return { navigation.searchText = ""; navigation.searchFilters = SearchFilters(); navigation.open(.search) }
+            return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters() } }
         default: return nil
         }
     }

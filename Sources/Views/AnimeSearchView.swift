@@ -70,6 +70,13 @@ final class AnimeSearchModel: ObservableObject {
         Task { await load(reset: false) }
     }
 
+    func refreshEntry(mediaId: Int) {
+        guard let fresh = AnimeCatalog.shared.cached(mediaId),
+              let index = results.firstIndex(where: { $0.id == mediaId }),
+              results[index] != fresh else { return }
+        results[index] = fresh
+    }
+
     private func load(reset: Bool) async {
         guard let search = current else { return }
         isLoading = true
@@ -122,6 +129,9 @@ struct AnimeSearchView: View {
             if !navigation.searchText.isEmpty { try? await Task.sleep(for: AppConstants.API.searchDebounce) }
             guard !Task.isCancelled else { return }
             await model.run(navigation.searchFilters.search(text: navigation.searchText))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
+            if let mediaId = note.object as? Int { model.refreshEntry(mediaId: mediaId) }
         }
     }
 

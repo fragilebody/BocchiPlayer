@@ -224,11 +224,7 @@ struct AnimeActionBar: View {
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.75))
                 }
-                if let score = media.mediaListEntry?.score, score > 0 {
-                    Label(String(format: "%.1f", score), systemImage: "star.fill")
-                        .font(.callout)
-                        .foregroundStyle(.yellow)
-                }
+                RatingButton(media: media)
             }
             Spacer()
             Button { KeepOnDisk.start(media) } label: {
@@ -249,6 +245,191 @@ struct AnimeActionBar: View {
             .disabled(media.playableEpisodeCount == 0)
         }
         .controlSize(.large)
+    }
+}
+
+/// Low-key inline AniList rating trigger (no pill at rest) that opens a minimal rating popover.
+private struct RatingButton: View {
+    let media: ALMedia
+    @Environment(\.scoreFormat) private var scoreFormat
+    @State private var isPresented = false
+    @State private var isHovered = false
+
+    private var currentScore: Double { media.mediaListEntry?.score ?? 0 }
+
+    var body: some View {
+        Button { isPresented = true } label: {
+            Group {
+                if currentScore > 0 {
+                    UserRatingBadge(score: currentScore, format: scoreFormat, compact: false)
+                } else {
+                    Label("Rate", systemImage: "star")
+                        .foregroundStyle(.white.opacity(isHovered || isPresented ? 0.9 : 0.65))
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.white.opacity(isHovered || isPresented ? 0.09 : 0))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(currentScore > 0 ? "Edit your rating" : "Rate this anime")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            RatingPopover(media: media, scoreFormat: scoreFormat, isPresented: $isPresented)
+        }
+    }
+}
+
+/// Minimal popover for editing or clearing an AniList score in the user's chosen `ALScoreFormat`.
+private struct RatingPopover: View {
+    let media: ALMedia
+    let scoreFormat: ALScoreFormat
+    @Binding var isPresented: Bool
+    @State private var draft: Double
+    @State private var lastCommitted: Double
+    @State private var hoveredLevel: Int?
+
+    init(media: ALMedia, scoreFormat: ALScoreFormat, isPresented: Binding<Bool>) {
+        self.media = media
+        self.scoreFormat = scoreFormat
+        _isPresented = isPresented
+        let initial = scoreFormat.normalized(media.mediaListEntry?.score ?? 0)
+        _draft = State(initialValue: initial)
+        _lastCommitted = State(initialValue: initial)
+    }
+
+    private var displayedScore: Double {
+        if !scoreFormat.isSlider, let hoveredLevel { return Double(hoveredLevel) }
+        return draft
+    }
+
+    private var snappedDraft: Binding<Double> {
+        Binding(
+            get: { draft },
+            set: { draft = scoreFormat.normalized($0) }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Your Rating")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                if displayedScore > 0 {
+                    UserRatingBadge(score: displayedScore, format: scoreFormat, compact: false)
+                        .font(.subheadline.weight(.semibold))
+                } else {
+                    Text("Not Rated")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            switch scoreFormat {
+            case .point100, .point10Decimal, .point10:
+                sliderPicker
+            case .point5:
+                fiveStarPicker
+            case .point3:
+                threeSmileyPicker
+            }
+
+            if lastCommitted > 0 {
+                Button("Clear Rating") {
+                    draft = 0
+                    commit(0, dismiss: true)
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(width: 224)
+        .controlSize(.regular)
+        .onDisappear {
+            if scoreFormat.isSlider { commit(draft, dismiss: false) }
+        }
+    }
+
+    private var sliderPicker: some View {
+        VStack(spacing: 4) {
+            Slider(value: snappedDraft, in: 0...scoreFormat.maxValue, step: scoreFormat.step) { editing in
+                if !editing { commit(draft, dismiss: false) }
+            }
+            HStack {
+                Text("0")
+                Spacer()
+                Text("\(Int(scoreFormat.maxValue))")
+            }
+            .font(.caption2)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var fiveStarPicker: some View {
+        let filled = hoveredLevel ?? Int(draft.rounded())
+        return HStack(spacing: 8) {
+            ForEach(1...5, id: \.self) { star in
+                Button {
+                    draft = Double(star)
+                    commit(Double(star), dismiss: true)
+                } label: {
+                    Image(systemName: star <= filled ? "star.fill" : "star")
+                        .font(.title2)
+                        .foregroundStyle(star <= filled ? .yellow : .secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plain)
+                .onHover { isOver in
+                    if isOver { hoveredLevel = star } else if hoveredLevel == star { hoveredLevel = nil }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var threeSmileyPicker: some View {
+        let labels = [1: "Disliked", 2: "Neutral", 3: "Liked"]
+        let selected = Int(draft.rounded())
+        return HStack(spacing: 12) {
+            ForEach(1...3, id: \.self) { level in
+                let active = hoveredLevel == level || (hoveredLevel == nil && selected == level)
+                Button {
+                    draft = Double(level)
+                    commit(Double(level), dismiss: true)
+                } label: {
+                    SmileyRatingIcon(level: level, size: 24)
+                        .foregroundStyle(active ? .yellow : .secondary)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(active ? Color.yellow.opacity(0.14) : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(labels[level] ?? "")
+                .onHover { isOver in
+                    if isOver { hoveredLevel = level } else if hoveredLevel == level { hoveredLevel = nil }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func commit(_ score: Double, dismiss: Bool) {
+        let normalized = scoreFormat.normalized(score)
+        if dismiss { isPresented = false }
+        guard normalized != lastCommitted else { return }
+        lastCommitted = normalized
+        ListActions.setScore(normalized, format: scoreFormat, for: media)
     }
 }
 

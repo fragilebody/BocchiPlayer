@@ -115,7 +115,7 @@ nonisolated struct ALListEntry: Codable, Hashable, Sendable {
     var status: ALListStatus?
     var progress: Int?
     var `repeat`: Int?
-    /// 0–10 (POINT_10 format).
+    /// User's rating in their chosen AniList `ScoreFormat` (`0` when unrated).
     var score: Double?
     var updatedAt: Int?
     var startedAt: ALFuzzyDate?
@@ -245,13 +245,70 @@ nonisolated struct ALPageInfo: Codable, Hashable, Sendable {
     var total: Int?
 }
 
+nonisolated enum ALScoreFormat: String, Codable, Hashable, Sendable, CaseIterable {
+    case point100 = "POINT_100"
+    case point10Decimal = "POINT_10_DECIMAL"
+    case point10 = "POINT_10"
+    case point5 = "POINT_5"
+    case point3 = "POINT_3"
+
+    var maxValue: Double {
+        switch self {
+        case .point100: return 100
+        case .point10Decimal, .point10: return 10
+        case .point5: return 5
+        case .point3: return 3
+        }
+    }
+
+    var step: Double {
+        switch self {
+        case .point10Decimal: return 0.1
+        case .point100, .point10, .point5, .point3: return 1
+        }
+    }
+
+    /// Numeric scales edited with a slider (as opposed to 5 stars or 3 smileys).
+    var isSlider: Bool {
+        switch self {
+        case .point100, .point10Decimal, .point10: return true
+        case .point5, .point3: return false
+        }
+    }
+
+    /// Clamps `value` into `0...maxValue` and snaps it to `step`.
+    func normalized(_ value: Double) -> Double {
+        let clamped = min(max(value, 0), maxValue)
+        if self == .point10Decimal {
+            return (clamped * 10).rounded() / 10
+        }
+        return clamped.rounded()
+    }
+
+    /// Display text for a positive score in this format (empty for `.point3`, which renders an icon).
+    func formatted(_ score: Double) -> String {
+        let s = normalized(score)
+        switch self {
+        case .point100, .point10: return "\(Int(s.rounded()))"
+        case .point10Decimal: return String(format: "%.1f", s)
+        case .point5: return "\(Int(s.rounded()))/5"
+        case .point3: return ""
+        }
+    }
+}
+
 nonisolated struct ALViewer: Codable, Hashable, Sendable {
     struct Avatar: Codable, Hashable, Sendable { var large: String?; var medium: String? }
     struct Options: Codable, Hashable, Sendable { var titleLanguage: String?; var displayAdultContent: Bool? }
+    struct MediaListOptions: Codable, Hashable, Sendable {
+        var scoreFormat: String?
+        var format: ALScoreFormat { scoreFormat.flatMap(ALScoreFormat.init(rawValue:)) ?? .point10 }
+    }
     var id: Int
     var name: String
     var avatar: Avatar?
     var options: Options?
+    var mediaListOptions: MediaListOptions?
 }
 
 nonisolated struct ALListGroup: Codable, Hashable, Sendable {

@@ -40,28 +40,73 @@ enum BocchiSection: Hashable, Identifiable {
 
 @MainActor
 final class BocchiNavigation: ObservableObject {
+    struct ReturnTarget: Equatable {
+        var section: BocchiSection
+        var detailPath: [DetailRoute]
+        var detailSelection: [DetailRoute: String]
+        var searchText: String
+        var searchFilters: SearchFilters
+        var watchlistStatus: ALListStatus
+
+        var helpTitle: String {
+            detailPath.isEmpty ? "Back to \(section.title)" : "Back"
+        }
+    }
+
     static let shared = BocchiNavigation()
+
+    private let appState: AppState
+    private var isNavigatingProgrammatically = false
+    private var serverSubscription: AnyCancellable?
+
+    init(appState: AppState? = nil) {
+        let resolved = appState ?? .shared
+        self.appState = resolved
+        serverSubscription = resolved.$server
+            .dropFirst()
+            .sink { [weak self] _ in self?.returnStack.removeAll() }
+    }
 
     @Published var section: BocchiSection = .home {
         didSet {
-            guard section != oldValue else { return }
-            AppState.shared.closeDetailPages()
-            returnTo = nil
+            guard section != oldValue, !isNavigatingProgrammatically else { return }
+            appState.closeDetailPages()
+            returnStack.removeAll()
         }
     }
-    /// The page a "Show All" came from, for the Back button. Picking a page in the sidebar forgets it.
-    @Published private(set) var returnTo: BocchiSection?
+    /// Places a "Show All" or genre-tag jump came from, for the Back button. Picking a page in the sidebar forgets them.
+    @Published private(set) var returnStack: [ReturnTarget] = []
 
-    /// Opens `section` from the current page, with a Back button that returns to it.
-    func open(_ section: BocchiSection) {
-        let from = self.section
+    var returnTo: ReturnTarget? { returnStack.last }
+
+    /// Opens `section` from the current page, with a Back button that returns to it (including any open detail pages).
+    func open(_ section: BocchiSection, configure: () -> Void = {}) {
+        let current = ReturnTarget(
+            section: self.section,
+            detailPath: appState.detailPath,
+            detailSelection: appState.detailSelection,
+            searchText: searchText,
+            searchFilters: searchFilters,
+            watchlistStatus: watchlistStatus
+        )
+        let shouldRemember = self.section != section || !current.detailPath.isEmpty
+        configure()
+        isNavigatingProgrammatically = true
         self.section = section
-        if from != section { returnTo = from }
+        isNavigatingProgrammatically = false
+        appState.closeDetailPages()
+        if shouldRemember { returnStack.append(current) }
     }
 
     func goBack() {
-        guard let returnTo else { return }
-        section = returnTo
+        guard let target = returnStack.popLast() else { return }
+        isNavigatingProgrammatically = true
+        section = target.section
+        isNavigatingProgrammatically = false
+        searchText = target.searchText
+        searchFilters = target.searchFilters
+        watchlistStatus = target.watchlistStatus
+        appState.restoreDetailPages(target.detailPath, selection: target.detailSelection, animated: false)
     }
     /// What Search was last asked for, so the page comes back the same.
     @Published var searchText = ""
@@ -74,18 +119,19 @@ final class BocchiNavigation: ObservableObject {
 
     /// Opens an anime's page over the current section.
     func show(_ media: ALMedia) {
-        AppState.shared.showDetail(for: AniListMapper.item(media, language: BocchiSettings.titleLanguage))
+        appState.showDetail(for: AniListMapper.item(media, language: BocchiSettings.titleLanguage))
     }
 
     func show(mediaId: Int) {
-        AppState.shared.showDetail(for: MediaItem(id: AnimeID.media(mediaId).string, title: "", kind: .series))
+        appState.showDetail(for: MediaItem(id: AnimeID.media(mediaId).string, title: "", kind: .series))
     }
 
     /// Search, with one genre picked.
     func search(genre: String) {
-        searchText = ""
-        searchFilters = SearchFilters(genres: [genre])
-        open(.search)
+        open(.search) {
+            searchText = ""
+            searchFilters = SearchFilters(genres: [genre])
+        }
     }
 }
 
@@ -140,12 +186,13 @@ struct MainView: View {
                     AnimeDetailView(route: route)
                 }
                 .toolbar {
-                    // A page opened by "Show All": back to where it was opened. Detail pages bring their own.
-                    if navigation.returnTo != nil, appState.detailPath.isEmpty {
+                    // A page opened by "Show All" or a detail genre tag: back to where it was opened.
+                    // Detail pages bring their own.
+                    if let returnTo = navigation.returnTo, appState.detailPath.isEmpty {
                         ToolbarItem(placement: .navigation) {
                             Button { navigation.goBack() } label: { Label("Back", systemImage: "chevron.backward") }
                                 .keyboardShortcut("[", modifiers: .command)
-                                .help("Back to \(navigation.returnTo?.title ?? "")")
+                                .help(returnTo.helpTitle)
                         }
                     }
                 }

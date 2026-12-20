@@ -53,7 +53,14 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
         catalog.viewer = ALViewer(id: id, name: session.userName)
         // The avatar and preferences come with the full answer.
         Task { [catalog] in
-            if let viewer = try? await catalog.client.viewer(), viewer.id == id { catalog.viewer = viewer }
+            if let viewer = try? await catalog.client.viewer(), viewer.id == id {
+                catalog.viewer = viewer
+                let needsRefresh = await MainActor.run { BocchiSettings.shared.syncScoreFormat(from: viewer) }
+                if needsRefresh {
+                    _ = try? await catalog.lists(policy: .refresh)
+                    NotificationCenter.default.post(name: .animeChanged, object: nil)
+                }
+            }
         }
     }
 
@@ -61,6 +68,7 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
         lock.withLock { session = nil }
         catalog.client.token = nil
         catalog.forgetAccount()
+        Task { @MainActor in BocchiSettings.shared.clearScoreFormat() }
     }
 
     func isReachable(timeout: TimeInterval) async -> Bool {

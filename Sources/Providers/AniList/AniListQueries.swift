@@ -32,7 +32,7 @@ nonisolated enum AniListQueries {
     popularity
     countryOfOrigin
     nextAiringEpisode { episode airingAt timeUntilAiring }
-    mediaListEntry { id status progress repeat score(format: POINT_10) updatedAt startedAt { year month day } completedAt { year month day } }
+    mediaListEntry { id status progress repeat score updatedAt startedAt { year month day } completedAt { year month day } }
     """
 
     static let summary = """
@@ -56,7 +56,7 @@ nonisolated enum AniListQueries {
     """
 
     static let viewer = """
-    query { Viewer { id name avatar { large medium } options { titleLanguage displayAdultContent } } }
+    query { Viewer { id name avatar { large medium } options { titleLanguage displayAdultContent } mediaListOptions { scoreFormat } } }
     """
 
     static let media = """
@@ -113,7 +113,7 @@ nonisolated enum AniListQueries {
              $startedAt: FuzzyDateInput, $completedAt: FuzzyDateInput) {
       SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, repeat: $repeat, score: $score,
                          startedAt: $startedAt, completedAt: $completedAt) {
-        id status progress repeat score(format: POINT_10) updatedAt
+        id status progress repeat score updatedAt
         startedAt { year month day } completedAt { year month day }
       }
     }

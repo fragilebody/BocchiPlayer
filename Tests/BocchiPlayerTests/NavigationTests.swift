@@ -1,0 +1,170 @@
+//
+//  NavigationTests.swift
+//  BocchiPlayerTests
+//
+//  Verifies back navigation across section jumps (genre tags from detail pages and Home "Show All").
+//
+
+import Testing
+import KitaCore
+@testable import BocchiPlayer
+
+@MainActor
+@Suite("BocchiNavigation")
+struct NavigationTests {
+
+    private func makeNavigation() -> (BocchiNavigation, AppState) {
+        let appState = AppState(serverFactory: { _ in fatalError("unused in navigation tests") })
+        let navigation = BocchiNavigation(appState: appState)
+        return (navigation, appState)
+    }
+
+    @Test func genreTagFromDetailReturnsToDetailPageAndSelection() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .watchlist
+        nav.show(mediaId: 101)
+        let route = DetailRoute(itemId: AnimeID.media(101).string)
+        appState.rememberSelection("al:101:5", on: route)
+
+        nav.search(genre: "Action")
+
+        #expect(nav.section == .search)
+        #expect(nav.searchFilters == SearchFilters(genres: ["Action"]))
+        #expect(appState.detailPath.isEmpty)
+        #expect(nav.returnTo?.helpTitle == "Back")
+
+        nav.goBack()
+
+        #expect(nav.section == .watchlist)
+        #expect(appState.detailPath == [route])
+        #expect(appState.detailSelection[route] == "al:101:5")
+        #expect(nav.returnTo == nil)
+    }
+
+    @Test func genreTagFromRecommendedDetailRestoresFullDetailStack() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .watchlist
+        nav.show(mediaId: 101)
+        nav.show(mediaId: 202)
+        let expectedPath = [
+            DetailRoute(itemId: AnimeID.media(101).string),
+            DetailRoute(itemId: AnimeID.media(202).string),
+        ]
+
+        nav.search(genre: "Drama")
+        #expect(nav.section == .search)
+        #expect(appState.detailPath.isEmpty)
+
+        nav.goBack()
+        #expect(nav.section == .watchlist)
+        #expect(appState.detailPath == expectedPath)
+
+        // Closing the recommended page returns to the first detail page as usual.
+        appState.closeDetail(animated: false)
+        #expect(appState.detailPath == [expectedPath[0]])
+    }
+
+    @Test func genreTagFromSearchDetailRestoresDetailAndOriginalSearchQuery() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .search
+        nav.searchText = "frieren"
+        nav.searchFilters = SearchFilters(sort: "SCORE_DESC")
+        nav.show(mediaId: 154587)
+        let route = DetailRoute(itemId: AnimeID.media(154587).string)
+
+        nav.search(genre: "Fantasy")
+
+        #expect(nav.section == .search)
+        #expect(nav.searchText.isEmpty)
+        #expect(nav.searchFilters == SearchFilters(genres: ["Fantasy"]))
+        #expect(appState.detailPath.isEmpty)
+        #expect(nav.returnTo != nil)
+
+        nav.goBack()
+
+        #expect(nav.section == .search)
+        #expect(appState.detailPath == [route])
+        #expect(nav.searchText == "frieren")
+        #expect(nav.searchFilters == SearchFilters(sort: "SCORE_DESC"))
+        #expect(nav.returnTo == nil)
+    }
+
+    @Test func chainedGenreHopsUnwindInOrder() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .watchlist
+        nav.show(mediaId: 1)
+        nav.search(genre: "Action")
+        nav.show(mediaId: 2)
+        nav.search(genre: "Comedy")
+
+        #expect(nav.searchFilters == SearchFilters(genres: ["Comedy"]))
+        #expect(appState.detailPath.isEmpty)
+
+        // First back returns to anime 2 over the Action search.
+        nav.goBack()
+        #expect(nav.section == .search)
+        #expect(nav.searchFilters == SearchFilters(genres: ["Action"]))
+        #expect(appState.detailPath == [DetailRoute(itemId: AnimeID.media(2).string)])
+
+        // Closing anime 2 reveals the Action search, whose Back button returns to anime 1 on Watchlist.
+        appState.closeDetail(animated: false)
+        #expect(nav.returnTo != nil)
+        nav.goBack()
+        #expect(nav.section == .watchlist)
+        #expect(appState.detailPath == [DetailRoute(itemId: AnimeID.media(1).string)])
+        #expect(nav.returnTo == nil)
+    }
+
+    @Test func sidebarSwitchClearsDetailAndReturnHistory() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .watchlist
+        nav.show(mediaId: 101)
+        nav.search(genre: "Action")
+        nav.show(mediaId: 202)
+        #expect(!appState.detailPath.isEmpty)
+        #expect(nav.returnTo != nil)
+
+        nav.section = .home
+        #expect(appState.detailPath.isEmpty)
+        #expect(nav.returnTo == nil)
+    }
+
+    @Test func showAllFromHomeRestoresPriorStateOnBack() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .home
+        nav.watchlistStatus = .planning
+        nav.open(.watchlist) { nav.watchlistStatus = .completed }
+
+        #expect(nav.section == .watchlist)
+        #expect(nav.watchlistStatus == .completed)
+        #expect(nav.returnTo?.helpTitle == "Back to Home")
+
+        nav.goBack()
+        #expect(nav.section == .home)
+        #expect(nav.watchlistStatus == .planning)
+        #expect(appState.detailPath.isEmpty)
+        #expect(nav.returnTo == nil)
+    }
+
+    @Test func openSameSectionWithEmptyDetailPathDoesNotPushReturnTarget() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .search
+        nav.open(.search) { nav.searchFilters = SearchFilters(sort: "TRENDING_DESC") }
+
+        #expect(nav.returnTo == nil)
+        #expect(appState.detailPath.isEmpty)
+        nav.goBack()
+        #expect(nav.section == .search)
+    }
+
+    @Test func restoreDetailPagesDropsStaleSelectionKeys() {
+        let (_, appState) = makeNavigation()
+        let kept = DetailRoute(itemId: AnimeID.media(1).string)
+        let stray = DetailRoute(itemId: AnimeID.media(2).string)
+
+        appState.restoreDetailPages([kept], selection: [kept: "ep1", stray: "ep2"], animated: false)
+
+        #expect(appState.detailPath == [kept])
+        #expect(appState.detailSelection == [kept: "ep1"])
+    }
+}

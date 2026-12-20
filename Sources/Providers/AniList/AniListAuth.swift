@@ -26,6 +26,7 @@ final class AniListAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
         client.token = token
         let viewer = try await client.viewer()
         AnimeCatalog.shared.viewer = viewer
+        BocchiSettings.shared.syncScoreFormat(from: viewer)
         let session = ServerSession(kind: .anilist, serverURL: BocchiConstants.AniList.site,
                                     userId: String(viewer.id), userName: viewer.name)
         appState.signIn(kind: .anilist, session: session, token: token)

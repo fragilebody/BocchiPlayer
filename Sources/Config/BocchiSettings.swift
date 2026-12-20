@@ -45,6 +45,8 @@ final class BocchiSettings: ObservableObject {
 
     // Interface
     @Published var titleLanguage: TitleLanguage { didSet { save(titleLanguage.rawValue, .titleLanguage) } }
+    /// The signed-in user's AniList scoring format, synced from `Viewer.mediaListOptions.scoreFormat`.
+    @Published var scoreFormat: ALScoreFormat { didSet { save(scoreFormat.rawValue, .scoreFormat) } }
     @Published var showAdult: Bool { didSet { save(showAdult, .showAdult) } }
     @Published var hideSpoilerTags: Bool { didSet { save(hideSpoilerTags, .hideSpoilerTags) } }
     @Published var homeSections: [HomeSection] { didSet { save(homeSections.map(\.rawValue), .homeSections) } }
@@ -107,7 +109,7 @@ final class BocchiSettings: ObservableObject {
     @Published var rssFeeds: [String] { didSet { save(rssFeeds, .rssFeeds) } }
 
     private enum Key: String {
-        case titleLanguage, showAdult, hideSpoilerTags, homeSections
+        case titleLanguage, scoreFormat, showAdult, hideSpoilerTags, homeSections
         case downloadFolder, keepFiles, streamedDownload, downloadLimit, uploadLimit, maxConnections, seedingLimit, seedingRatioLimit
         case listenPort, enableDHT, enablePEX, enableUTP, extraTrackers
         case autoSelect, resolution, preferredAudio, preferredGroups
@@ -120,6 +122,7 @@ final class BocchiSettings: ObservableObject {
         self.defaults = defaults
         func value<T>(_ key: Key, _ fallback: T) -> T { defaults.object(forKey: key.rawValue) as? T ?? fallback }
         titleLanguage = TitleLanguage(rawValue: value(.titleLanguage, "romaji")) ?? .romaji
+        scoreFormat = ALScoreFormat(rawValue: value(.scoreFormat, ALScoreFormat.point10.rawValue)) ?? .point10
         showAdult = value(.showAdult, false)
         hideSpoilerTags = value(.hideSpoilerTags, true)
         let sections = (value(.homeSections, [String]()) as [String]).compactMap(HomeSection.init(rawValue:))
@@ -149,6 +152,23 @@ final class BocchiSettings: ObservableObject {
         skippedUpdateVersion = value(.skippedUpdateVersion, "")
         let lastCheckEpoch = defaults.object(forKey: Key.lastUpdateCheck.rawValue) as? TimeInterval
         lastUpdateCheck = lastCheckEpoch.map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// Updates `scoreFormat` from AniList's `Viewer` response. Returns `true` if the format changed
+    /// or was never recorded before (so callers can refresh cached lists to match the new scale).
+    @discardableResult
+    func syncScoreFormat(from viewer: ALViewer) -> Bool {
+        let recorded = defaults.string(forKey: Key.scoreFormat.rawValue)
+        let incoming = viewer.mediaListOptions?.format ?? .point10
+        let changed = recorded != incoming.rawValue
+        scoreFormat = incoming
+        save(incoming.rawValue, .scoreFormat)
+        return changed
+    }
+
+    func clearScoreFormat() {
+        scoreFormat = .point10
+        defaults.removeObject(forKey: Key.scoreFormat.rawValue)
     }
 
     /// KitaCore's player defaults, changed once for anime: watched at 85% (Shiru's default, the
