@@ -1,18 +1,22 @@
 {
   "fill" : {
-    "automatic-gradient" : "display-p3:0.96783,0.64332,0.67385,1.00000"
+    "automatic-gradient" : "display-p3:1.00000,0.76592,0.84141,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
-          "image-name" : "bocchi2.svg",
-          "name" : "bocchi2",
+          "blend-mode" : "normal",
+          "fill" : "automatic",
+          "glass" : true,
+          "hidden" : false,
+          "image-name" : "Bocchi.svg",
+          "name" : "Bocchi",
           "position" : {
-            "scale" : 1,
+            "scale" : 1.3,
             "translation-in-points" : [
-              18,
-              -40.973928753604035
+              2.0267958412098324,
+              -42.1488575343873
             ]
           }
         }
