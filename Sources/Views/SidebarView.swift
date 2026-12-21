@@ -86,14 +86,16 @@ private extension View {
 
 /// Being offline, and the account: a click offers signing in or out, and Settings.
 private struct SidebarFooter: View {
+    @ObservedObject private var appState = AppState.shared
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var reachability = ServerReachability.shared
     @Environment(\.isBrowsingAsGuest) private var isGuest
     @Environment(\.openSettings) private var openSettings
     @State private var auth = AniListAuth()
+    @State private var avatar = SidebarFooter.avatarRequest
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 8) {
             if reachability.isOffline {
                 HStack(spacing: 8) {
                     Label("Offline", systemImage: "wifi.slash")
@@ -102,7 +104,6 @@ private struct SidebarFooter: View {
                     Spacer()
                     Button("Retry") { reachability.check() }.controlSize(.small)
                 }
-                .padding(.horizontal, 8)
             }
             Menu {
                 if isGuest {
@@ -113,19 +114,19 @@ private struct SidebarFooter: View {
                 Divider()
                 Button("Settings…") { openSettings() }
             } label: {
-                HStack(spacing: 8) {
-                    avatar
-                    VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 10) {
+                    picture
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(isGuest ? "Guest" : settings.session?.userName ?? "AniList")
+                            .font(.subheadline)
+                            .fontWeight(.medium)
                         Text(isGuest ? "Not signed in" : "AniList")
-                            .font(.caption)
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
             .menuStyle(.button)
@@ -133,13 +134,21 @@ private struct SidebarFooter: View {
             .menuIndicator(.hidden)
             .accessibilityLabel("Account")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(12)
+        // The picture's address comes with AniList's answer about the account.
+        .onReceive(NotificationCenter.default.publisher(for: .viewerChanged).receive(on: RunLoop.main)) { _ in
+            avatar = Self.avatarRequest
+        }
+        .onChange(of: appState.serverID, initial: true) { avatar = Self.avatarRequest }
     }
 
-    private var avatar: some View {
+    private static var avatarRequest: ArtworkRequest? {
+        Artwork.avatarRequest(width: AppConstants.Layout.sidebarAvatarSize)
+    }
+
+    private var picture: some View {
         let size = AppConstants.Layout.sidebarAvatarSize
-        return CachedImage(isGuest ? nil : Artwork.avatarRequest(width: size)) { phase in
+        return CachedImage(isGuest ? nil : avatar) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFill()
             } else {
