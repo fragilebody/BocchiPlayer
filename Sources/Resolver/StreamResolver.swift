@@ -120,7 +120,7 @@ final class StreamResolver {
     func wantsStream(mediaId: Int, episode: Int) -> Bool {
         if overrides["\(mediaId):\(episode)"] != nil { return true }
         switch mode(for: mediaId) {
-        case .stream: return !store.enabledProviders.isEmpty
+        case .stream: return !store.enabledStreamingProviders.isEmpty
         case .torrent: return false
         case nil: return Self.forceOnline || BocchiSettings.shared.episodeSource == .online
         }
@@ -213,8 +213,8 @@ final class StreamResolver {
             Log.playback.notice("Streaming \(media.id) episode \(episode) from the pick: \(picked.providerName, privacy: .public) \(picked.server, privacy: .public)")
             return await picked.playbackSource()
         }
-        var providers = store.enabledProviders
-        if let only = Self.onlyProvider { providers = store.providers.filter { $0.id == only } }
+        var providers = store.enabledStreamingProviders
+        if let only = Self.onlyProvider { providers = store.streamingProviders.filter { $0.id == only } }
         guard !providers.isEmpty else { throw StreamResolverError.noProviders }
         // The provider the anime last streamed from goes first.
         if case .stream(let last)? = mode(for: media.id), let index = providers.firstIndex(where: { $0.id == last }) {

@@ -1,0 +1,91 @@
+//
+//  TorrentSearchSource.swift
+//  BocchiPlayer
+//
+//  Something that finds torrents for an episode. Two formats implement it: Shiru's torrent-source
+//  extensions (`ShiruTorrentSource`) and Seanime's anime-torrent providers (`SeanimeTorrentSource`).
+//  `SourceResolver` asks every enabled one the same way and merges what they find. Installing,
+//  updating and settings stay with each format's own store.
+//
+
+import Foundation
+import KitaCore
+
+/// What a source is asked for one episode.
+struct TorrentSearchRequest: Sendable {
+    var media: ALMedia
+    var episode: Int
+    /// Shiru's query (titles, AniDB and TVDB ids and numbers), which Seanime's options are made from too.
+    var query: TorrentQuery
+    var preferences: SourcePreferences
+    var isMovie: Bool
+    /// The whole show is out, so batches are worth asking for.
+    var wantsBatch: Bool
+
+    init(media: ALMedia, episode: Int, zip: AniZipData?, preferences: SourcePreferences) {
+        self.media = media
+        self.episode = episode
+        self.preferences = preferences
+        query = TorrentQueryBuilder.query(media: media, episode: episode, zip: zip, resolution: preferences.resolution)
+        isMovie = TorrentQueryBuilder.isMovie(media)
+        wantsBatch = TorrentQueryBuilder.wantsBatch(media) && !isMovie
+    }
+}
+
+@MainActor
+protocol TorrentSearchSource {
+    /// What its results carry as `TorrentResult.sourceId`.
+    var id: String { get }
+    var name: String { get }
+    /// What it found. Parts it doesn't do (a batch search, say) are left out rather than thrown;
+    /// it throws only when it failed outright.
+    func search(_ request: TorrentSearchRequest) async throws -> [TorrentResult]
+}
+
+/// A Shiru torrent-source extension, run by `ExtensionRuntime`.
+struct ShiruTorrentSource: TorrentSearchSource {
+    let source: InstalledSource
+
+    var id: String { source.id }
+    var name: String { source.config.name }
+
+    func search(_ request: TorrentSearchRequest) async throws -> [TorrentResult] {
+        var kinds: [ExtensionRuntime.QueryKind] = [.single]
+        if request.isMovie { kinds.append(.movie) }
+        if request.wantsBatch { kinds.append(.batch) }
+        // Every kind starts at once; awaited in turn (see `SourceResolver.search` on task groups).
+        let tasks = kinds.map { kind in
+            (kind, Task { @MainActor in try await ExtensionRuntime.shared.query(source, kind: kind, request.query) })
+        }
+        var found: [TorrentResult] = []
+        var failure: Error?
+        for (kind, task) in tasks {
+            do {
+                found += try await task.value
+            } catch {
+                // A source that only does single episodes says so for batches and movies; that's no failure.
+                if kind != .single, ExtensionRuntime.describe(error).localizedCaseInsensitiveContains("does not implement") { continue }
+                failure = failure ?? error
+            }
+        }
+        if found.isEmpty, let failure { throw failure }
+        return found
+    }
+}
+
+/// Every enabled source of either format, for searching and naming results.
+@MainActor
+enum TorrentSources {
+    static var enabled: [any TorrentSearchSource] {
+        ExtensionStore.shared.enabledSources.map(ShiruTorrentSource.init)
+            + StreamProviderStore.shared.enabledTorrentProviders.map(SeanimeTorrentSource.init)
+    }
+
+    /// The name of the source a result came from (also for one since disabled), else its id.
+    static func name(of sourceId: String) -> String {
+        if let provider = StreamProviderStore.shared.provider(SeanimeTorrentSource.providerID(from: sourceId) ?? "") {
+            return provider.manifest.name
+        }
+        return ExtensionStore.shared.sources.first { $0.id == sourceId }?.config.name ?? sourceId
+    }
+}

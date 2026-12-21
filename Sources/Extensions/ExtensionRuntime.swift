@@ -54,6 +54,8 @@ final class ExtensionRuntime: NSObject {
         // The page is in no window; its timers (a provider's waits and retries) must still run.
         configuration.preferences.inactiveSchedulingPolicy = .none
         let view = WKWebView(frame: .zero, configuration: configuration)
+        // Answers Seanime's synchronous `$habari.parse` (through `prompt()`); held by the singleton.
+        view.uiDelegate = SeanimeHabari.shared
         webView = view
         let ready = Task { @MainActor in
             let delegate = NavigationWaiter()

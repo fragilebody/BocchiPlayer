@@ -2,7 +2,7 @@
 //  SeanimeRuntime.swift
 //  BocchiPlayer
 //
-//  Runs Seanime online-streaming providers in the hidden extension page `ExtensionRuntime` keeps.
+//  Runs Seanime online-streaming and anime-torrent providers in the hidden extension page `ExtensionRuntime` keeps.
 //  The page is given Seanime's runtime once (crypto-js, Sucrase for TypeScript, and
 //  `seanime-prelude.js`); each provider is then made from its saved code with bindings of its own.
 //
@@ -72,7 +72,8 @@ final class SeanimeRuntime {
     /// The page that was given the runtime scripts, and the task doing it.
     private weak var preparedPage: WKWebView?
     private var preparing: Task<WKWebView, Error>?
-    private var loaded: [String: Task<StreamProviderSettings, Error>] = [:]
+    /// Each provider made, with the JSON of its `getSettings()` answer (its shape depends on the kind).
+    private var loaded: [String: Task<Data, Error>] = [:]
     /// Where a provider's code comes from (tests give their own).
     var codeLoader: (InstalledStreamProvider) -> String? = { StreamProviderStore.shared.code(for: $0) }
 
@@ -116,22 +117,34 @@ final class SeanimeRuntime {
         }
     }
 
-    /// Makes the provider (once) and answers its settings.
+    /// Makes an online-streaming provider (once) and answers its settings.
     @discardableResult
     func settings(for provider: InstalledStreamProvider) async throws -> StreamProviderSettings {
+        let json = try await load(provider)
+        return (try? JSONDecoder().decode(StreamProviderSettings.self, from: json)) ?? StreamProviderSettings(episodeServers: [], supportsDub: false)
+    }
+
+    /// Makes an anime-torrent provider (once) and answers its settings.
+    @discardableResult
+    func torrentSettings(for provider: InstalledStreamProvider) async throws -> TorrentProviderSettings {
+        let json = try await load(provider)
+        return (try? JSONDecoder().decode(TorrentProviderSettings.self, from: json)) ?? TorrentProviderSettings()
+    }
+
+    /// Makes the provider (once); answers the JSON of its `getSettings()`.
+    private func load(_ provider: InstalledStreamProvider) async throws -> Data {
         let view = try await page()
         if let task = loaded[provider.id] { return try await task.value }
-        let task = Task { @MainActor () throws -> StreamProviderSettings in
+        let task = Task { @MainActor () throws -> Data in
             guard let code = self.codeLoader(provider) else { throw SeanimeError.noCode(provider.manifest.name) }
             let values = provider.effectiveValues
             let filled = InstalledStreamProvider.substitutingPlaceholders(in: code, fields: provider.fields, values: values)
             let prefs = String(data: (try? JSONEncoder().encode(values)) ?? Data("{}".utf8), encoding: .utf8) ?? "{}"
-            Log.playback.notice("Loading streaming provider \(provider.manifest.name, privacy: .public)")
+            Log.playback.notice("Loading Seanime provider \(provider.manifest.name, privacy: .public)")
             let answer = try await view.callAsyncJavaScript("return window.__seanime.load(id, code, ts, prefs)", arguments: [
                 "id": provider.id, "code": filled, "ts": provider.manifest.isTypeScript, "prefs": prefs,
             ], in: nil, contentWorld: .page)
-            guard let json = answer as? String, let data = json.data(using: .utf8) else { return StreamProviderSettings(episodeServers: [], supportsDub: false) }
-            return (try? JSONDecoder().decode(StreamProviderSettings.self, from: data)) ?? StreamProviderSettings(episodeServers: [], supportsDub: false)
+            return (answer as? String).flatMap { $0.data(using: .utf8) } ?? Data("null".utf8)
         }
         loaded[provider.id] = task
         do {
@@ -177,13 +190,41 @@ final class SeanimeRuntime {
         return answer
     }
 
+    // MARK: - Anime-torrent provider calls
+
+    func torrentSmartSearch(_ provider: InstalledStreamProvider, _ options: TorrentSmartSearchOptions) async throws -> [AnimeTorrent] {
+        let json = try await call(provider, "smartSearch", arguments: [Self.json(options)], timeout: Self.searchTimeout,
+                                  what: "Searching \(provider.manifest.name)")
+        return (try? JSONDecoder().decode([LossyElement<AnimeTorrent>].self, from: json))?.compactMap(\.value) ?? []
+    }
+
+    func torrentSearch(_ provider: InstalledStreamProvider, _ options: TorrentSimpleSearchOptions) async throws -> [AnimeTorrent] {
+        let json = try await call(provider, "search", arguments: [Self.json(options)], timeout: Self.searchTimeout,
+                                  what: "Searching \(provider.manifest.name)")
+        return (try? JSONDecoder().decode([LossyElement<AnimeTorrent>].self, from: json))?.compactMap(\.value) ?? []
+    }
+
+    /// `getTorrentMagnetLink(torrent)`; empty when the provider has none.
+    func torrentMagnetLink(_ provider: InstalledStreamProvider, _ torrent: AnimeTorrent) async throws -> String {
+        let json = try await call(provider, "getTorrentMagnetLink", arguments: [Self.json(torrent)], timeout: Self.callTimeout,
+                                  what: "Getting a magnet link from \(provider.manifest.name)")
+        return (try? JSONDecoder().decode(String.self, from: json)) ?? ""
+    }
+
+    /// `getTorrentInfoHash(torrent)`; empty when the provider has none.
+    func torrentInfoHash(_ provider: InstalledStreamProvider, _ torrent: AnimeTorrent) async throws -> String {
+        let json = try await call(provider, "getTorrentInfoHash", arguments: [Self.json(torrent)], timeout: Self.callTimeout,
+                                  what: "Getting an info hash from \(provider.manifest.name)")
+        return (try? JSONDecoder().decode(String.self, from: json)) ?? ""
+    }
+
     private static func json<T: Encodable>(_ value: T) -> String {
         String(data: (try? JSONEncoder().encode(value)) ?? Data("null".utf8), encoding: .utf8) ?? "null"
     }
 
     /// Calls a provider method; answers the JSON of what it returned (`null` for nothing).
     private func call(_ provider: InstalledStreamProvider, _ method: String, arguments: [String], timeout: Duration, what: String) async throws -> Data {
-        try await settings(for: provider)
+        _ = try await load(provider)
         guard let view = preparedPage else { throw SeanimeError.failed("The extension page closed.") }
         let args = "[" + arguments.joined(separator: ",") + "]"
         let id = provider.id

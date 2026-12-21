@@ -2,8 +2,8 @@
 //  SourcesSettingsTab.swift
 //  BocchiPlayer
 //
-//  Settings ▸ Sources: the torrent-source extensions (Shiru's format), the online-streaming
-//  providers (Seanime's format), and how an episode's video is picked.
+//  Settings ▸ Sources: the torrent sources (Shiru's extensions and Seanime's anime-torrent
+//  providers), the online-streaming providers (Seanime's), and how an episode's video is picked.
 //
 
 import SwiftUI
@@ -23,7 +23,7 @@ struct SourcesSettingsTab: View {
     private static let boxHeight: CGFloat = 250
     private static let listWidth: CGFloat = 200
 
-    /// List tags: "t:<id>" for a torrent source, "s:<id>" for a streaming provider.
+    /// List tags: "t:<id>" for a Shiru torrent source, "s:<id>" for a Seanime provider of either kind.
     private var selectedTag: String? {
         if let selection, selectedSource(selection) != nil || selectedProvider(selection) != nil { return selection }
         if let first = store.sources.first { return "t:" + first.id }
@@ -54,7 +54,7 @@ struct SourcesSettingsTab: View {
                         StreamProviderDetail(provider: provider, problem: streams.problems[provider.id])
                             .id("s:" + provider.id)
                     } else {
-                        Text("BocchiPlayer finds torrents through sources you add, in the same format as Shiru's extensions, and streams through Seanime's online-streaming providers. Click + to add one.")
+                        Text("BocchiPlayer finds torrents through sources you add, Shiru's extensions or Seanime's anime-torrent providers, and streams through Seanime's online-streaming providers. Click + to add one.")
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(24)
@@ -156,7 +156,9 @@ struct SourcesSettingsTab: View {
     private var sourceList: some View {
         List(selection: Binding(get: { selectedTag }, set: { selection = $0 })) {
             Section("Torrent sources") {
-            ForEach(store.sources) { source in
+            // Identified by their tags: a Shiru source and a Seanime provider can share an id
+            // (both AnimeTosho ones are "animetosho-new"), and the same id twice in a list draws one row twice.
+            ForEach(store.sources, id: \.listTag) { source in
                 HStack(spacing: 8) {
                     Toggle("", isOn: Binding(get: { source.enabled }, set: { store.setEnabled($0, source.id) }))
                         .labelsHidden()
@@ -169,30 +171,38 @@ struct SourcesSettingsTab: View {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     }
                 }
-                .tag("t:" + source.id)
+                .tag(source.listTag)
             }
+            ForEach(streams.torrentProviders, id: \.listTag) { providerRow($0, help: $0.enabled ? "Searched" : "Not searched", format: "Seanime") }
             }
             Section("Streaming providers") {
-                ForEach(streams.providers) { provider in
-                    HStack(spacing: 8) {
-                        Toggle("", isOn: Binding(get: { provider.enabled }, set: { streams.setEnabled($0, provider.id) }))
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            .help(provider.enabled ? "Used" : "Not used")
-                        SourceIcon(icon: provider.manifest.icon, size: 20)
-                        Text(provider.manifest.name).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if streams.problems[provider.id] != nil {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        }
-                    }
-                    .tag("s:" + provider.id)
-                }
+                ForEach(streams.streamingProviders, id: \.listTag) { providerRow($0, help: $0.enabled ? "Used" : "Not used") }
             }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .frame(width: Self.listWidth)
+    }
+
+    /// A Seanime provider of either kind.
+    /// `format` tells it apart from Shiru sources listed with it (a site can have both).
+    private func providerRow(_ provider: InstalledStreamProvider, help: String, format: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            Toggle("", isOn: Binding(get: { provider.enabled }, set: { streams.setEnabled($0, provider.id) }))
+                .labelsHidden()
+                .toggleStyle(.checkbox)
+                .help(help)
+            SourceIcon(icon: provider.manifest.icon, size: 20)
+            Text(provider.manifest.name).lineLimit(1)
+            Spacer(minLength: 0)
+            if let format {
+                Text(format).font(.caption2).foregroundStyle(.secondary).fixedSize()
+            }
+            if streams.problems[provider.id] != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+        .tag(provider.listTag)
     }
 }
 
@@ -256,7 +266,7 @@ private struct StreamProviderDetail: View {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Toggle("Stream from this provider", isOn: Binding(get: { provider.enabled }, set: { streams.setEnabled($0, provider.id) }))
+                Toggle(provider.isTorrentProvider ? "Search for torrents with this provider" : "Stream from this provider", isOn: Binding(get: { provider.enabled }, set: { streams.setEnabled($0, provider.id) }))
                 if let description = provider.manifest.description, !description.isEmpty {
                     Text(description).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -293,14 +303,15 @@ private struct StreamProviderDetail: View {
     }
 
     private var subtitle: String {
-        var parts = ["Version \(provider.manifest.version)"]
+        var parts = [provider.isTorrentProvider ? "Seanime torrent provider" : "Seanime streaming provider",
+                     "Version \(provider.manifest.version)"]
         if let author = provider.manifest.author, !author.isEmpty { parts.append("by \(author)") }
         if let lang = provider.manifest.lang, !lang.isEmpty, lang != "multi" { parts.append(lang.uppercased()) }
         return parts.joined(separator: " · ")
     }
 }
 
-/// Adds a repository or folder of sources, or Seanime provider manifests.
+/// Adds a repository or folder of Shiru sources, or Seanime online-streaming or anime-torrent provider manifests.
 private struct AddSourceSheet: View {
     let onAdded: (Int) -> Void
     @ObservedObject private var store = ExtensionStore.shared
@@ -312,7 +323,7 @@ private struct AddSourceSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Sources").font(.headline)
-            Text("A Shiru extension repository or folder (gh:user/repo, npm:package, a link to its index.json, or a folder on this Mac), or a link to a Seanime online-streaming provider's manifest.json.")
+            Text("A Shiru extension repository or folder (gh:user/repo, npm:package, a link to its index.json, or a folder on this Mac), or a link to a Seanime online-streaming or anime-torrent provider's manifest.json.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -342,7 +353,14 @@ private struct AddSourceSheet: View {
             do {
                 let trimmed = address.trimmingCharacters(in: .whitespaces)
                 if let count = try await StreamProviderStore.shared.addIfSeanime(trimmed) {
-                    for provider in StreamProviderStore.shared.providers { _ = try? await SeanimeRuntime.shared.settings(for: provider) }
+                    // Made once now, so a provider that doesn't load shows why in the list.
+                    for provider in StreamProviderStore.shared.providers {
+                        if provider.isTorrentProvider {
+                            _ = try? await SeanimeRuntime.shared.torrentSettings(for: provider)
+                        } else {
+                            _ = try? await SeanimeRuntime.shared.settings(for: provider)
+                        }
+                    }
                     onAdded(count)
                     dismiss()
                     return
@@ -448,4 +466,12 @@ private struct SourceSettingsFields: View {
             }
         }
     }
+}
+
+private extension InstalledSource {
+    var listTag: String { "t:" + id }
+}
+
+private extension InstalledStreamProvider {
+    var listTag: String { "s:" + id }
 }

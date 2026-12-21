@@ -5,8 +5,8 @@
 //  Finds a torrent for an episode and turns it into something the player can play:
 //
 //  1. A torrent already chosen for this anime that has the episode (a batch) plays at once.
-//  2. Otherwise every enabled source is asked (single, plus batch or movie when they fit), the
-//     answers are merged and their peer counts scraped, and the best is played after a short
+//  2. Otherwise every enabled source (`TorrentSearchSource`: Shiru extensions and Seanime anime-torrent
+//     providers) is asked for the episode, the answers are merged and their peer counts scraped, and the best is played after a short
 //     countdown in the picker, or the user picks one there.
 //  3. The torrent is added, its file for the episode found, and streamed.
 //
@@ -44,7 +44,8 @@ final class SourceResolver {
     static let shared = SourceResolver()
 
     private let torrents: TorrentService
-    private let store: ExtensionStore
+    /// The sources to ask; every enabled one of either format, unless a test gives its own.
+    private let sources: () -> [any TorrentSearchSource]
     /// Torrents played for each anime (info-hashes, newest first), to find its other episodes in.
     private var chosen: [Int: [ChosenTorrent]]
     /// A torrent picked on the anime's page for the next play of an episode.
@@ -58,9 +59,12 @@ final class SourceResolver {
         var isBatch: Bool
     }
 
-    init(torrents: TorrentService = .shared, store: ExtensionStore = .shared, file: URL? = SourceResolver.defaultFile) {
+    /// - Parameter sources: The sources to ask (tests); every enabled one when nil. (Not a default
+    ///   closure: default arguments are evaluated off the main actor.)
+    init(torrents: TorrentService = .shared, sources: (() -> [any TorrentSearchSource])? = nil,
+         file: URL? = SourceResolver.defaultFile) {
         self.torrents = torrents
-        self.store = store
+        self.sources = sources ?? { TorrentSources.enabled }
         self.file = file
         if let file, let data = try? Data(contentsOf: file),
            let stored = try? JSONDecoder().decode([String: [ChosenTorrent]].self, from: data) {
@@ -87,41 +91,11 @@ final class SourceResolver {
     // MARK: - Searching
 
     func search(media: ALMedia, episode: Int, zip: AniZipData?) async throws -> SourceSearch {
-        let sources = store.enabledSources
+        let sources = sources()
         guard !sources.isEmpty else { throw SourceError.noSources }
         let preferences = BocchiSettings.sourcePreferences
-        let query = TorrentQueryBuilder.query(media: media, episode: episode, zip: zip, resolution: preferences.resolution)
-        let movie = TorrentQueryBuilder.isMovie(media)
-        let batch = TorrentQueryBuilder.wantsBatch(media) && !movie
-        var found: [TorrentResult] = []
-        var problems: [String] = []
-        // Every query starts at once and is awaited in turn. Not a task group: with main-actor
-        // children awaited on the main actor, an optimized build let the group's wait end before
-        // the sources answered (0 found at once), and a late answer then crashed the app.
-        var queries: [(name: String, task: Task<[TorrentResult], Error>)] = []
-        for source in sources {
-            var kinds: [ExtensionRuntime.QueryKind] = [.single]
-            if movie { kinds.append(.movie) }
-            if batch { kinds.append(.batch) }
-            for kind in kinds {
-                queries.append((source.config.name, Task { @MainActor in
-                    try await ExtensionRuntime.shared.query(source, kind: kind, query)
-                }))
-            }
-        }
-        for (name, task) in queries {
-            do {
-                let results = try await task.value
-                Log.playback.notice("\(name, privacy: .public): \(results.count) results")
-                found += results
-            } catch {
-                let message = ExtensionRuntime.describe(error)
-                // A source that only does single episodes says so for batches; that is no failure.
-                if !message.localizedCaseInsensitiveContains("does not implement") {
-                    problems.append("\(name): \(message)")
-                }
-            }
-        }
+        let request = TorrentSearchRequest(media: media, episode: episode, zip: zip, preferences: preferences)
+        let (found, problems) = await Self.ask(sources, request)
         var results = TorrentRanker.dedupe(found)
         Log.playback.notice("Sources found \(results.count) torrents for \(media.id) episode \(episode); problems: \(problems.joined(separator: "; "), privacy: .public)")
         let hashes = results.map(\.hash)
@@ -132,6 +106,26 @@ final class SourceResolver {
             results = TorrentRanker.applyScrape(results, counts.mapValues { ($0.seeders, $0.leechers, $0.downloads) })
         }
         return SourceSearch(results: results, best: TorrentRanker.best(results, preferences: preferences), problems: problems)
+    }
+
+    /// Every source's results, and why the failed ones failed. Every source starts at once and is
+    /// awaited in turn. Not a task group: with main-actor children awaited on the main actor, an
+    /// optimized build let the group's wait end before the sources answered (0 found at once), and
+    /// a late answer then crashed the app.
+    static func ask(_ sources: [any TorrentSearchSource], _ request: TorrentSearchRequest) async -> (results: [TorrentResult], problems: [String]) {
+        let tasks = sources.map { source in (source.name, Task { @MainActor in try await source.search(request) }) }
+        var found: [TorrentResult] = []
+        var problems: [String] = []
+        for (name, task) in tasks {
+            do {
+                let results = try await task.value
+                Log.playback.notice("\(name, privacy: .public): \(results.count) results")
+                found += results
+            } catch {
+                problems.append("\(name): \(ExtensionRuntime.describe(error))")
+            }
+        }
+        return (found, problems)
     }
 
     // MARK: - Playing
@@ -160,8 +154,8 @@ final class SourceResolver {
             }
         }
 
-        Log.playback.notice("Searching \(self.store.enabledSources.count) sources for \(media.id) episode \(episode)")
-        let count = store.enabledSources.count
+        let count = sources().count
+        Log.playback.notice("Searching \(count) sources for \(media.id) episode \(episode)")
         PlaybackManager.shared.preparationMessage = count == 1 ? "Searching for torrents…" : "Searching \(count) sources…"
         let search = try await search(media: media, episode: episode, zip: zip)
         guard !search.results.filter({ $0.seeders > 0 }).isEmpty || search.best != nil else {

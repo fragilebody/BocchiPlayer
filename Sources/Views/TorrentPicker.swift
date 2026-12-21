@@ -132,7 +132,7 @@ struct TorrentPickerSheet: View {
                     .width(60)
                 TableColumn("Date") { r in Text(r.date.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "–") }
                     .width(90)
-                TableColumn("Source") { r in Text(ExtensionStore.shared.sources.first { $0.id == r.sourceId }?.config.name ?? r.sourceId) }
+                TableColumn("Source") { r in Text(TorrentSources.name(of: r.sourceId)) }
                     .width(90)
             }
             .contextMenu(forSelectionType: TorrentResult.ID.self) { _ in } primaryAction: { ids in

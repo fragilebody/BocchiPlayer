@@ -207,7 +207,7 @@ struct StreamPickerSheet: View {
 
     private func reload() {
         models.forEach { $0.stop() }
-        models = StreamProviderStore.shared.enabledProviders.map {
+        models = StreamProviderStore.shared.enabledStreamingProviders.map {
             StreamProviderModel(provider: $0, media: request.media, episode: request.episode, dub: dub)
         }
         models.forEach { $0.start() }

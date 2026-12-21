@@ -2,10 +2,12 @@
 //  StreamProviderStore.swift
 //  BocchiPlayer
 //
-//  The Seanime online-streaming providers the user added (Settings ▸ Sources). Kept in a file of
-//  their own, apart from the Shiru torrent sources' `extensions.json`, so an older build sharing
-//  Application Support never meets entries it can't read. Each provider's code is saved next to it,
-//  so it loads offline and isn't fetched again every launch.
+//  The Seanime extensions the user added (Settings ▸ Sources): online-streaming providers and
+//  anime-torrent providers. Each kind is kept in a file of its own (`stream-providers.json`,
+//  `torrent-providers.json`), apart from the Shiru torrent sources' `extensions.json`, so an older
+//  build sharing Application Support never meets entries it can't read (or takes a torrent provider
+//  for a stream). Each provider's code is saved next to them, so it loads offline and isn't fetched
+//  again every launch.
 //
 
 import Foundation
@@ -25,8 +27,8 @@ nonisolated enum StreamProviderError: LocalizedError, Equatable {
         case .badURL(let url): return "\(url) is not a manifest address. Use a link to the extension's manifest.json."
         case .manifest(let why): return "The manifest could not be read: \(why)"
         case .wrongType(let name, let type):
-            return "\(name) is a Seanime \(type) extension. BocchiPlayer runs Seanime's online-streaming providers only."
-        case .noProviders: return "That address lists no Seanime online-streaming providers."
+            return "\(name) is a Seanime \(type) extension. BocchiPlayer runs Seanime's online-streaming and anime-torrent providers only."
+        case .noProviders: return "That address lists no Seanime online-streaming or anime-torrent providers."
         case .payload(let why): return "The provider's code could not be downloaded: \(why)"
         }
     }
@@ -44,8 +46,10 @@ final class StreamProviderStore: ObservableObject {
 
     init(folder: URL? = StreamProviderStore.defaultFolder) {
         self.folder = folder
-        if let file = listFile, let data = try? Data(contentsOf: file) {
-            providers = (try? JSONDecoder().decode([InstalledStreamProvider].self, from: data)) ?? []
+        for file in [listFile, torrentListFile].compactMap({ $0 }) {
+            guard let data = try? Data(contentsOf: file),
+                  let saved = try? JSONDecoder().decode([InstalledStreamProvider].self, from: data) else { continue }
+            providers += saved.filter { provider in !providers.contains { $0.id == provider.id } }
         }
     }
 
@@ -54,10 +58,16 @@ final class StreamProviderStore: ObservableObject {
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
     }
 
+    /// The online-streaming providers.
     private var listFile: URL? { folder?.appendingPathComponent("stream-providers.json") }
+    /// The anime-torrent providers.
+    private var torrentListFile: URL? { folder?.appendingPathComponent("torrent-providers.json") }
     private var codeFolder: URL? { folder?.appendingPathComponent("StreamProviders", isDirectory: true) }
 
-    var enabledProviders: [InstalledStreamProvider] { providers.filter(\.enabled) }
+    var streamingProviders: [InstalledStreamProvider] { providers.filter { !$0.isTorrentProvider } }
+    var torrentProviders: [InstalledStreamProvider] { providers.filter(\.isTorrentProvider) }
+    var enabledStreamingProviders: [InstalledStreamProvider] { streamingProviders.filter(\.enabled) }
+    var enabledTorrentProviders: [InstalledStreamProvider] { torrentProviders.filter(\.enabled) }
 
     func provider(_ id: String) -> InstalledStreamProvider? { providers.first { $0.id == id } }
 
@@ -97,17 +107,24 @@ final class StreamProviderStore: ObservableObject {
     }
 
     private func add(_ manifests: [SeanimeManifest], from address: String) async throws -> Int {
-        let streaming = manifests.filter { $0.type == SeanimeManifest.onlineStreamType }
-        if streaming.isEmpty {
-            if let other = manifests.first { throw StreamProviderError.wrongType(other.name, other.type) }
-            throw StreamProviderError.noProviders
-        }
-        for manifest in streaming {
+        let supported = try Self.supported(manifests)
+        for manifest in supported {
             let code = try await Self.payload(of: manifest, manifestAddress: address)
             install(manifest, code: code, from: address)
         }
         save()
-        return streaming.count
+        return supported.count
+    }
+
+    /// The manifests of a kind BocchiPlayer runs (online-streaming and anime-torrent providers).
+    /// Throws when there are none, naming the first other kind found.
+    nonisolated static func supported(_ manifests: [SeanimeManifest]) throws -> [SeanimeManifest] {
+        let supported = manifests.filter { SeanimeManifest.supportedTypes.contains($0.type) }
+        if supported.isEmpty {
+            if let other = manifests.first { throw StreamProviderError.wrongType(other.name, other.type) }
+            throw StreamProviderError.noProviders
+        }
+        return supported
     }
 
     private func install(_ manifest: SeanimeManifest, code: String, from address: String) {
@@ -172,11 +189,15 @@ final class StreamProviderStore: ObservableObject {
         return updated
     }
 
+    /// Each kind to its own file. A file with nothing left in it is removed.
     private func save() {
-        guard let file = listFile else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try? JSONEncoder().encode(providers)
-        try? data?.write(to: file, options: .atomic)
+        for (file, list) in [(listFile, streamingProviders), (torrentListFile, torrentProviders)] {
+            guard let file else { continue }
+            if list.isEmpty, !FileManager.default.fileExists(atPath: file.path) { continue }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try? JSONEncoder().encode(list)
+            try? data?.write(to: file, options: .atomic)
+        }
     }
 
     // MARK: - Manifests

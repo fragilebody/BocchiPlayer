@@ -150,7 +150,7 @@ struct BocchiPlayerApp: App {
             if !source.isEmpty {
                 do {
                     if let count = try await StreamProviderStore.shared.addIfSeanime(source) {
-                        Log.playback.notice("BOCCHI_ADD_SOURCE: added \(count) streaming provider(s)")
+                        Log.playback.notice("BOCCHI_ADD_SOURCE: added \(count) Seanime provider(s)")
                     } else {
                         _ = try await ExtensionStore.shared.add(source)
                         Log.playback.notice("BOCCHI_ADD_SOURCE: added a torrent source list")

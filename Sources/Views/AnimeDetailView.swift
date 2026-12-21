@@ -249,10 +249,10 @@ struct AnimeActionBar: View {
             } label: {
                 Label("Choose Stream…", systemImage: "play.tv")
             }
-            .help(streams.enabledProviders.isEmpty
+            .help(streams.enabledStreamingProviders.isEmpty
                   ? "Add a streaming provider in Settings ▸ Sources to stream episodes online"
                   : "Pick which online stream (provider, server and quality) to play for the selected episode")
-            .disabled(media.playableEpisodeCount == 0 || streams.enabledProviders.isEmpty)
+            .disabled(media.playableEpisodeCount == 0 || streams.enabledStreamingProviders.isEmpty)
         }
         .controlSize(.large)
     }

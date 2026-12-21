@@ -2,10 +2,12 @@
 //  SeanimeManifest.swift
 //  BocchiPlayer
 //
-//  Seanime's extension format (seanime/internal/extension/extension.go), for its online-streaming
-//  providers: a manifest names the code (`payload` inline, or `payloadURI`) and the settings it reads
-//  through `$getUserPreference`. And what a provider's `search`, `findEpisodes`, `findEpisodeServer`
-//  and `getSettings` answer (seanime/internal/extension/hibike/onlinestream/types.go).
+//  Seanime's extension format (seanime/internal/extension/extension.go), for its online-streaming and
+//  anime-torrent providers: a manifest names the code (`payload` inline, or `payloadURI`) and the
+//  settings it reads through `$getUserPreference`. And what the providers answer: an online-streaming
+//  provider's `search`, `findEpisodes`, `findEpisodeServer` and `getSettings`
+//  (hibike/onlinestream/types.go), an anime-torrent provider's `smartSearch`, `search`,
+//  `getTorrentInfoHash`, `getTorrentMagnetLink` and `getSettings` (hibike/torrent/types.go).
 //
 
 import Foundation
@@ -13,6 +15,9 @@ import Foundation
 /// A Seanime extension manifest.
 nonisolated struct SeanimeManifest: Codable, Hashable, Sendable {
     static let onlineStreamType = "onlinestream-provider"
+    static let animeTorrentType = "anime-torrent-provider"
+    /// The kinds BocchiPlayer runs; any other (manga providers, plugins, custom sources) is refused.
+    static let supportedTypes: Set<String> = [onlineStreamType, animeTorrentType]
 
     var id: String
     var name: String
@@ -35,6 +40,8 @@ nonisolated struct SeanimeManifest: Codable, Hashable, Sendable {
     var userConfig: SeanimeUserConfig?
 
     var isTypeScript: Bool { (language ?? "").lowercased() == "typescript" }
+    var isAnimeTorrentProvider: Bool { type == Self.animeTorrentType }
+    var isOnlineStreamProvider: Bool { type == Self.onlineStreamType }
 
     /// Is this JSON object a Seanime manifest (rather than a Shiru one)?
     static func looksLikeManifest(_ object: [String: JSONValue]) -> Bool {
@@ -105,6 +112,7 @@ nonisolated struct InstalledStreamProvider: Codable, Hashable, Sendable, Identif
     var values: [String: String]
 
     var id: String { manifest.id }
+    var isTorrentProvider: Bool { manifest.isAnimeTorrentProvider }
 
     var fields: [SeanimeConfigField] { manifest.userConfig?.fields ?? [] }
 
@@ -265,6 +273,116 @@ nonisolated struct StreamSubtitle: Codable, Hashable, Sendable {
         url = try c.decodeLossyString(.url)
         language = (try? c.decodeLossyString(.language)) ?? ""
         isDefault = (try? c.decode(Bool.self, forKey: .isDefault)) ?? false
+    }
+}
+
+// MARK: - What anime-torrent providers answer
+
+/// An anime-torrent provider's `getSettings()`.
+nonisolated struct TorrentProviderSettings: Codable, Hashable, Sendable {
+    var canSmartSearch: Bool
+    /// batch, episodeNumber, resolution, query, bestReleases
+    var smartSearchFilters: [String]
+    var supportsAdult: Bool
+    /// main, special
+    var type: String
+
+    init(canSmartSearch: Bool = false, smartSearchFilters: [String] = [], supportsAdult: Bool = false, type: String = "main") {
+        self.canSmartSearch = canSmartSearch; self.smartSearchFilters = smartSearchFilters
+        self.supportsAdult = supportsAdult; self.type = type
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        canSmartSearch = (try? c.decode(Bool.self, forKey: .canSmartSearch)) ?? false
+        smartSearchFilters = (try? c.decode([JSONValue].self, forKey: .smartSearchFilters))?.compactMap(\.string) ?? []
+        supportsAdult = (try? c.decode(Bool.self, forKey: .supportsAdult)) ?? false
+        type = (try? c.decodeLossyString(.type)) ?? "main"
+    }
+
+    func supports(_ filter: String) -> Bool { canSmartSearch && smartSearchFilters.contains(filter) }
+}
+
+/// One of an anime-torrent provider's results (`AnimeTorrent`). Kept as the provider gave it too, to
+/// hand back to `getTorrentInfoHash` / `getTorrentMagnetLink`.
+nonisolated struct AnimeTorrent: Codable, Hashable, Sendable {
+    var name: String
+    /// RFC 3339.
+    var date: String
+    var size: Int64
+    var seeders: Int
+    var leechers: Int
+    var downloadCount: Int
+    /// The torrent's page.
+    var link: String
+    var downloadUrl: String
+    var magnetLink: String
+    var infoHash: String
+    var resolution: String
+    var isBatch: Bool
+    /// -1 when the provider doesn't know.
+    var episodeNumber: Int
+    var releaseGroup: String
+    var isBestRelease: Bool
+    /// Found by AniDB ids, or otherwise known to be this anime.
+    var confirmed: Bool
+    var raw: JSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case name, date, size, seeders, leechers, downloadCount, link, downloadUrl, magnetLink, infoHash
+        case resolution, isBatch, episodeNumber, releaseGroup, isBestRelease, confirmed
+    }
+
+    init(name: String, date: String = "", size: Int64 = 0, seeders: Int = 0, leechers: Int = 0, downloadCount: Int = 0,
+         link: String = "", downloadUrl: String = "", magnetLink: String = "", infoHash: String = "", resolution: String = "",
+         isBatch: Bool = false, episodeNumber: Int = -1, releaseGroup: String = "", isBestRelease: Bool = false, confirmed: Bool = false) {
+        self.name = name; self.date = date; self.size = size; self.seeders = seeders; self.leechers = leechers
+        self.downloadCount = downloadCount; self.link = link; self.downloadUrl = downloadUrl; self.magnetLink = magnetLink
+        self.infoHash = infoHash; self.resolution = resolution; self.isBatch = isBatch; self.episodeNumber = episodeNumber
+        self.releaseGroup = releaseGroup; self.isBestRelease = isBestRelease; self.confirmed = confirmed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys) -> Double? {
+            if let n = try? c.decode(Double.self, forKey: key) { return n }
+            return (try? c.decode(String.self, forKey: key)).flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        }
+        func text(_ key: CodingKeys) -> String { (try? c.decodeLossyString(key)) ?? "" }
+        func flag(_ key: CodingKeys) -> Bool {
+            if let b = try? c.decode(Bool.self, forKey: key) { return b }
+            return text(key).lowercased() == "true"
+        }
+        name = text(.name)
+        date = text(.date)
+        size = Int64(number(.size) ?? 0)
+        seeders = Int(number(.seeders) ?? 0)
+        leechers = Int(number(.leechers) ?? 0)
+        downloadCount = Int(number(.downloadCount) ?? 0)
+        link = text(.link)
+        downloadUrl = text(.downloadUrl)
+        magnetLink = text(.magnetLink)
+        infoHash = text(.infoHash).lowercased()
+        resolution = text(.resolution)
+        isBatch = flag(.isBatch)
+        episodeNumber = number(.episodeNumber).map { Int($0) } ?? -1
+        releaseGroup = text(.releaseGroup)
+        isBestRelease = flag(.isBestRelease)
+        confirmed = flag(.confirmed)
+        raw = try? JSONValue(from: decoder)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        if let raw { return try raw.encode(to: encoder) }
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name); try c.encode(date, forKey: .date); try c.encode(size, forKey: .size)
+        try c.encode(seeders, forKey: .seeders); try c.encode(leechers, forKey: .leechers)
+        try c.encode(downloadCount, forKey: .downloadCount); try c.encode(link, forKey: .link)
+        try c.encode(downloadUrl, forKey: .downloadUrl); try c.encode(magnetLink, forKey: .magnetLink)
+        try c.encode(infoHash, forKey: .infoHash); try c.encode(resolution, forKey: .resolution)
+        try c.encode(isBatch, forKey: .isBatch); try c.encode(episodeNumber, forKey: .episodeNumber)
+        try c.encode(releaseGroup, forKey: .releaseGroup); try c.encode(isBestRelease, forKey: .isBestRelease)
+        try c.encode(confirmed, forKey: .confirmed)
     }
 }
 

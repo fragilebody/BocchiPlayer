@@ -82,9 +82,11 @@ enum BocchiDiagnostics {
             "sources": ExtensionStore.shared.enabledSources.map { "\($0.config.name) \($0.config.version)" },
             "episodeSource": settings.episodeSource.rawValue,
             // Settings values are left out: they can hold a provider's API key.
+            // Seanime extensions of both kinds.
             "streamProviders": StreamProviderStore.shared.providers.map { provider in
                 var entry: [String: Any] = ["id": provider.id, "name": provider.manifest.name,
-                                            "version": provider.manifest.version, "enabled": provider.enabled]
+                                            "version": provider.manifest.version, "enabled": provider.enabled,
+                                            "type": provider.manifest.type]
                 if let problem = StreamProviderStore.shared.problems[provider.id] { entry["problem"] = problem }
                 return entry
             },

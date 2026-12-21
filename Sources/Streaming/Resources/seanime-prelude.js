@@ -630,7 +630,14 @@
       $isOffline: () => !navigator.onLine,
       $arrayOf: () => [],
       $unmarshal: (data) => (typeof data === 'string' ? JSON.parse(data) : data),
-      $habari: { parse: () => { throw new Error('$habari is not available in BocchiPlayer'); } },
+      // Answered at once by the page's UI delegate (`SeanimeHabari`), with BocchiPlayer's anitomy.
+      $habari: {
+        parse(name) {
+          const answer = window.prompt('bocchi:habari', String(name == null ? '' : name));
+          if (answer == null) throw new Error('$habari is not available.');
+          return JSON.parse(answer);
+        },
+      },
     };
   }
 
