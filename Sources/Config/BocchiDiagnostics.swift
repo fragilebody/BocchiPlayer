@@ -49,6 +49,14 @@ enum BocchiDiagnostics {
                 "extraTrackers": torrent.extraTrackers.count - TrackerScraper.defaultTrackers.count,
             ] as [String: Any],
             "sources": ExtensionStore.shared.enabledSources.map { "\($0.config.name) \($0.config.version)" },
+            "episodeSource": settings.episodeSource.rawValue,
+            // Settings values are left out: they can hold a provider's API key.
+            "streamProviders": StreamProviderStore.shared.providers.map { provider in
+                var entry: [String: Any] = ["id": provider.id, "name": provider.manifest.name,
+                                            "version": provider.manifest.version, "enabled": provider.enabled]
+                if let problem = StreamProviderStore.shared.problems[provider.id] { entry["problem"] = problem }
+                return entry
+            },
             "torrents": TorrentManager.shared.rows.map { torrentSummary($0) },
         ]
     }
