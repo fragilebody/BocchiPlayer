@@ -162,10 +162,10 @@ import Testing
     @Test func otherEpisodesAreDropped() throws {
         let request = try Self.request()
         func keeps(_ torrent: AnimeTorrent) -> Bool { SeanimeTorrentSearch.matches(torrent, request) }
-        #expect(keeps(AnimeTorrent(name: "anything", episodeNumber: 3)))
+        #expect(keeps(AnimeTorrent(name: "anything", episodeNumber: 3, confirmed: true)))
         #expect(keeps(AnimeTorrent(name: "anything", episodeNumber: 15)))      // absolute numbering
         #expect(!keeps(AnimeTorrent(name: "[G] Show - 03", episodeNumber: 4)))  // the provider's number wins
-        #expect(keeps(AnimeTorrent(name: "[SubsPlease] Bocchi the Rock! - 03 (1080p) [ABCD1234].mkv")))
+        #expect(keeps(AnimeTorrent(name: "[SubsPlease] Bocchi the Rock! S2 - 03 (1080p) [ABCD1234].mkv")))
         #expect(!keeps(AnimeTorrent(name: "[SubsPlease] Bocchi the Rock! - 04 (1080p) [ABCD1234].mkv")))
         #expect(keeps(AnimeTorrent(name: "[Group] Bocchi the Rock! S2 - 15 [1080p]")))
         #expect(keeps(AnimeTorrent(name: "[Group] Bocchi the Rock! (01-12) [1080p]")))  // a range: a batch
@@ -173,6 +173,98 @@ import Testing
         #expect(keeps(AnimeTorrent(name: "[G] Show - 07", episodeNumber: -1, confirmed: false) ) == false)
         let movie = try Self.request(episode: 1, format: "MOVIE")
         #expect(SeanimeTorrentSearch.matches(AnimeTorrent(name: "[G] Film - 02"), movie))
+    }
+
+    /// A plain search lists every season; the request is for season 2's episode 3 (absolute 15).
+    @Test func otherSeasonsAreDropped() throws {
+        let request = try Self.request()
+        func keeps(_ name: String, _ number: Int = -1) -> Bool {
+            SeanimeTorrentSearch.matches(AnimeTorrent(name: name, episodeNumber: number), request)
+        }
+        #expect(!keeps("[Group] Bocchi the Rock! - 03 [1080p].mkv")) // no season: the first one's
+        #expect(!keeps("[Group] Bocchi the Rock! - 03 [1080p].mkv", 3))
+        #expect(!keeps("Bocchi the Rock! S01E03 1080p WEB-DL"))
+        #expect(!keeps("Bocchi the Rock! S03E03 1080p WEB-DL"))
+        #expect(!keeps("Bocchi the Rock! S03E15 1080p WEB-DL"))
+        #expect(keeps("Bocchi the Rock! S02E03 1080p WEB-DL"))
+        #expect(keeps("[Group] Bocchi the Rock! 2nd Season - 03 [1080p].mkv"))
+        #expect(keeps("[Group] Bocchi the Rock! - 15 [1080p].mkv"))
+        #expect(keeps("Bocchi the Rock! S01E15 1080p WEB-DL")) // numbered on from season 1
+        // An anime whose titles name no season takes releases that name none.
+        var first = request
+        first.media.title = try JSONDecoder().decode(ALMedia.self, from: Data(#"{"id":1,"title":{"romaji":"Bocchi the Rock!"}}"#.utf8)).title
+        #expect(SeanimeTorrentSearch.matches(AnimeTorrent(name: "[Group] Bocchi the Rock! - 03 [1080p].mkv"), first))
+    }
+
+    @Test func titlesNameTheirSeason() {
+        let named: [(String, Int?)] = [("Show Season 2", 2), ("Show 3rd Season Part 2", 3), ("Show Second Season", 2), ("Show S2", 2),
+                                       ("Mob Psycho 100 II", 2), ("Show 2", 2), ("Bocchi the Rock!", nil), ("Mob Psycho 100", nil), ("Show 86", nil)]
+        for (title, season) in named { #expect(SeanimeTorrentSearch.seasonNamed(in: title) == season, "\(title)") }
+    }
+
+    /// 12.5 is a recap: never episode 12, nor a batch.
+    @Test func episodesInBetweenAreDropped() throws {
+        let request = try Self.request()
+        let given = try JSONDecoder().decode(AnimeTorrent.self, from: Data(#"{"name":"Recap","episodeNumber":3.5}"#.utf8))
+        #expect(given.episodeNumber == -1 && given.isBetweenEpisodes)
+        #expect(!SeanimeTorrentSearch.matches(given, request))
+        #expect(!SeanimeTorrentSearch.matches(AnimeTorrent(name: "[Group] Bocchi the Rock! S2 - 03.5 [1080p].mkv"), request))
+    }
+
+    @Test func numbersNoIntHoldsDoNotCrash() throws {
+        let json = #"{"name":"x","seeders":"NaN","leechers":"inf","downloadCount":1e20,"size":"-1e300","episodeNumber":"nan","link":1e20}"#
+        let torrent = try JSONDecoder().decode(AnimeTorrent.self, from: Data(json.utf8))
+        #expect(torrent.seeders == 0 && torrent.leechers == 0 && torrent.downloadCount == 0 && torrent.size == 0)
+        #expect(torrent.episodeNumber == -1 && !torrent.isBetweenEpisodes)
+        #expect(torrent.link == "1e+20")
+        #expect(try JSONDecoder().decode(StreamEpisode.self, from: Data(#"{"id":1e300,"number":"inf"}"#.utf8)).number == -1)
+        #expect(try JSONDecoder().decode(SeanimeConfigField.self, from: Data(#"{"type":"text","name":"a","default":1e20}"#.utf8)).default == "1e+20")
+        #expect(try JSONDecoder().decode(AnimeTorrent.self, from: Data(#"{"name":"x","seeders":12.9}"#.utf8)).seeders == 12)
+    }
+
+    // MARK: - The store
+
+    static func folder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("seanime-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// One download failing adds nothing, rather than providers that are gone after a restart.
+    @Test func aListIsAddedWholeOrNotAtAll() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let list = folder.appendingPathComponent("list.json")
+        try Data(("[" + Self.manifest(id: "one", type: "onlinestream-provider")
+                  + #",{ "id": "two", "name": "Two", "version": "1.0.0", "type": "onlinestream-provider", "payloadURI": "missing.js" }]"#).utf8).write(to: list)
+        let store = StreamProviderStore(folder: folder)
+        await #expect(throws: StreamProviderError.self) { try await store.add(list.path) }
+        #expect(store.providers.isEmpty)
+        #expect(StreamProviderStore(folder: folder).providers.isEmpty)
+    }
+
+    @Test func aProviderRemovedDuringAnUpdateStaysRemoved() async throws {
+        let page = try LoopbackPage()
+        let port = try await page.start()
+        defer { page.stop() }
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Installed as 1.0.0; the server has 2.0.0 and answers after half a second.
+        let installed = InstalledStreamProvider(manifest: try #require(try Self.manifests(Self.manifest(id: "slow", type: "onlinestream-provider")).first),
+                                                manifestURL: "http://127.0.0.1:\(port)/slow-manifest", enabled: true, values: [:])
+        let file = folder.appendingPathComponent("stream-providers.json")
+        try JSONEncoder().encode([installed]).write(to: file)
+        let updating = StreamProviderStore(folder: folder)
+        #expect(await updating.checkForUpdates() == ["slow name"])
+        #expect(updating.provider("slow")?.manifest.version == "2.0.0")
+
+        try JSONEncoder().encode([installed]).write(to: file)
+        let removing = StreamProviderStore(folder: folder)
+        let check = Task { await removing.checkForUpdates() }
+        try await Task.sleep(for: .milliseconds(100))
+        removing.remove("slow")
+        #expect(await check.value.isEmpty)
+        #expect(removing.providers.isEmpty)
     }
 
     @Test func torrentsBecomeResults() throws {

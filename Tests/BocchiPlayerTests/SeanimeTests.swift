@@ -53,7 +53,7 @@ final class SeanimeFixtureProtocol: URLProtocol {
 }
 
 @MainActor
-@Suite(.serialized) struct SeanimeTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct SeanimeTests {
     // MARK: - Manifests and settings
 
     static let manifestJSON = """
@@ -120,6 +120,61 @@ final class SeanimeFixtureProtocol: URLProtocol {
         let source = await candidate.playbackSource()
         #expect(source.fontURLs.map(\.absoluteString) == ["https://site.test/fonts/a", "https://site.test/fonts/b", "https://site.test/fonts/c"])
         #expect(source.httpHeaders["Referer"] == "https://site.test/")
+        #expect(source.isHLS)
+        // HLS by the provider's word, with nothing in the address to tell.
+        var plain = candidate
+        plain.video = StreamVideoSource(url: "https://proxy.test/stream?id=1", type: "m3u8", quality: "auto")
+        #expect(await plain.playbackSource().isHLS)
+        plain.video.type = "mp4"
+        #expect(await !plain.playbackSource().isHLS)
+    }
+
+    /// What a user typed can be an API key; defaults, choices and short numbers aren't hidden.
+    @Test func typedSettingsAreSecret() throws {
+        var provider = try Self.fixtureProvider()
+        #expect(provider.secretValues.isEmpty)
+        provider.values = ["baseUrl": "https://mirror.test", "loadSubtitles": "false", "quality": "720"]
+        #expect(provider.secretValues.isEmpty)
+        provider.values["quality"] = "k3y-abcdef"
+        #expect(provider.secretValues == ["k3y-abcdef"])
+        provider.values["quality"] = "https://private.test/"
+        #expect(provider.secretValues == ["https://private.test"])
+    }
+
+    // MARK: - The resolver's choices
+
+    @Test func aPickedDubLastsPastItsEpisode() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("seanime-resolver-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("stream-matches.json")
+        let resolver = StreamResolver(store: StreamProviderStore(folder: nil), file: file)
+        let setting = StreamResolver.wantsDub
+        var candidate = StreamCandidate(providerId: "p", providerName: "P", server: "s", headers: [:],
+                                        video: StreamVideoSource(url: "https://v.test/a.mp4", type: "mp4", quality: ""), dub: !setting)
+        resolver.override(candidate, mediaId: 1, episode: 1)
+        #expect(resolver.wantsDub(mediaId: 1) == !setting)
+        #expect(resolver.wantsDub(mediaId: 2) == setting)
+        #expect(StreamResolver(store: StreamProviderStore(folder: nil), file: file).wantsDub(mediaId: 1) == !setting)
+        candidate.dub = setting
+        resolver.override(candidate, mediaId: 1, episode: 2)
+        #expect(resolver.mode(for: 1) == .stream(provider: "p"))
+
+        // Files saved before the choice was kept still load.
+        let old = try JSONDecoder().decode(EpisodeMode.self, from: Data(#"{"stream":{"provider":"p"}}"#.utf8))
+        #expect(old == .stream(provider: "p", dub: nil))
+    }
+
+    /// A host that ignores Range sends the whole file; only the start is read.
+    @Test func filesFromHostsWithoutRangesPass() async throws {
+        let server = try LoopbackPage()
+        let port = try await server.start()
+        defer { server.stop() }
+        let base = "http://127.0.0.1:\(port)"
+        let start = Date()
+        #expect(await StreamResolver.check(StreamVideoSource(url: base + "/endless.mp4", type: "mp4", quality: ""), headers: [:]) == nil)
+        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(await StreamResolver.check(StreamVideoSource(url: base + "/a.m3u8", type: "m3u8", quality: ""), headers: [:]) == nil)
+        #expect(await StreamResolver.check(StreamVideoSource(url: base + "/", type: "m3u8", quality: ""), headers: [:]) == "the playlist is not HLS")
     }
 
     // MARK: - Matching
@@ -129,9 +184,16 @@ final class SeanimeFixtureProtocol: URLProtocol {
                        StreamSearchResult(id: "tv", title: "Bocchi the Rock!"),
                        StreamSearchResult(id: "other", title: "Rock Bocchi")]
         #expect(StreamMatcher.bestResult(results, titles: ["BOCCHI THE ROCK!", "Botchi za Rokku!"])?.id == "tv")
-        // One result is always taken, however far it is.
+        // The closest is taken, however far it is; without the user, only one that is close.
         #expect(StreamMatcher.bestResult([StreamSearchResult(id: "x", title: "Something else")], titles: ["Bocchi"])?.id == "x")
         #expect(StreamMatcher.bestResult([], titles: ["Bocchi"]) == nil)
+        let titles = ["Bocchi the Rock!", "BOCCHI THE ROCK!", "ぼっち・ざ・ろっく！"]
+        #expect(StreamMatcher.confidentResult(results, titles: titles)?.id == "tv")
+        #expect(StreamMatcher.confidentResult([StreamSearchResult(id: "x", title: "Rock Lee no Seishun")], titles: titles) == nil)
+        #expect(StreamMatcher.confidentResult([StreamSearchResult(id: "x", title: "Boruto")], titles: titles) == nil)
+        for title in ["Bocchi the Rock! (Dub)", "BOCCHI THE ROCK (2022) [TV]", "bocchi-the-rock", "ぼっち・ざ・ろっく!"] {
+            #expect(StreamMatcher.confidentResult([StreamSearchResult(id: "x", title: title)], titles: titles) != nil, "\(title)")
+        }
     }
 
     @Test func episodeAndQualityPicks() {
@@ -139,6 +201,9 @@ final class SeanimeFixtureProtocol: URLProtocol {
         #expect(StreamMatcher.episode(2, in: episodes, isMovie: false)?.id == "b")
         #expect(StreamMatcher.episode(3, in: episodes, isMovie: false) == nil)
         #expect(StreamMatcher.episode(1, in: [StreamEpisode(id: "m", number: 0)], isMovie: true)?.id == "m")
+        // Newest first, with a recap: 12 is 12, not 12.5.
+        let listed = try? JSONDecoder().decode([StreamEpisode].self, from: Data(#"[{"id":"13","number":13},{"id":"recap","number":12.5},{"id":"12","number":"12"}]"#.utf8))
+        #expect(StreamMatcher.episode(12, in: listed ?? [], isMovie: false)?.id == "12")
 
         let videos = [StreamVideoSource(url: "https://v/720.m3u8", type: "m3u8", quality: "720p"),
                       StreamVideoSource(url: "https://v/1080.m3u8", type: "m3u8", quality: "1080p"),
@@ -318,7 +383,100 @@ final class SeanimeFixtureProtocol: URLProtocol {
         #expect(other["error"] != nil)
     }
 
+    /// Runs `code` as a provider for `body`.
+    func withProvider(_ id: String, _ code: String, values: [String: String] = [:],
+                      _ body: (SeanimeRuntime, InstalledStreamProvider) async throws -> Void) async throws {
+        let runtime = SeanimeRuntime.shared
+        let previousLoader = runtime.codeLoader
+        runtime.codeLoader = { _ in code }
+        defer {
+            runtime.codeLoader = previousLoader
+            runtime.unload(id)
+        }
+        var manifest = try #require(StreamProviderStore.manifests(in: Data(Self.manifestJSON.utf8))?.first)
+        manifest.id = id
+        manifest.language = "javascript"
+        runtime.unload(id)
+        try await body(runtime, InstalledStreamProvider(manifest: manifest, manifestURL: "x", enabled: true, values: values))
+    }
+
+    /// A provider whose `search` runs `script`.
+    static func searchProvider(_ script: String) -> String {
+        "class Provider { getSettings() { return { episodeServers: ['x'], supportsDub: false } } async search(opts) { \(script) } }"
+    }
+
+    @Test func selectionsFollowGoquery() async throws {
+        let code = Self.searchProvider(#"""
+        const $ = LoadDoc(`<div id="outer"><div id="inner"><h3>Season 1</h3><h3 class="b">Season 2</h3>
+          <ul><li>one</li><li>two</li><li>three</li></ul><p id="row"><b>x</b></p></div></div>`)
+        const row = $('#row')
+        return [
+          $('ul li:first-child').text(), $('ul li:last-child').text(), $('ul li:first-of-type').text(), $('ul li:last-of-type').text(),
+          $('ul li:first').text(), $('ul li:last').text(), $('ul li:eq(1)').text(), $('li:first-child:contains(one)').text(),
+          row.prevAll('h3').first().text(), row.prevUntil('h3.b').first().text().trim(), row.prevAll().filter('h3').first().text(),
+          row.find('b').parents('div').first().attr('id'), row.find('b').parentsUntil('body').first().attr('id'),
+          row.prevAll('ul').length() + '', $('h3').first().text(),
+        ].map((title, i) => ({ id: String(i), title }))
+        """#)
+        try await withProvider("fixture-doc", code) { runtime, provider in
+            let results = try await runtime.search(provider, StreamSearchOptions(media: try Self.media(), query: "x", dub: false))
+            #expect(results.map(\.title) == ["one", "three", "one", "three", "one", "three", "two", "one",
+                                             "Season 2", "onetwothree", "Season 2", "inner", "row", "1", "Season 1"])
+        }
+    }
+
+    @Test func whatProvidersPrintHidesTypedSettings() async throws {
+        let key = "k3y-\(UUID().uuidString)"
+        try await withProvider("fixture-secret", Self.searchProvider("return []"), values: ["quality": key]) { runtime, provider in
+            _ = try await runtime.settings(for: provider)
+            #expect(LogScrubber.scrub("[x] key=\(key)") == "[x] key=\(LogScrubber.placeholder)")
+        }
+    }
+
+    /// The page's process dying (here ended on purpose) costs at most the call it was answering.
+    @Test func aDeadPageIsReplaced() async throws {
+        try await withProvider("fixture-crash", Self.searchProvider("return [{ id: 'a', title: 'alive' }]")) { runtime, provider in
+            let options = StreamSearchOptions(media: try Self.media(), query: "x", dub: false)
+            #expect(try await runtime.search(provider, options).first?.title == "alive")
+            let page = try await ExtensionRuntime.shared.page()
+            try #require(page.responds(to: NSSelectorFromString("_webProcessIdentifier")))
+            let process = try #require(page.value(forKey: "_webProcessIdentifier") as? pid_t)
+            try #require(process > 0)
+            kill(process, SIGKILL)
+            for _ in 0..<100 where try await ExtensionRuntime.shared.page() === page { try await Task.sleep(for: .milliseconds(50)) }
+            // Required: a call to the dead page would never answer.
+            try #require(try await ExtensionRuntime.shared.page() !== page)
+            #expect(try await runtime.search(provider, options).first?.title == "alive")
+        }
+    }
+
     // MARK: - ChromeDP
+
+    /// Browsers a failed call left open are closed with it, so others needn't wait for them.
+    @Test func aFailedCallClosesItsBrowsers() async throws {
+        let code = Self.searchProvider("""
+        const a = await ChromeDP.newBrowser({ timeout: 5 }); const b = await ChromeDP.newBrowser({ timeout: 5 })
+        if (opts.query === 'agent') return [{ id: '1', title: await a.evaluate('navigator.userAgent') }]
+        if (opts.query === 'third') {
+          try { await ChromeDP.newBrowser({ timeout: 0.3 }) } catch (e) { return [{ id: '1', title: e.message }] }
+        }
+        throw new Error('gave up')
+        """)
+        try await withProvider("fixture-leak", code) { runtime, provider in
+            let media = try Self.media()
+            for _ in 0..<2 {
+                await #expect(throws: (any Error).self) {
+                    try await runtime.search(provider, StreamSearchOptions(media: media, query: "fail", dub: false))
+                }
+                #expect(ChromeDPHost.shared.openBrowserCount == 0)
+            }
+            let third = try await runtime.search(provider, StreamSearchOptions(media: media, query: "third", dub: false))
+            #expect(third.first?.title.contains("waiting for a free browser") == true)
+            #expect(ChromeDPHost.shared.openBrowserCount == 0)
+            let agent = try await runtime.search(provider, StreamSearchOptions(media: media, query: "agent", dub: false))
+            #expect(agent.first?.title == SeanimeFetch.safariUserAgent)
+        }
+    }
 
     static let chromeProviderJS = """
     class Provider {
@@ -395,6 +553,20 @@ final class LoopbackPage: @unchecked Sendable {
                 if path == "/redirect" {
                     let response = "HTTP/1.1 302 Found\r\nLocation: /landing\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                    return
+                }
+                if path == "/endless.mp4" {
+                    // A big file sent whole, Range or not, and never finished.
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 700000000\r\n\r\n"
+                    connection.send(content: Data(head.utf8) + Data(count: 65536), completion: .contentProcessed { _ in })
+                    return
+                }
+                if path == "/slow-manifest" {
+                    let manifest = #"{"id":"slow","name":"slow name","version":"2.0.0","type":"onlinestream-provider","payload":"class Provider {}"}"#
+                    let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(manifest.utf8.count)\r\nConnection: close\r\n\r\n\(manifest)"
+                    queue.asyncAfter(deadline: .now() + 0.5) {
+                        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                    }
                     return
                 }
                 if path == "/" {

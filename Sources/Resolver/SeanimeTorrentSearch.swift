@@ -123,19 +123,57 @@ nonisolated enum SeanimeTorrentSearch {
 
     /// The episodes a name says it has (Anitomy), whole numbers only.
     static func parsedEpisodes(_ name: String) -> [Int] {
-        Anitomy.parse(name).episodes.compactMap { Double($0) }.filter { $0 == $0.rounded() }.map { Int($0) }
+        Anitomy.parse(name).episodes.compactMap { Double($0) }.compactMap { Int(exactly: $0) }
     }
 
-    /// Whether `torrent` is the episode asked for, or a batch that may hold it, following Seanime's
-    /// own reading of results: the provider's `episodeNumber` when it gives one, else the name.
+    /// The season a title names: "Season 2", "2nd Season", "S2", "Show II", "Show 2".
+    static func seasonNamed(in title: String) -> Int? {
+        if let m = title.firstMatch(of: #/(?i)\bseason\s*(\d{1,2})\b/#) { return Int(m.1) }
+        if let m = title.firstMatch(of: #/(?i)\b(\d{1,2})(?:st|nd|rd|th)\s+season\b/#) { return Int(m.1) }
+        if let m = title.firstMatch(of: #/(?i)\b(second|third|fourth|fifth)\s+season\b/#) {
+            return ["second": 2, "third": 3, "fourth": 4, "fifth": 5][m.1.lowercased()]
+        }
+        if let m = title.firstMatch(of: #/\bS(\d{1,2})\b/#) { return Int(m.1) }
+        if let m = title.firstMatch(of: #/\s(II|III|IV)\s*$/#) { return ["II": 2, "III": 3, "IV": 4][String(m.1)] }
+        if let m = title.firstMatch(of: #/\s([2-9])\s*$/#) { return Int(m.1) }
+        return nil
+    }
+
+    /// The season numbers a release of this anime may carry: TVDB's, and those its titles name (they
+    /// can differ). Empty when unknown.
+    static func seasons(_ request: TorrentSearchRequest) -> Set<Int> {
+        let titles = request.media.title.all + (request.media.synonyms ?? [])
+        return Set(titles.compactMap(seasonNamed) + [request.query.season].compactMap { $0 })
+    }
+
+    /// Whether `torrent` is the episode asked for, or a batch that may hold it: the provider's
+    /// `episodeNumber` when it gives one, else the name, as Seanime reads results. Unlike Seanime, the
+    /// season counts too, since a plain search lists every season of a show.
     static func matches(_ torrent: AnimeTorrent, _ request: TorrentSearchRequest) -> Bool {
         if request.isMovie || torrent.isBatch { return true }
-        let wanted = Set([request.episode, request.query.absoluteEpisode].compactMap { $0 })
-        if torrent.episodeNumber >= 0 { return wanted.contains(torrent.episodeNumber) }
-        let parsed = parsedEpisodes(torrent.name)
-        // No number, or several (a range): Seanime takes it for a batch.
-        guard parsed.count == 1 else { return true }
-        return wanted.contains(parsed[0])
+        if torrent.isBetweenEpisodes { return false }
+        let parsed = Anitomy.parse(torrent.name)
+        let number: Int
+        if torrent.episodeNumber >= 0 {
+            number = torrent.episodeNumber
+        } else {
+            let named = parsed.episodes.compactMap { Double($0) }
+            // No number, or several (a range): Seanime takes it for a batch.
+            guard named.count == 1 else { return true }
+            // "12.5" is a recap or a special.
+            guard let whole = Int(exactly: named[0]) else { return false }
+            number = whole
+        }
+        let isAbsolute = number == request.query.absoluteEpisode && number != request.episode
+        guard number == request.episode || isAbsolute else { return false }
+        let seasons = seasons(request)
+        if let season = parsed.season ?? parsed.title.flatMap(seasonNamed) {
+            // Numbered from the show's start, a release may call it all season 1.
+            return seasons.isEmpty || seasons.contains(season) || (isAbsolute && season == 1)
+        }
+        // "Show - 01" is season 1's, when this anime's own titles say "Season 2".
+        let isLaterSeason = request.media.title.all.contains { (seasonNamed(in: $0) ?? 1) > 1 }
+        return isAbsolute || torrent.confirmed || !isLaterSeason
     }
 
     /// Whether Seanime would read `torrent` as a batch: it says so, or its name gives no single episode.

@@ -3,8 +3,8 @@
 //  BocchiPlayer
 //
 //  The choices made when streaming from a Seanime provider: which search result is the anime
-//  (Seanime's `GetBestSearchResult`: the smallest Levenshtein distance to any of its titles, with no
-//  minimum), which entry is the episode, and which video is the quality wanted.
+//  (Seanime's `GetBestSearchResult`: the smallest Levenshtein distance to any of its titles; unlike
+//  Seanime, one too far from all of them is not taken by itself), which entry is the episode, and which video is the quality wanted.
 //
 
 import Foundation
@@ -21,6 +21,31 @@ nonisolated enum StreamMatcher {
             if best == nil || distance < best!.distance { best = (result, distance) }
         }
         return best?.result
+    }
+
+    /// How alike a result's title must be to one of the anime's to be taken without asking the user.
+    static let confidentSimilarity = 0.6
+
+    /// `bestResult`, when its title is close enough to be the anime. A provider that doesn't have the
+    /// anime often answers with something else, which must not play in its place.
+    static func confidentResult(_ results: [StreamSearchResult], titles: [String]) -> StreamSearchResult? {
+        guard let best = bestResult(results, titles: titles),
+              titles.contains(where: { similarity(best.title, $0) >= confidentSimilarity }) else { return nil }
+        return best
+    }
+
+    /// 1 for the same title, 0 for nothing in common. Punctuation and bracketed notes ("(Dub)", "(2022)") don't count.
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let a = bare(a), b = bare(b)
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        return 1 - Double(levenshtein(a, b)) / Double(max(a.count, b.count))
+    }
+
+    private static func bare(_ title: String) -> String {
+        func words(_ text: String) -> String { text.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") }
+        let name = normalized(title)
+        let plain = words(name.replacing(#/\([^)]*\)|\[[^\]]*\]/#, with: " "))
+        return plain.isEmpty ? words(name) : plain
     }
 
     /// The anime's titles to match against: romaji, English, the others, synonyms.

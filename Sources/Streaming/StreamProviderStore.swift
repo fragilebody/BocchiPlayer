@@ -108,10 +108,10 @@ final class StreamProviderStore: ObservableObject {
 
     private func add(_ manifests: [SeanimeManifest], from address: String) async throws -> Int {
         let supported = try Self.supported(manifests)
-        for manifest in supported {
-            let code = try await Self.payload(of: manifest, manifestAddress: address)
-            install(manifest, code: code, from: address)
-        }
+        // All the code first: a download that fails adds nothing, rather than part of the list.
+        var codes: [String] = []
+        for manifest in supported { codes.append(try await Self.payload(of: manifest, manifestAddress: address)) }
+        for (manifest, code) in zip(supported, codes) { install(manifest, code: code, from: address) }
         save()
         return supported.count
     }
@@ -181,7 +181,9 @@ final class StreamProviderStore: ObservableObject {
             guard let url = Self.manifestURL(address), let data = try? await Self.fetch(url),
                   let manifest = Self.manifests(in: data)?.first(where: { $0.id == provider.id }),
                   ExtensionStore.isNewer(manifest.version, than: provider.manifest.version),
-                  let code = try? await Self.payload(of: manifest, manifestAddress: address) else { continue }
+                  let code = try? await Self.payload(of: manifest, manifestAddress: address),
+                  // Removed meanwhile: installing would bring it back.
+                  self.provider(provider.id) != nil else { continue }
             install(manifest, code: code, from: provider.manifestURL)
             updated.append(manifest.name)
         }

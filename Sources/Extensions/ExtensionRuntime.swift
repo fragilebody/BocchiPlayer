@@ -62,7 +62,8 @@ final class ExtensionRuntime: NSObject {
             view.navigationDelegate = delegate
             view.loadHTMLString("<!doctype html><html><head><meta charset=utf-8></head><body></body></html>", baseURL: Self.pageURL)
             try await delegate.wait()
-            view.navigationDelegate = nil
+            // From here on only for `webViewWebContentProcessDidTerminate`.
+            view.navigationDelegate = self
         }
         pageReady = ready
         do {
@@ -285,6 +286,19 @@ final class ExtensionRuntime: NSObject {
     """
 }
 
+extension ExtensionRuntime: WKNavigationDelegate {
+    /// macOS can end the page's process (a source used too much memory). What was loaded died with it;
+    /// the next search makes a new page.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        Log.playback.error("The extension page's process ended; the next search starts a new one")
+        self.webView = nil
+        pageReady = nil
+        loaded = [:]
+        SeanimeRuntime.shared.pageClosed(webView)
+    }
+}
+
 /// The two native bridges.
 private final class BridgeHandler: NSObject, WKScriptMessageHandlerWithReply {
     @MainActor
@@ -465,4 +479,5 @@ private final class NavigationWaiter: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(.success(())) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(.failure(WKError(.webContentProcessTerminated))) }
 }

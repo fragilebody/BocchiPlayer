@@ -115,7 +115,7 @@ final class StreamProviderModel: ObservableObject, Identifiable {
             }
             guard let found = try await resolver.match(provider, media: media, dub: dub) else {
                 status = nil
-                problem = "The anime was not found."
+                problem = results.isEmpty ? "The anime was not found." : "No result is clearly this anime. Pick it under Change Match."
                 return
             }
             match = found
@@ -141,6 +141,9 @@ final class StreamProviderModel: ObservableObject, Identifiable {
                     servers[index].state = .failed(ExtensionRuntime.describe(error))
                 }
             }
+            // Nothing worked: the kept list may be stale, so opening this again asks for a new one.
+            let isAnyReady = servers.contains { if case .ready = $0.state { return true } else { return false } }
+            if !isAnyReady { resolver.forgetEpisodes(provider.id, matchId: found.id) }
         } catch is CancellationError {
         } catch {
             status = nil
@@ -157,7 +160,7 @@ struct StreamPickerSheet: View {
 
     init(request: StreamPickerPresenter.Request) {
         self.request = request
-        _dub = State(initialValue: StreamResolver.wantsDub)
+        _dub = State(initialValue: StreamResolver.shared.wantsDub(mediaId: request.media.id))
     }
 
     var body: some View {

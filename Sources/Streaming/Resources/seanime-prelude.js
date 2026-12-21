@@ -206,7 +206,8 @@
 
   // ---------------------------------------------------------------- LoadDoc (goquery-style)
 
-  const PSEUDO = /:(containsOwn|contains|eq|first|last|gt|lt|even|odd)(?:\((["']?)(.*?)\2\))?/;
+  // Not the start of a CSS one: `:first` but never `:first-child`.
+  const PSEUDO = /:(containsOwn|contains|eq|first|last|gt|lt|even|odd)(?![\w-])(?:\((["']?)(.*?)\2\))?/;
   const docOrder = (a, b) => (a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   const uniq = (nodes) => Array.from(new Set(nodes));
   const ordered = (nodes) => uniq(nodes).sort(docOrder);
@@ -279,6 +280,8 @@
   class DocSelection {
     constructor(nodes, prev, doc) { this._nodes = nodes; this._prev = prev || null; this._doc = doc; }
     _wrap(nodes) { return new DocSelection(ordered(nodes.filter(Boolean)), this, this._doc); }
+    /// Without `_wrap`'s sort, for goquery's methods that answer nearest first, or in the selection's own order.
+    _keep(nodes) { return new DocSelection(uniq(nodes), this, this._doc); }
     _filterBy(nodes, sel) { return sel == null || sel === '' ? nodes : nodes.filter((e) => matches(e, String(sel))); }
     _test(sel) {
       if (typeof sel === 'function') return (e, i) => { const r = sel(i, new DocSelection([e], this, this._doc)); return !!r; };
@@ -321,12 +324,12 @@
     parents(sel) {
       const out = [];
       for (const n of this._nodes) for (let p = n.parentElement; p; p = p.parentElement) out.push(p);
-      return this._wrap(this._filterBy(out, sel));
+      return this._keep(this._filterBy(out, sel));
     }
     parentsUntil(until, sel) {
       const out = [];
       for (const n of this._nodes) for (let p = n.parentElement; p && !(until && matches(p, until)); p = p.parentElement) out.push(p);
-      return this._wrap(this._filterBy(out, sel));
+      return this._keep(this._filterBy(out, sel));
     }
     closest(sel) {
       return this._wrap(this._nodes.map((n) => { for (let e = n.nodeType === 1 ? n : n.parentElement; e; e = e.parentElement) if (!sel || matches(e, sel)) return e; return null; }));
@@ -346,22 +349,22 @@
     prevAll(sel) {
       const out = [];
       for (const n of this._nodes) for (let s = n.previousElementSibling; s; s = s.previousElementSibling) out.push(s);
-      return this._wrap(this._filterBy(out, sel));
+      return this._keep(this._filterBy(out, sel));
     }
     prevUntil(until, sel) {
       const out = [];
       for (const n of this._nodes) for (let s = n.previousElementSibling; s && !(until && matches(s, until)); s = s.previousElementSibling) out.push(s);
-      return this._wrap(this._filterBy(out, sel));
+      return this._keep(this._filterBy(out, sel));
     }
     siblings(sel) {
       const out = [];
       for (const n of this._nodes) if (n.parentElement) for (const s of n.parentElement.children) if (s !== n) out.push(s);
       return this._wrap(this._filterBy(out, sel));
     }
-    filter(sel) { const t = this._test(sel); return this._wrap(this._nodes.filter((e, i) => t(e, i))); }
-    not(sel) { const t = this._test(sel); return this._wrap(this._nodes.filter((e, i) => !t(e, i))); }
+    filter(sel) { const t = this._test(sel); return this._keep(this._nodes.filter((e, i) => t(e, i))); }
+    not(sel) { const t = this._test(sel); return this._keep(this._nodes.filter((e, i) => !t(e, i))); }
     is(sel) { const t = this._test(sel); return this._nodes.some((e, i) => t(e, i)); }
-    has(sel) { return this._wrap(this._nodes.filter((e) => select([e], sel).length > 0)); }
+    has(sel) { return this._keep(this._nodes.filter((e) => select([e], sel).length > 0)); }
     each(fn) {
       this._nodes.forEach((n, i) => fn(i, new DocSelection([n], this, this._doc)));
       return undefined;

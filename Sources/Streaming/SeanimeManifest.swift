@@ -79,7 +79,7 @@ nonisolated struct SeanimeConfigField: Codable, Hashable, Sendable {
         if let s = try? c.decode(String.self, forKey: .default) { self.default = s }
         else if let b = try? c.decode(Bool.self, forKey: .default) { self.default = b ? "true" : "false" }
         else if let n = try? c.decode(Double.self, forKey: .default) {
-            self.default = n == n.rounded() ? String(Int(n)) : String(n)
+            self.default = String(lossyNumber: n)
         } else { self.default = nil }
     }
 
@@ -123,6 +123,16 @@ nonisolated struct InstalledStreamProvider: Codable, Hashable, Sendable, Identif
             if let value = values[field.name] ?? field.default { out[field.name] = value }
         }
         return out
+    }
+
+    /// What the user typed into text settings, which may be an API key or a private address. Short
+    /// numbers ("1080") are left out: hiding them would only garble the logs.
+    var secretValues: [String] {
+        fields.filter { $0.sourceSetting.type == "text" }.compactMap { field in
+            guard let value = values[field.name], value != field.default, !(value.count < 6 && value.allSatisfy(\.isNumber)) else { return nil }
+            // An address is used with paths after it.
+            return value.hasSuffix("/") ? String(value.dropLast()) : value
+        }
     }
 
     /// Seanime fills `{{name}}` in the code with each field's value before running it.
@@ -178,6 +188,7 @@ nonisolated struct StreamSearchResult: Codable, Hashable, Sendable, Identifiable
 /// One of `findEpisodes(id)`'s answers; given back to `findEpisodeServer` as it came.
 nonisolated struct StreamEpisode: Codable, Hashable, Sendable, Identifiable {
     var id: String
+    /// -1 when it isn't a whole number: 12.5 is a recap or a special, never episode 12.
     var number: Int
     var url: String
     var title: String?
@@ -193,8 +204,8 @@ nonisolated struct StreamEpisode: Codable, Hashable, Sendable, Identifiable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeLossyString(.id)
-        if let n = try? c.decode(Double.self, forKey: .number) { number = Int(n) }
-        else { number = Int(Double((try? c.decode(String.self, forKey: .number)) ?? "") ?? 0) }
+        let given = (try? c.decode(Double.self, forKey: .number)) ?? Double((try? c.decode(String.self, forKey: .number)) ?? "") ?? 0
+        number = Int(exactly: given) ?? -1
         url = (try? c.decodeLossyString(.url)) ?? ""
         title = try? c.decodeLossyString(.title)
         raw = try? JSONValue(from: decoder)
@@ -322,6 +333,8 @@ nonisolated struct AnimeTorrent: Codable, Hashable, Sendable {
     var isBatch: Bool
     /// -1 when the provider doesn't know.
     var episodeNumber: Int
+    /// The provider numbered it between episodes (12.5): a recap or a special.
+    var isBetweenEpisodes = false
     var releaseGroup: String
     var isBestRelease: Bool
     /// Found by AniDB ids, or otherwise known to be this anime.
@@ -348,6 +361,7 @@ nonisolated struct AnimeTorrent: Codable, Hashable, Sendable {
             if let n = try? c.decode(Double.self, forKey: key) { return n }
             return (try? c.decode(String.self, forKey: key)).flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         }
+        func count(_ key: CodingKeys) -> Int { number(key).flatMap { Int(lossyNumber: $0) } ?? 0 }
         func text(_ key: CodingKeys) -> String { (try? c.decodeLossyString(key)) ?? "" }
         func flag(_ key: CodingKeys) -> Bool {
             if let b = try? c.decode(Bool.self, forKey: key) { return b }
@@ -355,17 +369,19 @@ nonisolated struct AnimeTorrent: Codable, Hashable, Sendable {
         }
         name = text(.name)
         date = text(.date)
-        size = Int64(number(.size) ?? 0)
-        seeders = Int(number(.seeders) ?? 0)
-        leechers = Int(number(.leechers) ?? 0)
-        downloadCount = Int(number(.downloadCount) ?? 0)
+        size = Int64(count(.size))
+        seeders = count(.seeders)
+        leechers = count(.leechers)
+        downloadCount = count(.downloadCount)
         link = text(.link)
         downloadUrl = text(.downloadUrl)
         magnetLink = text(.magnetLink)
         infoHash = text(.infoHash).lowercased()
         resolution = text(.resolution)
         isBatch = flag(.isBatch)
-        episodeNumber = number(.episodeNumber).map { Int($0) } ?? -1
+        let episode = number(.episodeNumber)
+        episodeNumber = episode.flatMap { Int(exactly: $0) } ?? -1
+        isBetweenEpisodes = episode.map { $0.isFinite && $0 != $0.rounded() } ?? false
         releaseGroup = text(.releaseGroup)
         isBestRelease = flag(.isBestRelease)
         confirmed = flag(.confirmed)
@@ -392,6 +408,18 @@ nonisolated struct LossyElement<T: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
+/// Numbers from an extension can be anything a script makes: NaN, infinite, or too large for an Int,
+/// which `Int(_:)` would crash on.
+extension Int {
+    /// `number` without its fraction, or nil when no Int holds it.
+    nonisolated init?(lossyNumber number: Double) { self.init(exactly: number.rounded(.towardZero)) }
+}
+
+extension String {
+    /// "5" for 5.0, "5.5" for 5.5.
+    nonisolated init(lossyNumber number: Double) { self = Int(exactly: number).map { String($0) } ?? "\(number)" }
+}
+
 extension KeyedDecodingContainer {
     /// A list of font addresses: strings, or objects with a `url` (or `file`). Anything else is skipped.
     nonisolated func decodeFontList(_ key: Key) -> [String] {
@@ -409,7 +437,7 @@ extension KeyedDecodingContainer {
     /// Extensions send ids as strings or numbers.
     nonisolated func decodeLossyString(_ key: Key) throws -> String {
         if let s = try? decode(String.self, forKey: key) { return s }
-        if let n = try? decode(Double.self, forKey: key) { return n == n.rounded() ? String(Int(n)) : String(n) }
+        if let n = try? decode(Double.self, forKey: key) { return String(lossyNumber: n) }
         if let b = try? decode(Bool.self, forKey: key) { return b ? "true" : "false" }
         throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "No string for \(key.stringValue)"))
     }

@@ -41,6 +41,8 @@ final class ChromeDPHost {
     static let shared = ChromeDPHost()
 
     static let defaultTimeout: Double = 30
+    /// The longest timeout or wait a provider can ask for (seconds).
+    static let longestWait: Double = 120
     static let maxBrowsers = 2
     /// A browser nobody closes is closed after this long.
     static let maxLifetime: Duration = .seconds(300)
@@ -51,7 +53,13 @@ final class ChromeDPHost {
     private var browsers: [String: ChromeDPBrowser] = [:]
     private var stores: [String: WKWebsiteDataStore] = [:]
     private var open = 0
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Calls waiting for one of the `maxBrowsers` places, oldest first.
+    private struct Waiter {
+        let id: Int
+        let ext: String
+        let continuation: CheckedContinuation<Void, Error>
+    }
+    private var waiting: [Waiter] = []
     private var counter = 0
 
     var openBrowserCount: Int { browsers.count }
@@ -68,8 +76,12 @@ final class ChromeDPHost {
         }
     }
 
-    /// Closes every browser a provider opened (it was unloaded or removed).
+    /// Closes every browser a provider opened, and refuses those it waits for (its calls ended, or it
+    /// was unloaded or removed).
     func closeAll(of ext: String) {
+        let refused = waiting.filter { $0.ext == ext }
+        waiting.removeAll { $0.ext == ext }
+        for waiter in refused { waiter.continuation.resume(throwing: ChromeDPError.unknownBrowser) }
         for browser in browsers.values where browser.ext == ext { close(browser) }
     }
 
@@ -86,7 +98,7 @@ final class ChromeDPHost {
             defer { close(browser) }
             try await browser.navigate(url)
             if let selector = options["waitSelector"] as? String, !selector.isEmpty { try await browser.wait(selector, visible: true) }
-            if let ms = options["waitDuration"] as? Double, ms > 0 { try? await Task.sleep(for: .milliseconds(Int(ms))) }
+            if let ms = options["waitDuration"] as? Double, ms > 0 { try? await Task.sleep(for: .milliseconds(Int(min(ms, Self.longestWait * 1000)))) }
             switch op {
             case "scrape": return try await browser.evaluate("document.documentElement.outerHTML")
             case "screenshotPage": return try await browser.screenshot(selector: nil)
@@ -180,13 +192,19 @@ final class ChromeDPHost {
     // MARK: - Browsers
 
     private func newBrowser(ext: String, options: [String: Any]) async throws -> ChromeDPBrowser {
-        await acquire()
+        let timeout = min((options["timeout"] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? Self.defaultTimeout, Self.longestWait)
+        // Code left running after its call ended (a timeout) gets no more browsers: nothing would close them.
+        guard SeanimeRuntime.shared.isAnswering(ext) else { throw ChromeDPError.failed("the call has ended") }
+        try await acquire(for: ext, timeout: timeout)
+        guard SeanimeRuntime.shared.isAnswering(ext) else {
+            release()
+            throw ChromeDPError.failed("the call has ended")
+        }
         counter += 1
-        let timeout = (options["timeout"] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? Self.defaultTimeout
         let store = stores[ext] ?? .nonPersistent()
         stores[ext] = store
         let browser = ChromeDPBrowser(id: "browser-\(counter)", ext: ext, timeout: timeout, store: store,
-                                      userAgent: (options["userAgent"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                                      userAgent: (options["userAgent"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? SeanimeFetch.safariUserAgent)
         browser.onEvent = { [weak self] browser, kind, event in self?.deliver(browser, kind: kind, event: event) }
         browsers[browser.id] = browser
         Log.playback.notice("[\(ext, privacy: .public)] ChromeDP: opened \(browser.id, privacy: .public)")
@@ -206,19 +224,28 @@ final class ChromeDPHost {
         release()
     }
 
-    private func acquire() async {
+    /// Takes one of the places, waiting at most `timeout` seconds for it.
+    private func acquire(for ext: String, timeout: Double) async throws {
         if open < Self.maxBrowsers {
             open += 1
             return
         }
-        await withCheckedContinuation { waiting.append($0) }
+        counter += 1
+        let id = counter
+        let timer = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(timeout))) != nil, let self,
+                  let index = self.waiting.firstIndex(where: { $0.id == id }) else { return }
+            self.waiting.remove(at: index).continuation.resume(throwing: ChromeDPError.timedOut("waiting for a free browser"))
+        }
+        defer { timer.cancel() }
+        try await withCheckedThrowingContinuation { waiting.append(Waiter(id: id, ext: ext, continuation: $0)) }
     }
 
     private func release() {
         if waiting.isEmpty {
             open = max(0, open - 1)
         } else {
-            waiting.removeFirst().resume()
+            waiting.removeFirst().continuation.resume()
         }
     }
 
@@ -253,9 +280,10 @@ final class ChromeDPBrowser: NSObject, WKNavigationDelegate, WKScriptMessageHand
 
     private var pendingNavigation: CheckedContinuation<Void, Error>?
     private var requestCounter = 0
+    private var isClosed = false
     private let started = Date()
 
-    init(id: String, ext: String, timeout: Double, store: WKWebsiteDataStore, userAgent: String?) {
+    init(id: String, ext: String, timeout: Double, store: WKWebsiteDataStore, userAgent: String) {
         self.id = id
         self.ext = ext
         self.timeout = timeout
@@ -273,10 +301,13 @@ final class ChromeDPBrowser: NSObject, WKNavigationDelegate, WKScriptMessageHand
         super.init()
         controller.add(WeakMessageHandler(self), name: "bocchiProbe")
         webView.navigationDelegate = self
-        if let userAgent { webView.customUserAgent = userAgent }
+        // A plain web view's own agent names no browser, and `fetch` must send the same one: a
+        // Cloudflare clearance is tied to it.
+        webView.customUserAgent = userAgent
     }
 
     func tearDown() {
+        isClosed = true
         lifetime?.cancel()
         pendingNavigation?.resume(throwing: ChromeDPError.unknownBrowser)
         pendingNavigation = nil
@@ -310,6 +341,7 @@ final class ChromeDPBrowser: NSObject, WKNavigationDelegate, WKScriptMessageHand
             : "return !!document.querySelector(s) && document.readyState !== 'loading'"
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
+            if isClosed { throw ChromeDPError.unknownBrowser }
             if let found = try? await run(check, ["s": selector]) as? Bool, found { return }
             try await Task.sleep(for: .milliseconds(100))
         }

@@ -74,6 +74,10 @@ final class SeanimeRuntime {
     private var preparing: Task<WKWebView, Error>?
     /// Each provider made, with the JSON of its `getSettings()` answer (its shape depends on the kind).
     private var loaded: [String: Task<Data, Error>] = [:]
+    /// How many calls each provider is answering. Its browsers live no longer than its calls.
+    private var calls: [String: Int] = [:]
+    /// Setting values already given to the log scrubber.
+    private var hiddenValues: Set<String> = []
     /// Where a provider's code comes from (tests give their own).
     var codeLoader: (InstalledStreamProvider) -> String? = { StreamProviderStore.shared.code(for: $0) }
 
@@ -104,6 +108,24 @@ final class SeanimeRuntime {
             preparing = nil
             throw error
         }
+    }
+
+    /// The page's web process died, taking the runtime and every provider with it. The next call makes a new page.
+    func pageClosed(_ view: WKWebView) {
+        guard view === preparedPage || preparing != nil else { return }
+        preparing = nil
+        preparedPage = nil
+        loaded = [:]
+    }
+
+    /// Whether `id` is answering a call now.
+    func isAnswering(_ id: String) -> Bool { calls[id] != nil }
+
+    /// Hides what the user typed into a provider's settings (often an API key) from logs and the
+    /// diagnostics export, which carry what providers print. Done as the values reach the provider, not
+    /// as they are typed, and never undone in this run: earlier lines may still hold an old key.
+    private func hideValues(of provider: InstalledStreamProvider) {
+        for value in provider.secretValues where hiddenValues.insert(value).inserted { LogScrubber.register(value) }
     }
 
     private static func evaluate(_ script: String, in view: WKWebView) async throws {
@@ -137,6 +159,7 @@ final class SeanimeRuntime {
         if let task = loaded[provider.id] { return try await task.value }
         let task = Task { @MainActor () throws -> Data in
             guard let code = self.codeLoader(provider) else { throw SeanimeError.noCode(provider.manifest.name) }
+            self.hideValues(of: provider)
             let values = provider.effectiveValues
             let filled = InstalledStreamProvider.substitutingPlaceholders(in: code, fields: provider.fields, values: values)
             let prefs = String(data: (try? JSONEncoder().encode(values)) ?? Data("{}".utf8), encoding: .utf8) ?? "{}"
@@ -163,6 +186,7 @@ final class SeanimeRuntime {
     func unload(_ id: String) {
         loaded[id] = nil
         ChromeDPHost.shared.closeAll(of: id)
+        StreamResolver.shared.forgetEpisodes(id)
         guard let view = preparedPage else { return }
         Task { _ = try? await view.callAsyncJavaScript("window.__seanime && window.__seanime.unload(id)", arguments: ["id": id],
                                                        in: nil, contentWorld: .page) }
@@ -228,6 +252,13 @@ final class SeanimeRuntime {
         guard let view = preparedPage else { throw SeanimeError.failed("The extension page closed.") }
         let args = "[" + arguments.joined(separator: ",") + "]"
         let id = provider.id
+        calls[id, default: 0] += 1
+        defer {
+            let left = (calls[id] ?? 1) - 1
+            calls[id] = left > 0 ? left : nil
+            // Settled, timed out or cancelled: a browser its code left open would keep others waiting.
+            if left <= 0 { ChromeDPHost.shared.closeAll(of: id) }
+        }
         // As in `ExtensionRuntime.query`: the call, the timeout and the caller's cancellation race,
         // because a cancelled task doesn't stop `callAsyncJavaScript`.
         let gate = FirstOutcome<String?>()

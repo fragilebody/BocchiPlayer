@@ -31,7 +31,8 @@ nonisolated enum StreamResolverError: LocalizedError {
 /// How an anime was last played.
 nonisolated enum EpisodeMode: Codable, Hashable, Sendable {
     case torrent
-    case stream(provider: String)
+    /// `dub`: sub or dub as picked for this anime; nil follows Settings ▸ Sources ▸ Audio.
+    case stream(provider: String, dub: Bool? = nil)
 }
 
 /// A stream ready to play: the provider, the server, the video and what it needs.
@@ -55,7 +56,7 @@ nonisolated struct StreamCandidate: Hashable, Sendable {
         let fontURLs = (fonts + video.fonts).filter { seen.insert($0).inserted }.compactMap(URL.init(string:))
         return PlaybackSource(url: URL(string: video.url) ?? URL(fileURLWithPath: "/"), httpHeaders: StreamResolver.requestHeaders(headers),
                               method: .directPlay, sourceId: "\(providerId):\(server)", externalSubtitles: StreamResolver.subtitles(subtitles),
-                              fontURLs: fontURLs)
+                              fontURLs: fontURLs, isHLS: StreamMatcher.isHLS(video))
     }
 }
 
@@ -126,14 +127,23 @@ final class StreamResolver {
         }
     }
 
-    /// The next play of `episode` uses `candidate`, and the anime streams from its provider after that.
+    /// The next play of `episode` uses `candidate`, and the anime streams from its provider, subbed or
+    /// dubbed as `candidate` is, after that.
     func override(_ candidate: StreamCandidate, mediaId: Int, episode: Int) {
         overrides["\(mediaId):\(episode)"] = candidate
-        setMode(.stream(provider: candidate.providerId), for: mediaId)
+        setMode(.stream(provider: candidate.providerId, dub: candidate.dub == Self.wantsDub ? nil : candidate.dub), for: mediaId)
     }
 
     /// Sub or dub, from Settings ▸ Sources ▸ Audio (Japanese audio is sub).
     static var wantsDub: Bool { BocchiSettings.shared.preferredAudio.lowercased() != "jpn" }
+
+    /// Sub or dub for one anime: what was picked for it, else the setting.
+    func wantsDub(mediaId: Int) -> Bool { pickedDub(mediaId) ?? Self.wantsDub }
+
+    private func pickedDub(_ mediaId: Int) -> Bool? {
+        if case .stream(_, let dub)? = mode(for: mediaId) { return dub }
+        return nil
+    }
 
     private static func matchKey(_ providerId: String, _ mediaId: Int, dub: Bool) -> String {
         "\(providerId)|\(mediaId)|\(dub ? "dub" : "sub")"
@@ -177,11 +187,15 @@ final class StreamResolver {
         return results
     }
 
-    /// The anime on `provider`: the saved match, else the best search result (then saved).
+    /// The anime on `provider`: the saved match, else the best search result (then saved). Nil when no
+    /// result is close enough to be sure; the user can still pick one in Choose Stream.
     func match(_ provider: InstalledStreamProvider, media: ALMedia, dub: Bool) async throws -> Match? {
         if let saved = savedMatch(provider: provider.id, mediaId: media.id, dub: dub) { return saved }
         let results = try await search(provider, media: media, dub: dub)
-        guard let best = StreamMatcher.bestResult(results, titles: StreamMatcher.titles(of: media)) else { return nil }
+        guard let best = StreamMatcher.confidentResult(results, titles: StreamMatcher.titles(of: media)) else {
+            Log.playback.notice("\(provider.manifest.name, privacy: .public): none of \(results.count) results is close to \(media.id)")
+            return nil
+        }
         Log.playback.notice("\(provider.manifest.name, privacy: .public): matched \(media.id) to \(best.title, privacy: .public) (\(best.id, privacy: .public))")
         setMatch(best, provider: provider.id, mediaId: media.id, dub: dub)
         return Match(id: best.id, title: best.title)
@@ -196,6 +210,11 @@ final class StreamResolver {
     }
 
     func forgetEpisodes(_ provider: String, matchId: String) { episodeLists["\(provider)|\(matchId)"] = nil }
+
+    /// Drops every list `provider` gave: its code or settings changed, and ids can hold a mirror's address.
+    func forgetEpisodes(_ provider: String) {
+        episodeLists = episodeLists.filter { !$0.key.hasPrefix("\(provider)|") }
+    }
 
     // MARK: - Playing
 
@@ -217,16 +236,16 @@ final class StreamResolver {
         if let only = Self.onlyProvider { providers = store.streamingProviders.filter { $0.id == only } }
         guard !providers.isEmpty else { throw StreamResolverError.noProviders }
         // The provider the anime last streamed from goes first.
-        if case .stream(let last)? = mode(for: media.id), let index = providers.firstIndex(where: { $0.id == last }) {
+        if case .stream(let last, _)? = mode(for: media.id), let index = providers.firstIndex(where: { $0.id == last }) {
             providers.insert(providers.remove(at: index), at: 0)
         }
-        let dub = Self.wantsDub
+        let dub = wantsDub(mediaId: media.id)
         var problems: [String] = []
         for provider in providers {
             do {
                 if let candidate = try await firstStream(provider, media: media, episode: episode, dub: dub, problems: &problems) {
                     PlaybackManager.shared.preparationMessage = nil
-                    setMode(.stream(provider: provider.id), for: media.id)
+                    setMode(.stream(provider: provider.id, dub: pickedDub(media.id)), for: media.id)
                     return await candidate.playbackSource()
                 }
             } catch is CancellationError {
@@ -251,15 +270,17 @@ final class StreamResolver {
         }
         PlaybackManager.shared.preparationMessage = "Searching \(name)…"
         guard let match = try await match(provider, media: media, dub: dub) else {
-            problems.append("\(name): the anime was not found")
+            problems.append("\(name): the anime was not found (Choose Stream ▸ Change Match lists what was)")
             return nil
         }
         PlaybackManager.shared.preparationMessage = "Finding episode \(episode) on \(name)…"
+        var isKept = episodeLists["\(provider.id)|\(match.id)"] != nil
         var list = try await episodes(provider, matchId: match.id)
         var found = StreamMatcher.episode(episode, in: list, isMovie: media.isMovie)
         if found == nil {
             // A list kept from earlier in the run may predate the episode.
             forgetEpisodes(provider.id, matchId: match.id)
+            isKept = false
             list = try await episodes(provider, matchId: match.id)
             found = StreamMatcher.episode(episode, in: list, isMovie: media.isMovie)
         }
@@ -268,6 +289,20 @@ final class StreamResolver {
             return nil
         }
         let servers = settings.episodeServers.isEmpty ? ["default"] : settings.episodeServers
+        if let stream = try await firstServer(servers, of: provider, entry: entry, media: media, episode: episode, dub: dub, problems: &problems) {
+            return stream
+        }
+        // The kept list's ids or addresses may have gone stale since: once more with a new one.
+        guard isKept else { return nil }
+        forgetEpisodes(provider.id, matchId: match.id)
+        list = try await episodes(provider, matchId: match.id)
+        guard let fresh = StreamMatcher.episode(episode, in: list, isMovie: media.isMovie), fresh != entry else { return nil }
+        return try await firstServer(servers, of: provider, entry: fresh, media: media, episode: episode, dub: dub, problems: &problems)
+    }
+
+    private func firstServer(_ servers: [String], of provider: InstalledStreamProvider, entry: StreamEpisode, media: ALMedia, episode: Int,
+                             dub: Bool, problems: inout [String]) async throws -> StreamCandidate? {
+        let name = provider.manifest.name
         for server in servers {
             try Task.checkCancellation()
             PlaybackManager.shared.preparationMessage = "Getting \(server) from \(name)…"
@@ -309,7 +344,8 @@ final class StreamResolver {
     }()
 
     /// Why a stream won't play, or nil when it answers: an HLS playlist must begin `#EXTM3U`, and a
-    /// file must answer a ranged request.
+    /// file must answer a ranged request. Only the start is read: a host that ignores the range sends
+    /// the whole file.
     nonisolated static func check(_ video: StreamVideoSource, headers: [String: String]) async -> String? {
         guard let url = URL(string: video.url), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return "the video address is not a web address"
@@ -319,11 +355,17 @@ final class StreamResolver {
         let hls = StreamMatcher.isHLS(video)
         if !hls { request.setValue("bytes=0-1023", forHTTPHeaderField: "Range") }
         do {
-            let (data, response) = try await checkSession.data(for: request)
+            let (bytes, response) = try await checkSession.bytes(for: request)
+            defer { bytes.task.cancel() }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { return "the stream answered \(status)" }
             if hls {
-                let head = String(decoding: data.prefix(64), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+                var data = Data()
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count == 64 { break }
+                }
+                let head = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
                 guard head.hasPrefix("#EXTM3U") else { return "the playlist is not HLS" }
             }
             return nil
