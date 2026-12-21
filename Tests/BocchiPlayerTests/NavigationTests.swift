@@ -221,6 +221,11 @@ struct NavigationTests {
         #expect(nav.section == .watchlist(.planning))
         #expect(nav.wantsSearchFocus)
 
+        nav.section = .history
+        nav.find()
+        #expect(nav.section == .history)
+        nav.section = .watchlist(.planning)
+
         // An anime's page has no field: Search opens, and Back returns to the page.
         nav.show(mediaId: 101)
         nav.find()
@@ -230,9 +235,20 @@ struct NavigationTests {
     }
 
     @Test(arguments: [("Schedule", BocchiSection.schedule), ("watchlist", .watchlist(.current)),
-                      ("watching", .watchlist(.current)), ("Rewatching", .watchlist(.repeating)), ("library", .library)])
+                      ("watching", .watchlist(.current)), ("Rewatching", .watchlist(.repeating)), ("history", .history), ("library", .library)])
     func sectionNames(name: String, section: BocchiSection) {
         #expect(BocchiSection(name: name) == section)
+    }
+
+    @Test func anEpisodeOpensItsAnimeWithThatEpisodeSelected() {
+        let (nav, appState) = makeNavigation()
+        nav.show(ALMedia(id: 101, title: ALTitle(romaji: "Bocchi")), episode: 5)
+        #expect(appState.detailPath == [DetailRoute(itemId: "al:101", episodeId: "al:101:5")])
+
+        var film = ALMedia(id: 202, title: ALTitle(romaji: "Film"))
+        film.format = "MOVIE"
+        nav.show(film, episode: 1)
+        #expect(appState.detailPath.last == DetailRoute(itemId: "al:202"))
     }
 
     @Test func unknownSectionName() {

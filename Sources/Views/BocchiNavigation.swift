@@ -12,7 +12,7 @@ import KitaCore
 
 /// A page of the sidebar. Each AniList list is a page of its own.
 enum BocchiSection: Hashable, Identifiable {
-    case home, search, schedule, watchlist(ALListStatus), torrents, library
+    case home, search, schedule, history, watchlist(ALListStatus), torrents, library
 
     var id: Self { self }
 
@@ -21,6 +21,7 @@ enum BocchiSection: Hashable, Identifiable {
         case .home: return "Home"
         case .search: return "Search"
         case .schedule: return "Schedule"
+        case .history: return "History"
         case .watchlist(let status): return status.label
         case .torrents: return "Torrents"
         case .library: return "Library"
@@ -32,6 +33,7 @@ enum BocchiSection: Hashable, Identifiable {
         case .home: return "house"
         case .search: return "magnifyingglass"
         case .schedule: return "calendar"
+        case .history: return "clock.arrow.circlepath"
         case .watchlist(let status): return status.systemImage
         case .torrents: return "arrow.up.arrow.down.circle"
         case .library: return "internaldrive"
@@ -41,7 +43,7 @@ enum BocchiSection: Hashable, Identifiable {
     /// Whether the page has a field in its toolbar that Find can go to.
     var hasSearchField: Bool {
         switch self {
-        case .search, .watchlist: return true
+        case .search, .history, .watchlist: return true
         case .home, .schedule, .torrents, .library: return false
         }
     }
@@ -51,7 +53,7 @@ enum BocchiSection: Hashable, Identifiable {
     /// The page named `name` ("schedule", "planning"); "watchlist" is its first list.
     init?(name: String) {
         let name = name.lowercased()
-        let pages = [.home, .search, .schedule, .torrents, .library] + Self.watchlists
+        let pages = [.home, .search, .schedule, .history, .torrents, .library] + Self.watchlists
         if name == "watchlist" {
             self = .watchlist(.current)
         } else if let page = pages.first(where: { $0.title.lowercased() == name }) {
@@ -164,6 +166,13 @@ final class BocchiNavigation: ObservableObject {
 
     func show(mediaId: Int) {
         appState.showDetail(for: MediaItem(id: AnimeID.media(mediaId).string, title: "", kind: .series))
+    }
+
+    /// Opens an anime's page with one of its episodes selected (a film has just its page).
+    func show(_ media: ALMedia, episode: Int) {
+        guard !media.isMovie else { return show(media) }
+        appState.showDetail(for: MediaItem(id: AnimeID.episode(media.id, episode).string, title: "", kind: .episode,
+                                           seriesId: AnimeID.media(media.id).string))
     }
 
     /// Search, with one genre picked.

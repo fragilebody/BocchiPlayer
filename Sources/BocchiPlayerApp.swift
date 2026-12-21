@@ -198,6 +198,7 @@ private struct PageCommands: View {
             page(.home, "1")
             page(.search, "2")
             page(.schedule, "3")
+            page(.history, "y")
             Menu("Watchlist") {
                 page(.watchlist(.current), "4")
                 ForEach(BocchiSection.watchlists.dropFirst()) { section in

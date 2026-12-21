@@ -2,8 +2,8 @@
 //  WatchHistory.swift
 //  BocchiPlayer
 //
-//  Where each episode was left off, kept on this Mac: AniList counts episodes watched but has no
-//  resume points. A guest's watched episodes live here too.
+//  Where each episode was left off and when it was played, kept on this Mac: AniList counts episodes
+//  watched but has neither. A guest's watched episodes live here too.
 //
 
 import Foundation
@@ -16,7 +16,18 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         var positionSeconds: Double
         var durationSeconds: Double
         var isPlayed: Bool
+        /// The last change of any kind: played, marked, cleared.
         var updatedAt: Date
+        /// nil only in a file from before this was kept (`converted`).
+        var viewing: Viewing? = Viewing()
+
+        /// What the History page shows.
+        struct Viewing: Codable, Equatable, Sendable {
+            /// When it was last played past `WatchHistory.viewingThreshold`; marking it doesn't count.
+            var at: Date?
+            /// Taken off the History page, until it is played again.
+            var isHidden = false
+        }
 
         /// Where to go on from: 0 once watched, unless it was started over since. An episode counts
         /// as watched a little before its end, so a stop in the credits isn't a new start.
@@ -24,7 +35,27 @@ nonisolated final class WatchHistory: @unchecked Sendable {
             guard isPlayed else { return positionSeconds }
             return positionSeconds < durationSeconds * 0.8 ? positionSeconds : 0
         }
+
+        /// An entry from before `viewing` was kept: only playing gave it a length, and its last change
+        /// is the best guess at when.
+        var converted: Entry {
+            guard viewing == nil else { return self }
+            var entry = self
+            let wasPlayed = durationSeconds > 0 && (isPlayed || positionSeconds >= WatchHistory.viewingThreshold)
+            entry.viewing = Viewing(at: wasPlayed ? updatedAt : nil)
+            return entry
+        }
+
+        /// The same but for what History shows.
+        func isSame(as other: Entry?) -> Bool {
+            var other = other
+            other?.viewing = viewing
+            return self == other
+        }
     }
+
+    /// How far into an episode playing it makes it part of the history, in seconds.
+    static let viewingThreshold: Double = 30
 
     /// A copy to read without locking.
     struct Snapshot: Sendable {
@@ -44,7 +75,7 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         self.url = url
         var loaded: [String: Entry] = [:]
         if let url, let data = try? Data(contentsOf: url) {
-            loaded = (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
+            loaded = ((try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]).mapValues(\.converted)
         }
         state = OSAllocatedUnfairLock(initialState: loaded)
     }
@@ -71,8 +102,10 @@ nonisolated final class WatchHistory: @unchecked Sendable {
             // The stop report comes after the player has closed and reads 0: keep the length known.
             let duration = duration > 0 ? duration : before?.durationSeconds ?? 0
             let played = duration > 0 && position >= duration * fraction
+            let now = Date()
+            let viewing = played || position >= Self.viewingThreshold ? Entry.Viewing(at: now) : before?.viewing ?? Entry.Viewing()
             let entry = Entry(positionSeconds: played ? 0 : position, durationSeconds: duration,
-                              isPlayed: played || (before?.isPlayed ?? false), updatedAt: Date())
+                              isPlayed: played || (before?.isPlayed ?? false), updatedAt: now, viewing: viewing)
             // Paused: the same place again is no change.
             if let before, before.isPlayed == entry.isPlayed, before.durationSeconds == entry.durationSeconds,
                abs(before.positionSeconds - entry.positionSeconds) < 0.5 {
@@ -113,12 +146,38 @@ nonisolated final class WatchHistory: @unchecked Sendable {
     /// Puts back the episodes that differ between two copies (Undo), leaving alone those played since.
     func replace(_ from: [String: Entry], with to: [String: Entry]) {
         state.withLock { entries in
-            for id in Set(from.keys).union(to.keys) where from[id] != to[id] && entries[id] == from[id] {
+            for id in Set(from.keys).union(to.keys) where from[id] != to[id] {
+                let current = entries[id]
+                guard current?.isSame(as: from[id]) ?? (from[id] == nil) else { continue }
                 entries[id] = to[id]
+                // Taken off the History page meanwhile: that stays.
+                if let current { entries[id]?.viewing = current.viewing }
             }
         }
         save(within: 0)
     }
+
+    // MARK: - History page
+
+    /// The episodes played here and when, latest first.
+    var viewings: [(id: String, entry: Entry, at: Date)] {
+        state.withLock { $0 }
+            .compactMap { id, entry in
+                guard let viewing = entry.viewing, !viewing.isHidden, let at = viewing.at else { return nil }
+                return (id, entry, at)
+            }
+            .sorted { ($0.at, $0.id) > ($1.at, $1.id) }
+    }
+
+    /// Takes episodes off the History page (nil: all of them). They stay watched, or where they were left off.
+    func hideViewings(_ ids: Set<String>? = nil) {
+        state.withLock { entries in
+            for id in entries.keys where ids?.contains(id) ?? true { entries[id]?.viewing?.isHidden = true }
+        }
+        save(within: 0)
+    }
+
+    // MARK: - Disk
 
     /// Writes changes not yet on disk, now and on this thread (the app is quitting).
     func flush() {

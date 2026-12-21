@@ -25,6 +25,7 @@ struct MainView: View {
                     case .home: AnimeHomeView()
                     case .search: AnimeSearchView()
                     case .schedule: ScheduleView()
+                    case .history: HistoryView()
                     case .watchlist(let status): WatchlistView(status: status)
                     case .torrents: TorrentsView()
                     case .library: TorrentLibraryView()

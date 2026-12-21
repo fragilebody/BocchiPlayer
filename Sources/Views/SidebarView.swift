@@ -25,6 +25,7 @@ struct SidebarView: View {
             row(.home)
             row(.search)
             row(.schedule, badge: watcher.unread)
+            row(.history)
 
             if isGuest {
                 NavigationLink(value: BocchiSection.watchlist(.current)) {
