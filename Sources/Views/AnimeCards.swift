@@ -25,8 +25,7 @@ struct AnimePosterCard: View {
                 ZStack(alignment: .topTrailing) {
                     AnimeCover(media: media)
                         .frame(width: width, height: height)
-                        .clipped()
-                        .cornerRadius(AppConstants.Layout.cardCornerRadius)
+                        .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
 
                     if let status = media.mediaListEntry?.status {
                         Image(systemName: status.systemImage)
@@ -156,15 +155,25 @@ struct AnimeContextMenu: View {
         Button("Open") { BocchiNavigation.shared.show(media) }
         if !isGuest {
             Divider()
-            Menu("Set Status") {
-                ForEach(ALListStatus.allCases, id: \.self) { status in
-                    Button(status.label) { ListActions.setStatus(status, for: media) }
-                }
-            }
+            Menu("Set Status") { ListStatusPicker(media: media) }
             if media.mediaListEntry != nil {
                 Button("Remove from List", role: .destructive) { ListActions.remove(media) }
             }
         }
+    }
+}
+
+/// The AniList lists as menu items, with a checkmark on the one the anime is in.
+struct ListStatusPicker: View {
+    let media: ALMedia
+
+    var body: some View {
+        Picker("Status", selection: Binding(get: { media.mediaListEntry?.status },
+                                            set: { status in if let status { ListActions.setStatus(status, for: media) } })) {
+            ForEach(ALListStatus.allCases, id: \.self) { Text($0.label).tag(ALListStatus?.some($0)) }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
     }
 }
 
@@ -211,6 +220,12 @@ enum ListActions {
 }
 
 extension Color {
+    /// The user's own rating: yellow, darker in light mode where yellow text can't be read.
+    static let userRating = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemYellow
+            : NSColor(red: 0.6, green: 0.42, blue: 0, alpha: 1)
+    })
+
     /// "#e4a15d"
     init?(hex: String?) {
         guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
@@ -255,7 +270,7 @@ struct UserRatingBadge: View {
                 }
             }
         }
-        .foregroundStyle(.yellow)
+        .foregroundStyle(Color.userRating)
     }
 }
 

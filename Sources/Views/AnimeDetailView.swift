@@ -93,12 +93,12 @@ struct AnimeDetailView: View {
         } action: { height in
             heroHeight = height
         }
-        .foregroundStyle(.white)
         .background(DetailStyle.background.padding(.leading, -leadingSafeArea).ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
         .environment(\.offersDownloads, false)
         .environment(\.offersEpisodeFavorites, false)
         .navigationTitle(model.item?.title ?? "")
+        // The artwork shows the title.
+        .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             if !isCovered {
@@ -191,7 +191,7 @@ final class AnimePageModel: ObservableObject {
     }
 }
 
-/// List status, progress, score and the torrent picker.
+/// List status, progress and score, and where to play from.
 struct AnimeActionBar: View {
     let media: ALMedia
     @ObservedObject var model: ItemDetailModel
@@ -204,11 +204,7 @@ struct AnimeActionBar: View {
         HStack(spacing: 12) {
             if !isGuest {
                 Menu {
-                    ForEach(ALListStatus.allCases, id: \.self) { status in
-                        Button { ListActions.setStatus(status, for: media) } label: {
-                            Label(status.label, systemImage: status.systemImage)
-                        }
-                    }
+                    ListStatusPicker(media: media)
                     if media.mediaListEntry != nil {
                         Divider()
                         Button("Remove from List", role: .destructive) { ListActions.remove(media) }
@@ -223,38 +219,41 @@ struct AnimeActionBar: View {
                     Text("Progress \(entry.progress ?? 0)/\(media.episodes.map(String.init) ?? "?")")
                         .font(.callout)
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(.secondary)
                 }
                 RatingButton(media: media)
             }
             Spacer()
-            Button { KeepOnDisk.start(media) } label: {
-                Label("Keep on Disk…", systemImage: "internaldrive")
-            }
-            .help(media.isMovie
-                  ? "Pick a torrent to download in full and keep on disk in Library"
-                  : "Pick a torrent (prefers season batches) to download in full and keep on disk in Library")
-            .disabled(media.playableEpisodeCount == 0)
-            Button {
+            sources
+        }
+        .controlSize(.large)
+    }
+
+    /// Picking where the video comes from, instead of the best match Play takes by itself.
+    private var sources: some View {
+        Menu {
+            Button("Choose Torrent…") {
                 TorrentPickerPresenter.shared.choose(media: media, episode: model.selectedEpisode?.episodeNumber ?? 1)
-            } label: {
-                Label("Choose Torrent…", systemImage: "list.bullet.rectangle.portrait")
             }
-            .help(media.isMovie
-                  ? "Pick which torrent release to stream instead of auto-selecting the top match"
-                  : "Pick which torrent release to stream for the selected episode instead of auto-selecting the top match")
-            .disabled(media.playableEpisodeCount == 0)
-            Button {
+            .help(media.isMovie ? "Pick which torrent to play" : "Pick which torrent to play for the selected episode")
+            Button("Choose Stream…") {
                 StreamPickerPresenter.shared.choose(media: media, episode: model.selectedEpisode?.episodeNumber ?? 1)
-            } label: {
-                Label("Choose Stream…", systemImage: "play.tv")
             }
             .help(streams.enabledStreamingProviders.isEmpty
                   ? "Add a streaming provider in Settings ▸ Sources to stream episodes online"
-                  : "Pick which online stream (provider, server and quality) to play for the selected episode")
-            .disabled(media.playableEpisodeCount == 0 || streams.enabledStreamingProviders.isEmpty)
+                  : "Pick which online stream (provider, server and quality) to play")
+            .disabled(streams.enabledStreamingProviders.isEmpty)
+            Divider()
+            Button("Keep on Disk…") { KeepOnDisk.start(media) }
+                .help(media.isMovie
+                      ? "Pick a torrent to download in full and keep in Library"
+                      : "Pick a torrent (prefers season batches) to download in full and keep in Library")
+        } label: {
+            Label("Sources", systemImage: "square.stack.3d.down.right")
         }
-        .controlSize(.large)
+        .fixedSize()
+        .help("Choose a torrent or stream, or keep this on disk")
+        .disabled(media.playableEpisodeCount == 0)
     }
 }
 
@@ -274,7 +273,7 @@ private struct RatingButton: View {
                     UserRatingBadge(score: currentScore, format: scoreFormat, compact: false)
                 } else {
                     Label("Rate", systemImage: "star")
-                        .foregroundStyle(.white.opacity(isHovered || isPresented ? 0.9 : 0.65))
+                        .foregroundStyle(isHovered || isPresented ? .primary : .secondary)
                 }
             }
             .font(.callout)
@@ -282,7 +281,7 @@ private struct RatingButton: View {
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.white.opacity(isHovered || isPresented ? 0.09 : 0))
+                    .fill(.quaternary.opacity(isHovered || isPresented ? 1 : 0))
             )
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
@@ -454,7 +453,7 @@ struct AnimeInfoSection: View {
             Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 8) {
                 ForEach(facts, id: \.0) { label, value in
                     GridRow {
-                        Text(label).foregroundStyle(.white.opacity(0.55))
+                        Text(label).foregroundStyle(.secondary)
                         Text(value).textSelection(.enabled)
                     }
                 }
@@ -511,7 +510,7 @@ struct FlowTags: View {
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(.white.opacity(style == .primary ? 0.14 : 0.07), in: Capsule())
+                        .background(.quaternary.opacity(style == .primary ? 1 : 0.5), in: .capsule)
                 }
                 .buttonStyle(.plain)
                 .disabled(onTap == nil)
@@ -584,8 +583,7 @@ struct SummaryCard: View {
                     }
                 }
                 .frame(width: 130, height: 195)
-                .clipped()
-                .cornerRadius(AppConstants.Layout.cardCornerRadius)
+                .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
                 .hoverPop(isHovered)
                 if let caption {
                     Text(caption).font(.caption2.weight(.semibold)).foregroundStyle(.tint)
@@ -596,7 +594,7 @@ struct SummaryCard: View {
                 Text([AniListMapper.formatLabel(summary.format), summary.seasonYear.map(String.init)]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.secondary)
             }
             .frame(width: 130, alignment: .leading)
         }
@@ -619,6 +617,6 @@ struct NotYetAiredNote: View {
             Image(systemName: "clock")
         }
         .font(.callout)
-        .foregroundStyle(.white.opacity(0.7))
+        .foregroundStyle(.secondary)
     }
 }
