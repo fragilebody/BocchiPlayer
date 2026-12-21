@@ -32,7 +32,7 @@ jobs:
       - name: Checkout build workspace
         env:
           MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
-          MONOREPO_BRANCH: ${{ vars.MONOREPO_BRANCH || 'bocchiplayer' }}
+          MONOREPO_BRANCH: ${{ vars.MONOREPO_BRANCH || 'main' }}
         run: |
           git clone --depth 1 --branch "$MONOREPO_BRANCH" "git@github-fragilebody:${MONOREPO_REPO}.git" _monorepo
           git -C _monorepo submodule update --init --depth 1 Packages/SwiftAssRenderer
