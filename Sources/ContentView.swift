@@ -14,6 +14,7 @@ struct ContentView: View {
     @ObservedObject var windowSizer = PlayerWindowSizer.shared
     @ObservedObject var router = BocchiRouter.shared
     @ObservedObject var picker = TorrentPickerPresenter.shared
+    @ObservedObject var streamPicker = StreamPickerPresenter.shared
 
     var body: some View {
         ZStack {
@@ -45,6 +46,9 @@ struct ContentView: View {
         }
         .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
             TorrentPickerSheet(request: request)
+        }
+        .sheet(item: $streamPicker.request) { request in
+            StreamPickerSheet(request: request)
         }
         .overlay(alignment: .bottom) {
             if picker.isSearching {

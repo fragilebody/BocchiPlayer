@@ -136,8 +136,31 @@ struct BocchiPlayerApp: App {
            let section = [BocchiSection.home, .search, .schedule, .watchlist, .torrents, .library].first(where: { $0.title.lowercased() == name.lowercased() }) {
             BocchiNavigation.shared.section = section
         }
-        if let id = ProcessInfo.processInfo.environment["BOCCHI_PLAY_EPISODE"], AnimeID(id) != nil {
-            router.play(episodeId: id)
+        // `BOCCHI_FORCE_ONLINE=1` streams from the Seanime providers this run (the setting is not saved).
+        if ProcessInfo.processInfo.environment["BOCCHI_FORCE_ONLINE"] != nil { StreamResolver.forceOnline = true }
+        // `BOCCHI_STREAM_PROVIDER=<id>` asks only that streaming provider (enabled or not).
+        StreamResolver.onlyProvider = ProcessInfo.processInfo.environment["BOCCHI_STREAM_PROVIDER"]
+        // `BOCCHI_ADD_SOURCE=<address>` adds a Seanime provider manifest (or a Shiru source list) first.
+        let source = ProcessInfo.processInfo.environment["BOCCHI_ADD_SOURCE"] ?? ""
+        let episode = ProcessInfo.processInfo.environment["BOCCHI_PLAY_EPISODE"].flatMap { AnimeID($0) != nil ? $0 : nil }
+        Task {
+            if !source.isEmpty {
+                do {
+                    if let count = try await StreamProviderStore.shared.addIfSeanime(source) {
+                        Log.playback.notice("BOCCHI_ADD_SOURCE: added \(count) streaming provider(s)")
+                    } else {
+                        _ = try await ExtensionStore.shared.add(source)
+                        Log.playback.notice("BOCCHI_ADD_SOURCE: added a torrent source list")
+                    }
+                } catch {
+                    Log.playback.error("BOCCHI_ADD_SOURCE: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            if let episode { router.play(episodeId: episode) }
+            // `BOCCHI_SHOW_ANIME=<anilist id>` opens that anime's page.
+            if let id = ProcessInfo.processInfo.environment["BOCCHI_SHOW_ANIME"].flatMap(Int.init) {
+                BocchiNavigation.shared.show(mediaId: id)
+            }
         }
         // `BOCCHI_PLAY_FILE=<path>` plays a local video, no torrent or source involved.
         // `BOCCHI_MUTE=1` mutes the player (not saved), for measuring runs nobody listens to.

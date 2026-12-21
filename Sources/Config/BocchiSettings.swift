@@ -37,6 +37,14 @@ nonisolated enum HomeSection: String, Codable, CaseIterable, Identifiable, Senda
     var needsAccount: Bool { [.watching, .planning, .recentlyCompleted].contains(self) }
 }
 
+/// Where Play gets an episode's video.
+nonisolated enum EpisodeSource: String, Codable, CaseIterable, Identifiable, Sendable {
+    case torrents, online
+
+    var id: String { rawValue }
+    var title: String { self == .torrents ? "Torrents" : "Online streams" }
+}
+
 @MainActor
 final class BocchiSettings: ObservableObject {
     static let shared = BocchiSettings()
@@ -76,6 +84,8 @@ final class BocchiSettings: ObservableObject {
     @Published var extraTrackers: String { didSet { save(extraTrackers, .extraTrackers); applyTorrentSettings() } }
 
     // Sources
+    /// What Play uses for an anime with no choice of its own (an anime streamed keeps streaming).
+    @Published var episodeSource: EpisodeSource { didSet { save(episodeSource.rawValue, .episodeSource) } }
     @Published var autoSelectTorrent: Bool { didSet { save(autoSelectTorrent, .autoSelect) } }
     /// "2160", "1080", "720", "540", "480" or "" for any.
     @Published var preferredResolution: String { didSet { save(preferredResolution, .resolution) } }
@@ -112,7 +122,7 @@ final class BocchiSettings: ObservableObject {
         case titleLanguage, scoreFormat, showAdult, hideSpoilerTags, homeSections
         case downloadFolder, keepFiles, streamedDownload, downloadLimit, uploadLimit, maxConnections, seedingLimit, seedingRatioLimit
         case listenPort, enableDHT, enablePEX, enableUTP, extraTrackers
-        case autoSelect, resolution, preferredAudio, preferredGroups
+        case autoSelect, resolution, preferredAudio, preferredGroups, episodeSource
         case notifyNewEpisodes, notifyDubs, notifyPlanning, rssFeeds
         case autoCheckForUpdates, skippedUpdateVersion, lastUpdateCheck
         case didApplyPlayerDefaults
@@ -141,6 +151,7 @@ final class BocchiSettings: ObservableObject {
         enableUTP = value(.enableUTP, true)
         extraTrackers = value(.extraTrackers, "")
         autoSelectTorrent = value(.autoSelect, true)
+        episodeSource = EpisodeSource(rawValue: value(.episodeSource, EpisodeSource.torrents.rawValue)) ?? .torrents
         preferredResolution = value(.resolution, "1080")
         preferredAudio = value(.preferredAudio, "jpn")
         preferredGroups = value(.preferredGroups, "")

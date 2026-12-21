@@ -56,17 +56,24 @@ final class TorrentPickerPresenter: ObservableObject {
                 let search = try await SourceResolver.shared.search(media: media, episode: episode, zip: zip)
                 let picked = try await pick(media: media, episode: episode, search: search, autoplay: false)
                 SourceResolver.shared.override(picked, mediaId: media.id, episode: episode)
-                let server = AppState.shared.server
-                let episodes = (try? await server?.episodes(seriesId: AnimeID.media(media.id).string, seasonId: nil)) ?? []
-                if let item = episodes.first(where: { $0.episodeNumber == episode }) {
-                    PlaybackManager.shared.startPlayback(item: item, queue: episodes)
-                } else if media.isMovie, let item = try? await server?.item(id: AnimeID.media(media.id).string) {
-                    PlaybackManager.shared.startPlayback(item: item)
-                }
+                // The anime plays from torrents from now on, until a stream is picked for it.
+                StreamResolver.shared.setMode(.torrent, for: media.id)
+                await Self.startEpisode(media: media, episode: episode)
             } catch is CancellationError {
             } catch {
                 AppState.shared.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    /// Plays an anime's episode, with the rest of its episodes queued after it.
+    static func startEpisode(media: ALMedia, episode: Int) async {
+        let server = AppState.shared.server
+        let episodes = (try? await server?.episodes(seriesId: AnimeID.media(media.id).string, seasonId: nil)) ?? []
+        if let item = episodes.first(where: { $0.episodeNumber == episode }) {
+            PlaybackManager.shared.startPlayback(item: item, queue: episodes)
+        } else if media.isMovie, let item = try? await server?.item(id: AnimeID.media(media.id).string) {
+            PlaybackManager.shared.startPlayback(item: item)
         }
     }
 }

@@ -35,7 +35,9 @@ final class ExtensionRuntime: NSObject {
 
     // MARK: - Loading
 
-    private func page() async throws -> WKWebView {
+    /// The hidden page every extension runs in, made the first time it is asked for. Seanime
+    /// providers (`SeanimeRuntime`) share it.
+    func page() async throws -> WKWebView {
         if let pageReady, let webView {
             try await pageReady.value
             return webView
@@ -46,8 +48,11 @@ final class ExtensionRuntime: NSObject {
         let controller = WKUserContentController()
         controller.addScriptMessageHandler(BridgeHandler(), contentWorld: .page, name: "bocchiFetch")
         controller.addScriptMessageHandler(BridgeHandler(), contentWorld: .page, name: "bocchiAnitomy")
+        SeanimeBridgeHandler.install(on: controller)
         controller.addUserScript(WKUserScript(source: Self.prelude, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController = controller
+        // The page is in no window; its timers (a provider's waits and retries) must still run.
+        configuration.preferences.inactiveSchedulingPolicy = .none
         let view = WKWebView(frame: .zero, configuration: configuration)
         webView = view
         let ready = Task { @MainActor in
@@ -403,7 +408,7 @@ private final class ModuleSchemeHandler: NSObject, WKURLSchemeHandler {
 
 /// The first of several outcomes, for one waiter; the rest are dropped. The outcome may come before
 /// the waiter does.
-nonisolated private final class FirstOutcome<T: Sendable>: Sendable {
+nonisolated final class FirstOutcome<T: Sendable>: Sendable {
     private struct State {
         var continuation: CheckedContinuation<T, Error>?
         var outcome: Result<T, Error>?

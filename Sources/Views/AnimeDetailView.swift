@@ -196,6 +196,7 @@ struct AnimeActionBar: View {
     let media: ALMedia
     @ObservedObject var model: ItemDetailModel
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var streams = StreamProviderStore.shared
 
     private var isGuest: Bool { _ = settings.session; return AppState.shared.isBrowsingAsGuest }
 
@@ -243,6 +244,15 @@ struct AnimeActionBar: View {
                   ? "Pick which torrent release to stream instead of auto-selecting the top match"
                   : "Pick which torrent release to stream for the selected episode instead of auto-selecting the top match")
             .disabled(media.playableEpisodeCount == 0)
+            Button {
+                StreamPickerPresenter.shared.choose(media: media, episode: model.selectedEpisode?.episodeNumber ?? 1)
+            } label: {
+                Label("Choose Stream…", systemImage: "play.tv")
+            }
+            .help(streams.enabledProviders.isEmpty
+                  ? "Add a streaming provider in Settings ▸ Sources to stream episodes online"
+                  : "Pick which online stream (provider, server and quality) to play for the selected episode")
+            .disabled(media.playableEpisodeCount == 0 || streams.enabledProviders.isEmpty)
         }
         .controlSize(.large)
     }

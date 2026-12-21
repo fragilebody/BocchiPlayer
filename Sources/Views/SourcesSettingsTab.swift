@@ -2,7 +2,8 @@
 //  SourcesSettingsTab.swift
 //  BocchiPlayer
 //
-//  Settings ▸ Sources: the torrent-source extensions (Shiru's format) and how a torrent is picked.
+//  Settings ▸ Sources: the torrent-source extensions (Shiru's format), the online-streaming
+//  providers (Seanime's format), and how an episode's video is picked.
 //
 
 import SwiftUI
@@ -13,6 +14,7 @@ import KitaCore
 /// its content; only the list and the details scroll, inside their box, when they hold a lot.
 struct SourcesSettingsTab: View {
     @ObservedObject private var store = ExtensionStore.shared
+    @ObservedObject private var streams = StreamProviderStore.shared
     @ObservedObject private var settings = BocchiSettings.shared
     @State private var selection: String?
     @State private var message: String?
@@ -21,8 +23,21 @@ struct SourcesSettingsTab: View {
     private static let boxHeight: CGFloat = 250
     private static let listWidth: CGFloat = 200
 
-    private var selected: InstalledSource? {
-        store.sources.first { $0.id == selection } ?? store.sources.first
+    /// List tags: "t:<id>" for a torrent source, "s:<id>" for a streaming provider.
+    private var selectedTag: String? {
+        if let selection, selectedSource(selection) != nil || selectedProvider(selection) != nil { return selection }
+        if let first = store.sources.first { return "t:" + first.id }
+        return streams.providers.first.map { "s:" + $0.id }
+    }
+
+    private func selectedSource(_ tag: String?) -> InstalledSource? {
+        guard let tag, tag.hasPrefix("t:") else { return nil }
+        return store.sources.first { $0.id == tag.dropFirst(2) }
+    }
+
+    private func selectedProvider(_ tag: String?) -> InstalledStreamProvider? {
+        guard let tag, tag.hasPrefix("s:") else { return nil }
+        return streams.providers.first { $0.id == tag.dropFirst(2) }
     }
 
     var body: some View {
@@ -31,12 +46,15 @@ struct SourcesSettingsTab: View {
                 sourceList
                 Divider()
                 Group {
-                    if let selected {
+                    if let selected = selectedSource(selectedTag) {
                         SourceDetail(source: selected, problem: store.problems[selected.id])
                             // Its own fields per source: a value typed for one is saved to that one.
-                            .id(selected.id)
+                            .id("t:" + selected.id)
+                    } else if let provider = selectedProvider(selectedTag) {
+                        StreamProviderDetail(provider: provider, problem: streams.problems[provider.id])
+                            .id("s:" + provider.id)
                     } else {
-                        Text("BocchiPlayer finds torrents through sources you add, in the same format as Shiru's extensions. Click + to add one.")
+                        Text("BocchiPlayer finds torrents through sources you add, in the same format as Shiru's extensions, and streams through Seanime's online-streaming providers. Click + to add one.")
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(24)
@@ -54,9 +72,11 @@ struct SourcesSettingsTab: View {
                 Button { isAddingSource = true } label: { Image(systemName: "plus").frame(width: 14) }
                     .help("Add sources")
                 Button {
-                    if let id = selected?.id { store.remove(id); selection = nil }
+                    if let source = selectedSource(selectedTag) { store.remove(source.id) }
+                    if let provider = selectedProvider(selectedTag) { streams.remove(provider.id) }
+                    selection = nil
                 } label: { Image(systemName: "minus").frame(width: 14) }
-                    .disabled(selected == nil)
+                    .disabled(selectedTag == nil)
                     .help("Remove the selected source")
                 if let message {
                     Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
@@ -64,17 +84,29 @@ struct SourcesSettingsTab: View {
                 Spacer()
                 Button("Check for Updates") {
                     Task {
-                        let updated = await store.checkForUpdates()
+                        let updated = await store.checkForUpdates() + streams.checkForUpdates()
                         message = updated.isEmpty ? "Everything is up to date." : "Updated \(updated.joined(separator: ", "))."
                     }
                 }
-                .disabled(store.sources.isEmpty)
+                .disabled(store.sources.isEmpty && streams.providers.isEmpty)
             }
             .padding(.top, 8)
 
             Divider().padding(.vertical, 18)
 
             SettingsGrid {
+                GridRow {
+                    RowLabel("Play episodes from")
+                    Picker("Play episodes from", selection: $settings.episodeSource) {
+                        ForEach(EpisodeSource.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                GridRow {
+                    RowLabel()
+                    Note("An anime you stream keeps streaming, and one you pick a torrent for keeps using torrents. Online streams follow the Quality and Audio choices below: Japanese audio plays subbed.")
+                }
                 GridRow {
                     RowLabel("Picking a torrent")
                     Toggle("Play the best match automatically", isOn: $settings.autoSelectTorrent)
@@ -122,7 +154,8 @@ struct SourcesSettingsTab: View {
     }
 
     private var sourceList: some View {
-        List(selection: Binding(get: { selected?.id }, set: { selection = $0 })) {
+        List(selection: Binding(get: { selectedTag }, set: { selection = $0 })) {
+            Section("Torrent sources") {
             ForEach(store.sources) { source in
                 HStack(spacing: 8) {
                     Toggle("", isOn: Binding(get: { source.enabled }, set: { store.setEnabled($0, source.id) }))
@@ -136,7 +169,25 @@ struct SourcesSettingsTab: View {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     }
                 }
-                .tag(source.id)
+                .tag("t:" + source.id)
+            }
+            }
+            Section("Streaming providers") {
+                ForEach(streams.providers) { provider in
+                    HStack(spacing: 8) {
+                        Toggle("", isOn: Binding(get: { provider.enabled }, set: { streams.setEnabled($0, provider.id) }))
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+                            .help(provider.enabled ? "Used" : "Not used")
+                        SourceIcon(icon: provider.manifest.icon, size: 20)
+                        Text(provider.manifest.name).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if streams.problems[provider.id] != nil {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                    .tag("s:" + provider.id)
+                }
             }
         }
         .listStyle(.sidebar)
@@ -178,7 +229,9 @@ private struct SourceDetail: View {
                 }
                 if let fields = source.config.settings, !fields.isEmpty {
                     Divider()
-                    SourceSettingsFields(source: source)
+                    SourceSettingsFields(settings: fields,
+                                         value: { key in store.sources.first { $0.id == source.id }?.effectiveSettings[key] },
+                                         set: { value, key in store.setSetting(value, key: key, for: source.id) })
                 }
             }
             .padding(14)
@@ -187,7 +240,67 @@ private struct SourceDetail: View {
     }
 }
 
-/// Adds a repository or folder of sources.
+/// The selected streaming provider: what it is, whether it's used, and its own settings.
+private struct StreamProviderDetail: View {
+    let provider: InstalledStreamProvider
+    let problem: String?
+    @ObservedObject private var streams = StreamProviderStore.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    SourceIcon(icon: provider.manifest.icon, size: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(provider.manifest.name).font(.headline)
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle("Stream from this provider", isOn: Binding(get: { provider.enabled }, set: { streams.setEnabled($0, provider.id) }))
+                if let description = provider.manifest.description, !description.isEmpty {
+                    Text(description).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if let website = provider.manifest.website.flatMap(URL.init(string:)), website.scheme?.hasPrefix("http") == true {
+                    Link(website.host ?? website.absoluteString, destination: website).font(.callout)
+                }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !provider.fields.isEmpty {
+                    Divider()
+                    SourceSettingsFields(settings: provider.fields.map(\.sourceSetting),
+                                         value: { key in
+                                             guard let current = streams.provider(provider.id) else { return nil }
+                                             let raw = current.effectiveValues[key]
+                                             let type = current.fields.first { $0.name == key }?.type
+                                             return raw.map { type == "switch" ? .bool($0 == "true") : .string($0) }
+                                         },
+                                         set: { value, key in
+                                             let text: String?
+                                             switch value {
+                                             case .bool(let on): text = on ? "true" : "false"
+                                             case .string(let string): text = string
+                                             default: text = nil
+                                             }
+                                             streams.setValue(text, key: key, for: provider.id)
+                                         })
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var subtitle: String {
+        var parts = ["Version \(provider.manifest.version)"]
+        if let author = provider.manifest.author, !author.isEmpty { parts.append("by \(author)") }
+        if let lang = provider.manifest.lang, !lang.isEmpty, lang != "multi" { parts.append(lang.uppercased()) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Adds a repository or folder of sources, or Seanime provider manifests.
 private struct AddSourceSheet: View {
     let onAdded: (Int) -> Void
     @ObservedObject private var store = ExtensionStore.shared
@@ -199,11 +312,11 @@ private struct AddSourceSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Sources").font(.headline)
-            Text("A Shiru extension repository or folder: gh:user/repo, npm:package, a link to its index.json, or a folder on this Mac.")
+            Text("A Shiru extension repository or folder (gh:user/repo, npm:package, a link to its index.json, or a folder on this Mac), or a link to a Seanime online-streaming provider's manifest.json.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Address", text: $address, prompt: Text("gh:user/repo"))
+            TextField("Address", text: $address, prompt: Text("gh:user/repo or https://…/manifest.json"))
                 .labelsHidden()
                 .onSubmit(add)
             if let error {
@@ -227,7 +340,14 @@ private struct AddSourceSheet: View {
         Task {
             defer { isAdding = false }
             do {
-                let count = try await store.add(address.trimmingCharacters(in: .whitespaces))
+                let trimmed = address.trimmingCharacters(in: .whitespaces)
+                if let count = try await StreamProviderStore.shared.addIfSeanime(trimmed) {
+                    for provider in StreamProviderStore.shared.providers { _ = try? await SeanimeRuntime.shared.settings(for: provider) }
+                    onAdded(count)
+                    dismiss()
+                    return
+                }
+                let count = try await store.add(trimmed)
                 for source in store.sources { try? await ExtensionRuntime.shared.ensureLoaded(source) }
                 onAdded(count)
                 dismiss()
@@ -244,14 +364,28 @@ private struct SourceIcon: View {
 
     var body: some View {
         Group {
-            if let icon, let image = Self.image(icon) {
+            if let icon, let web = Self.webRequest(icon, size: size) {
+                CachedImage(web) { phase in
+                    if let image = phase.image { image.resizable().scaledToFit() } else { placeholder }
+                }
+            } else if let icon, let image = Self.image(icon) {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
-                Image(systemName: "shippingbox").resizable().scaledToFit().foregroundStyle(.secondary).padding(4)
+                placeholder
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size / 5))
+    }
+
+    private var placeholder: some View {
+        Image(systemName: "shippingbox").resizable().scaledToFit().foregroundStyle(.secondary).padding(4)
+    }
+
+    /// Seanime's icons are web addresses.
+    static func webRequest(_ icon: String, size: CGFloat) -> ArtworkRequest? {
+        guard icon.hasPrefix("http://") || icon.hasPrefix("https://"), let url = URL(string: icon) else { return nil }
+        return ArtworkRequest(account: "extensions", ownerId: icon, kind: "icon", tag: icon, width: Int(size * 2), url: url)
     }
 
     /// A data: URL or bare base64.
@@ -263,14 +397,13 @@ private struct SourceIcon: View {
 
 /// An extension's own settings, in the details beside the list.
 private struct SourceSettingsFields: View {
-    let source: InstalledSource
-    @ObservedObject private var store = ExtensionStore.shared
-
-    private var current: InstalledSource { store.sources.first { $0.id == source.id } ?? source }
+    let settings: [SourceSetting]
+    let value: (String) -> JSONValue?
+    let set: (JSONValue, String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(source.config.settings ?? []) { setting in
+            ForEach(settings) { setting in
                 field(setting)
                 if let note = setting.description, setting.type != "toggle" {
                     Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -281,15 +414,13 @@ private struct SourceSettingsFields: View {
 
     @ViewBuilder
     private func field(_ setting: SourceSetting) -> some View {
-        let value = current.effectiveSettings[setting.key]
+        let current = value(setting.key)
         switch setting.type {
         case "toggle":
-            Toggle(setting.label, isOn: Binding(get: { value?.bool ?? false },
-                                                set: { store.setSetting(.bool($0), key: setting.key, for: source.id) }))
+            Toggle(setting.label, isOn: Binding(get: { current?.bool ?? false }, set: { set(.bool($0), setting.key) }))
                 .help(setting.description ?? "")
         case "dropdown":
-            Picker(setting.label, selection: Binding(get: { value?.string ?? "" },
-                                                     set: { store.setSetting(.string($0), key: setting.key, for: source.id) })) {
+            Picker(setting.label, selection: Binding(get: { current?.string ?? "" }, set: { set(.string($0), setting.key) })) {
                 ForEach(setting.options ?? [], id: \.value) { Text($0.label).tag($0.value) }
             }
         case "multiselect":
@@ -297,18 +428,18 @@ private struct SourceSettingsFields: View {
                 Text(setting.label)
                 ForEach(setting.options ?? [], id: \.value) { option in
                     Toggle(option.label, isOn: Binding(
-                        get: { (value?.stringArray ?? []).contains(option.value) },
+                        get: { (current?.stringArray ?? []).contains(option.value) },
                         set: { on in
-                            var list = value?.stringArray ?? []
+                            var list = current?.stringArray ?? []
                             if on { list.append(option.value) } else { list.removeAll { $0 == option.value } }
-                            store.setSetting(.array(list.map(JSONValue.string)), key: setting.key, for: source.id)
+                            set(.array(list.map(JSONValue.string)), setting.key)
                         }))
                     .toggleStyle(.checkbox)
                 }
             }
         default:
-            // Saved when editing ends: each save writes the source list and hands the settings to its code.
-            CommittingText(value?.string ?? "", commit: { store.setSetting(.string($0), key: setting.key, for: source.id) }) { text in
+            // Saved when editing ends: each save writes the list and hands the settings to the code.
+            CommittingText(current?.string ?? "", commit: { set(.string($0), setting.key) }) { text in
                 if setting.secret == true {
                     SecureField(setting.label, text: text, prompt: setting.placeholder.map(Text.init))
                 } else {

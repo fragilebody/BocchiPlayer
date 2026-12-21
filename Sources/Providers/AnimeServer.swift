@@ -330,6 +330,9 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
         guard let parsed = AnimeID(item.id) else { throw AnimeServerError.notFound }
         let media = try await catalog.media(parsed.mediaId)
         let episode = parsed.episode ?? 1
+        if await StreamResolver.wantsStream(mediaId: media.id, episode: episode) {
+            return try await StreamResolver.resolve(media: media, episode: episode)
+        }
         return try await SourceResolver.resolve(media: media, episode: episode)
     }
 
