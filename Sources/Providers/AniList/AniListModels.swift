@@ -101,11 +101,11 @@ nonisolated enum ALListStatus: String, Codable, Hashable, Sendable, CaseIterable
     var systemImage: String {
         switch self {
         case .current: return "play.circle"
-        case .planning: return "bookmark"
+        case .planning: return "clock"
         case .completed: return "checkmark.circle"
         case .dropped: return "xmark.circle"
         case .paused: return "pause.circle"
-        case .repeating: return "arrow.clockwise.circle"
+        case .repeating: return "arrow.clockwise"
         }
     }
 }

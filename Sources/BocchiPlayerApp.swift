@@ -63,7 +63,7 @@ struct BocchiPlayerApp: App {
                 }
                 .onOpenURL { url in router.open(url) }
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .handlesExternalEvents(matching: ["*"])
         .commands {
             CommandGroup(after: .appInfo) {
@@ -76,6 +76,13 @@ struct BocchiPlayerApp: App {
                 Button("Refresh") { BocchiNavigation.shared.refresh() }
                     .keyboardShortcut("r", modifiers: [.command])
                 Divider()
+                PageCommands(isEnabled: !appState.isPresentingPlayer)
+                Divider()
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { BocchiNavigation.shared.find() }
+                    .keyboardShortcut("f", modifiers: [.command])
+                    .disabled(appState.isPresentingPlayer)
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open Magnet Link…") { router.isShowingOpenMagnet = true }
@@ -134,9 +141,9 @@ struct BocchiPlayerApp: App {
         // `BOCCHI_PLAY_EPISODE=al:<anilist id>:<episode>` plays that episode through the sources.
         // `BOCCHI_SCROLL_BENCH=1` scrolls the page and logs frame times (`ScrollBenchmark`).
         if ProcessInfo.processInfo.environment["BOCCHI_SCROLL_BENCH"] != nil { ScrollBenchmark.shared.start() }
-        // `BOCCHI_SECTION=schedule` opens that sidebar page.
+        // `BOCCHI_SECTION=schedule` (or a list: `planning`) opens that sidebar page.
         if let name = ProcessInfo.processInfo.environment["BOCCHI_SECTION"],
-           let section = [BocchiSection.home, .search, .schedule, .watchlist, .torrents, .library].first(where: { $0.title.lowercased() == name.lowercased() }) {
+           let section = BocchiSection(name: name) {
             BocchiNavigation.shared.section = section
         }
         // `BOCCHI_FORCE_ONLINE=1` streams from the Seanime providers this run (the setting is not saved).
@@ -179,6 +186,33 @@ struct BocchiPlayerApp: App {
             }
         }
         #endif
+    }
+}
+
+/// The sidebar's pages in the View menu.
+private struct PageCommands: View {
+    let isEnabled: Bool
+
+    var body: some View {
+        Group {
+            page(.home, "1")
+            page(.search, "2")
+            page(.schedule, "3")
+            Menu("Watchlist") {
+                page(.watchlist(.current), "4")
+                ForEach(BocchiSection.watchlists.dropFirst()) { section in
+                    Button(section.title) { BocchiNavigation.shared.go(to: section) }
+                }
+            }
+            page(.torrents, "5")
+            page(.library, "6")
+        }
+        .disabled(!isEnabled)
+    }
+
+    private func page(_ section: BocchiSection, _ key: KeyEquivalent) -> some View {
+        Button(section.title) { BocchiNavigation.shared.go(to: section) }
+            .keyboardShortcut(key, modifiers: [.command])
     }
 }
 

@@ -194,4 +194,54 @@ private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         _ = try await catalog.media(9)
         #expect(StubAniList.count == 2)
     }
+
+    // MARK: - The sidebar's lists (here for the shared AniList stub)
+
+    @Test @MainActor func watchlistCountsFollowAStatusChange() async throws {
+        StubAniList.reset { query in
+            query.contains("SaveMediaListEntry")
+                ? #"{"data":{"SaveMediaListEntry":{"id":70,"status":"COMPLETED","progress":12}}}"#
+                : listsAnswer("CURRENT")
+        }
+        let catalog = makeCatalog(clock: TestClock())
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        let model = WatchlistModel(catalog: catalog)
+        #expect(model.counts.isEmpty)
+
+        await model.load(refreshToken: 0)
+        #expect(model.counts[.current] == 1)
+        #expect(!model.isLoading)
+
+        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7)
+        model.applyKept()
+        #expect(model.counts[.current] == 0)
+        #expect(model.counts[.completed] == 1)
+        #expect(model.lists[.completed]?.first?.id == 7)
+    }
+
+    @Test @MainActor func watchlistAsksAgainOnlyWhenRefreshed() async throws {
+        StubAniList.reset { _ in listsAnswer("PLANNING") }
+        let catalog = makeCatalog(clock: TestClock())
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        let model = WatchlistModel(catalog: catalog)
+        await model.load(refreshToken: 0)
+        await model.load(refreshToken: 0)
+        #expect(StubAniList.count == 1)
+        await model.load(refreshToken: 1)
+        #expect(StubAniList.count == 2)
+    }
+
+    @Test @MainActor func watchlistIsEmptiedOnSigningOut() async throws {
+        StubAniList.reset { _ in listsAnswer("CURRENT") }
+        let catalog = makeCatalog(clock: TestClock())
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        let model = WatchlistModel(catalog: catalog)
+        await model.load(refreshToken: 0)
+        #expect(model.counts[.current] == 1)
+
+        catalog.viewer = nil
+        await model.load(refreshToken: 0)
+        #expect(model.lists.isEmpty)
+        #expect(model.counts.isEmpty)
+    }
 }

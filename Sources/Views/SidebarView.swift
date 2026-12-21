@@ -1,0 +1,152 @@
+//
+//  SidebarView.swift
+//  BocchiPlayer
+//
+//  The sidebar: the pages, the user's AniList lists in a group that folds away, what is on disk,
+//  and the account at the bottom.
+//
+
+import SwiftUI
+import Combine
+import KitaCore
+
+struct SidebarView: View {
+    @ObservedObject private var navigation = BocchiNavigation.shared
+    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var watcher = ReleaseWatcher.shared
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    @AppStorage("sidebarWatchlistExpanded") private var isWatchlistExpanded = true
+    /// The sidebar's own copy of the section, for the same reason as KitaPlayer's.
+    @State private var selection: BocchiSection = BocchiNavigation.shared.section
+    private let watchlist = WatchlistModel.shared
+
+    var body: some View {
+        List(selection: $selection) {
+            row(.home)
+            row(.search)
+            row(.schedule, badge: watcher.unread)
+
+            if isGuest {
+                NavigationLink(value: BocchiSection.watchlist(.current)) {
+                    Label("Watchlist", systemImage: "list.bullet.rectangle")
+                }
+                .tag(BocchiSection.watchlist(.current))
+            } else {
+                Section("Watchlist", isExpanded: $isWatchlistExpanded) {
+                    ForEach(ALListStatus.allCases, id: \.self) { status in
+                        row(.watchlist(status), badge: watchlist.counts[status] ?? 0)
+                    }
+                }
+            }
+
+            Section("Downloads") {
+                row(.torrents)
+                row(.library)
+            }
+        }
+        .listStyle(.sidebar)
+        .onChange(of: selection) { _, section in
+            if navigation.section != section { navigation.section = section }
+        }
+        .onChange(of: navigation.section) { _, section in
+            if selection != section { selection = section }
+            // A list opened from elsewhere (Home's Show All, the View menu) shows where it is.
+            if case .watchlist = section { isWatchlistExpanded = true }
+        }
+        .sidebarFooter { SidebarFooter() }
+        .task(id: "\(settings.session?.accountKey ?? "")-\(isGuest)-\(navigation.refreshToken)") {
+            await watchlist.load(refreshToken: navigation.refreshToken)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .animeChanged).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
+            watchlist.applyKept()
+        }
+    }
+
+    private func row(_ section: BocchiSection, badge: Int = 0) -> some View {
+        NavigationLink(value: section) {
+            Label(section.title, systemImage: section.systemImage)
+        }
+        .badge(badge)
+        // The list's selection doesn't see through this function to the link's value (as in KitaPlayer).
+        .tag(section)
+    }
+}
+
+private extension View {
+    /// Pins a view under the sidebar's rows, which fade out as they scroll beneath it.
+    @ViewBuilder
+    func sidebarFooter(@ViewBuilder content: () -> some View) -> some View {
+        if #available(macOS 26, *) {
+            safeAreaBar(edge: .bottom, spacing: 0, content: content)
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) { content().background(.bar) }
+        }
+    }
+}
+
+/// Being offline, and the account: a click offers signing in or out, and Settings.
+private struct SidebarFooter: View {
+    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var reachability = ServerReachability.shared
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.openSettings) private var openSettings
+    @State private var auth = AniListAuth()
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if reachability.isOffline {
+                HStack(spacing: 8) {
+                    Label("Offline", systemImage: "wifi.slash")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Retry") { reachability.check() }.controlSize(.small)
+                }
+                .padding(.horizontal, 8)
+            }
+            Menu {
+                if isGuest {
+                    Button("Sign In to AniList…") { Task { await auth.signInReportingErrors() } }
+                } else {
+                    Button("Sign Out of AniList") { auth.signOut() }
+                }
+                Divider()
+                Button("Settings…") { openSettings() }
+            } label: {
+                HStack(spacing: 8) {
+                    avatar
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(isGuest ? "Guest" : settings.session?.userName ?? "AniList")
+                        Text(isGuest ? "Not signed in" : "AniList")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("Account")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+
+    private var avatar: some View {
+        let size = AppConstants.Layout.sidebarAvatarSize
+        return CachedImage(isGuest ? nil : Artwork.avatarRequest(width: size)) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+}

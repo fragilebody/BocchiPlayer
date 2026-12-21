@@ -21,7 +21,7 @@ struct NavigationTests {
 
     @Test func genreTagFromDetailReturnsToDetailPageAndSelection() {
         let (nav, appState) = makeNavigation()
-        nav.section = .watchlist
+        nav.section = .watchlist(.planning)
         nav.show(mediaId: 101)
         let route = DetailRoute(itemId: AnimeID.media(101).string)
         appState.rememberSelection("al:101:5", on: route)
@@ -35,7 +35,7 @@ struct NavigationTests {
 
         nav.goBack()
 
-        #expect(nav.section == .watchlist)
+        #expect(nav.section == .watchlist(.planning))
         #expect(appState.detailPath == [route])
         #expect(appState.detailSelection[route] == "al:101:5")
         #expect(nav.returnTo == nil)
@@ -43,7 +43,7 @@ struct NavigationTests {
 
     @Test func genreTagFromRecommendedDetailRestoresFullDetailStack() {
         let (nav, appState) = makeNavigation()
-        nav.section = .watchlist
+        nav.section = .watchlist(.planning)
         nav.show(mediaId: 101)
         nav.show(mediaId: 202)
         let expectedPath = [
@@ -56,7 +56,7 @@ struct NavigationTests {
         #expect(appState.detailPath.isEmpty)
 
         nav.goBack()
-        #expect(nav.section == .watchlist)
+        #expect(nav.section == .watchlist(.planning))
         #expect(appState.detailPath == expectedPath)
 
         // Closing the recommended page returns to the first detail page as usual.
@@ -91,7 +91,7 @@ struct NavigationTests {
 
     @Test func chainedGenreHopsUnwindInOrder() {
         let (nav, appState) = makeNavigation()
-        nav.section = .watchlist
+        nav.section = .watchlist(.planning)
         nav.show(mediaId: 1)
         nav.search(genre: "Action")
         nav.show(mediaId: 2)
@@ -110,14 +110,14 @@ struct NavigationTests {
         appState.closeDetail(animated: false)
         #expect(nav.returnTo != nil)
         nav.goBack()
-        #expect(nav.section == .watchlist)
+        #expect(nav.section == .watchlist(.planning))
         #expect(appState.detailPath == [DetailRoute(itemId: AnimeID.media(1).string)])
         #expect(nav.returnTo == nil)
     }
 
     @Test func sidebarSwitchClearsDetailAndReturnHistory() {
         let (nav, appState) = makeNavigation()
-        nav.section = .watchlist
+        nav.section = .watchlist(.planning)
         nav.show(mediaId: 101)
         nav.search(genre: "Action")
         nav.show(mediaId: 202)
@@ -132,16 +132,13 @@ struct NavigationTests {
     @Test func showAllFromHomeRestoresPriorStateOnBack() {
         let (nav, appState) = makeNavigation()
         nav.section = .home
-        nav.watchlistStatus = .planning
-        nav.open(.watchlist) { nav.watchlistStatus = .completed }
+        nav.open(.watchlist(.completed))
 
-        #expect(nav.section == .watchlist)
-        #expect(nav.watchlistStatus == .completed)
+        #expect(nav.section == .watchlist(.completed))
         #expect(nav.returnTo?.helpTitle == "Back to Home")
 
         nav.goBack()
         #expect(nav.section == .home)
-        #expect(nav.watchlistStatus == .planning)
         #expect(appState.detailPath.isEmpty)
         #expect(nav.returnTo == nil)
     }
@@ -166,5 +163,77 @@ struct NavigationTests {
 
         #expect(appState.detailPath == [kept])
         #expect(appState.detailSelection == [kept: "ep1"])
+    }
+
+    @Test func backFromAnotherListReturnsToTheFirst() {
+        let (nav, _) = makeNavigation()
+        nav.section = .watchlist(.paused)
+        nav.open(.watchlist(.completed))
+        #expect(nav.returnTo?.helpTitle == "Back to Paused")
+
+        nav.goBack()
+
+        #expect(nav.section == .watchlist(.paused))
+        #expect(nav.returnTo == nil)
+    }
+
+    @Test func pickingAnotherListClosesAnimePages() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .watchlist(.current)
+        nav.show(mediaId: 101)
+
+        nav.section = .watchlist(.planning)
+
+        #expect(appState.detailPath.isEmpty)
+    }
+
+    @Test func goingToTheShownPageClosesAnimePagesOverIt() {
+        let (nav, appState) = makeNavigation()
+        nav.show(mediaId: 101)
+
+        nav.go(to: .home)
+
+        #expect(nav.section == .home)
+        #expect(appState.detailPath.isEmpty)
+    }
+
+    @Test func signingOutLeavesTheOneWatchlistAGuestHas() {
+        let (nav, _) = makeNavigation()
+        nav.section = .watchlist(.dropped)
+
+        nav.accountChanged(isGuest: false)
+        #expect(nav.section == .watchlist(.dropped))
+
+        nav.accountChanged(isGuest: true)
+        #expect(nav.section == .watchlist(.current))
+
+        nav.section = .schedule
+        nav.accountChanged(isGuest: true)
+        #expect(nav.section == .schedule)
+    }
+
+    @Test func findUsesThePagesFieldOrOpensSearch() {
+        let (nav, appState) = makeNavigation()
+        nav.section = .watchlist(.planning)
+        nav.find()
+        #expect(nav.section == .watchlist(.planning))
+        #expect(nav.wantsSearchFocus)
+
+        // An anime's page has no field: Search opens, and Back returns to the page.
+        nav.show(mediaId: 101)
+        nav.find()
+        #expect(nav.section == .search)
+        #expect(appState.detailPath.isEmpty)
+        #expect(nav.returnTo?.section == .watchlist(.planning))
+    }
+
+    @Test(arguments: [("Schedule", BocchiSection.schedule), ("watchlist", .watchlist(.current)),
+                      ("watching", .watchlist(.current)), ("Rewatching", .watchlist(.repeating)), ("library", .library)])
+    func sectionNames(name: String, section: BocchiSection) {
+        #expect(BocchiSection(name: name) == section)
+    }
+
+    @Test func unknownSectionName() {
+        #expect(BocchiSection(name: "nowhere") == nil)
     }
 }

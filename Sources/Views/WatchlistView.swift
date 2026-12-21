@@ -2,83 +2,76 @@
 //  WatchlistView.swift
 //  BocchiPlayer
 //
-//  The signed-in user's AniList lists, one status at a time.
+//  One of the signed-in user's AniList lists, picked in the sidebar.
 //
 
 import SwiftUI
-import Combine
 import KitaCore
 
 struct WatchlistView: View {
+    let status: ALListStatus
     @ObservedObject private var navigation = BocchiNavigation.shared
-    @ObservedObject private var settings = SettingsStore.shared
-    @State private var lists: [ALListStatus: [ALMedia]] = AnimeCatalog.shared.cachedLists() ?? [:]
-    @State private var isLoading = false
-    @State private var error: String?
+    @Environment(\.isBrowsingAsGuest) private var isGuest
     @State private var auth = AniListAuth()
-    @State private var seenRefresh = BocchiNavigation.shared.refreshToken
     @State private var filter = ""
-
-    private var isGuest: Bool { _ = settings.session; return AppState.shared.isBrowsingAsGuest }
+    @FocusState private var isFilterFocused: Bool
+    private let watchlist = WatchlistModel.shared
 
     var body: some View {
-        Group {
-            if isGuest {
-                ContentUnavailableView {
-                    Label("Sign in to AniList", systemImage: "person.crop.circle.badge.plus")
-                } description: {
-                    Text("Your lists and progress live on AniList. Sign in to see them here and keep them up to date as you watch.")
-                } actions: {
-                    Button("Sign In…") {
-                        Task {
-                            do { try await auth.signIn() } catch { self.error = error.localizedDescription }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            } else {
-                QuietScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Picker("List", selection: $navigation.watchlistStatus) {
-                            ForEach(ALListStatus.allCases, id: \.self) { status in
-                                Text("\(status.label) \(lists[status].map { "(\($0.count))" } ?? "")").tag(status)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+        if isGuest {
+            signInPrompt
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+                .navigationTitle("Watchlist")
+        } else {
+            list
+                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+                .navigationTitle(status.label)
+                .navigationSubtitle(subtitle)
+                .searchable(text: $filter, placement: .toolbar, prompt: "Filter")
+                .searchFocused($isFilterFocused)
+                .takesFindFocus($isFilterFocused)
+                .onChange(of: status) { filter = "" }
+        }
+    }
 
-                        let all = lists[navigation.watchlistStatus] ?? []
-                        let media = Self.filtered(all, by: filter)
-                        if !all.isEmpty, media.isEmpty {
-                            ContentUnavailableView.search(text: filter).frame(maxWidth: .infinity, minHeight: 300)
-                        } else if media.isEmpty, isLoading {
-                            DelayedLoadingIndicator().controlSize(.large).frame(maxWidth: .infinity, minHeight: 300)
-                        } else if media.isEmpty {
-                            ContentUnavailableView("Nothing here yet", systemImage: navigation.watchlistStatus.systemImage)
-                                .frame(maxWidth: .infinity, minHeight: 300)
-                        } else {
-                            AnimeGrid(media: media)
-                        }
-                    }
-                    .padding(AppConstants.Layout.contentPadding)
+    private var subtitle: String {
+        guard let count = watchlist.counts[status], count > 0 else { return "" }
+        return "\(count.formatted()) anime"
+    }
+
+    private var list: some View {
+        QuietScrollView {
+            Group {
+                let all = watchlist.lists[status] ?? []
+                let media = Self.filtered(all, by: filter)
+                if !media.isEmpty {
+                    AnimeGrid(media: media)
+                } else if !all.isEmpty {
+                    ContentUnavailableView.search(text: filter).frame(maxWidth: .infinity, minHeight: 400)
+                } else if watchlist.isLoading {
+                    DelayedLoadingIndicator().controlSize(.large).frame(maxWidth: .infinity, minHeight: 400)
+                } else {
+                    ContentUnavailableView("No Anime", systemImage: status.systemImage,
+                                           description: Text("Anime you set to \(status.label) shows up here."))
+                        .frame(maxWidth: .infinity, minHeight: 400)
                 }
             }
+            .padding(AppConstants.Layout.contentPadding)
         }
-        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .navigationTitle("Watchlist")
-        .searchable(text: $filter, placement: .toolbar, prompt: "Filter \(navigation.watchlistStatus.label)")
-        .task(id: "\(settings.session?.accountKey ?? "")-\(navigation.refreshToken)") {
-            let policy: CachePolicy = navigation.refreshToken != seenRefresh ? .refresh : .fresh
-            seenRefresh = navigation.refreshToken
-            await load(policy: policy)
+        // Each list starts at its top.
+        .id(status)
+    }
+
+    private var signInPrompt: some View {
+        ContentUnavailableView {
+            Label("Sign In to AniList", systemImage: "person.crop.circle.badge.plus")
+        } description: {
+            Text("Your lists and progress live on AniList. Sign in to see them here and keep them up to date as you watch.")
+        } actions: {
+            Button("Sign In…") { Task { await auth.signInReportingErrors() } }
+                .buttonStyle(.borderedProminent)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .animeChanged).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
-            // The catalog patched its kept lists.
-            if let kept = AnimeCatalog.shared.cachedLists() { lists = kept }
-        }
-        .alert("Couldn't sign in", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK") { error = nil }
-        } message: { Text(error ?? "") }
     }
 
     /// The entries whose title, in any language or any synonym, contains every word typed.
@@ -90,11 +83,30 @@ struct WatchlistView: View {
             return words.allSatisfy { word in titles.contains { $0.localizedStandardContains(word) } }
         }
     }
+}
 
-    private func load(policy: CachePolicy) async {
-        guard !isGuest else { return }
-        isLoading = true
-        defer { isLoading = false }
-        if let fresh = try? await AnimeCatalog.shared.lists(policy: policy) { lists = fresh }
+extension View {
+    /// Edit ▸ Find… puts the cursor in this page's search field, also when it opened the page.
+    func takesFindFocus(_ isFocused: FocusState<Bool>.Binding) -> some View {
+        modifier(FindFocus(isFocused: isFocused))
+    }
+}
+
+private struct FindFocus: ViewModifier {
+    @ObservedObject private var navigation = BocchiNavigation.shared
+    let isFocused: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        content.task(id: navigation.wantsSearchFocus) {
+            guard navigation.wantsSearchFocus else { return }
+            // A page Find has just opened puts its field in the toolbar a moment later, and focus
+            // asked for before that is dropped.
+            for _ in 0..<10 {
+                isFocused.wrappedValue = true
+                guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { break }
+                if isFocused.wrappedValue { break }
+            }
+            navigation.wantsSearchFocus = false
+        }
     }
 }

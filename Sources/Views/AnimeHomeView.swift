@@ -179,6 +179,11 @@ struct AnimeHomeView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @Environment(\.isPageCovered) private var isPageCovered
     @State private var seenRefresh = BocchiNavigation.shared.refreshToken
+    /// The rows have scrolled up to the toolbar, past the banner.
+    @State private var isPastBanner = false
+
+    /// The banner's picture runs up behind the toolbar, which then has no title or backing of its own.
+    private var isToolbarOverBanner: Bool { hasBannerSlot && !isPastBanner }
 
     /// The banner, or its placeholder while its anime load for the first time: the rows below
     /// stay where they are when it comes.
@@ -217,7 +222,15 @@ struct AnimeHomeView: View {
         // The banner reaches past the page's leading edge, under the sidebar.
         .scrollClipDisabled()
         .ignoresSafeArea(edges: hasBannerSlot ? .top : [])
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y > HomeBanner.height - AppConstants.Layout.toolbarHeight
+        } action: { _, past in
+            isPastBanner = past
+        }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .navigationTitle("Home")
+        .toolbar(removing: isToolbarOverBanner ? .title : nil)
+        .toolbarBackgroundVisibility(isToolbarOverBanner ? .hidden : .automatic, for: .windowToolbar)
         .task(id: HomeReloadKey(server: appState.serverID, isOffline: reachability.isOffline,
                                 revision: appState.watchStateRevision, sections: settings.homeSections,
                                 refresh: navigation.refreshToken)) {
@@ -273,9 +286,9 @@ struct AnimeHomeView: View {
     private func showAll(_ section: HomeSection) -> (() -> Void)? {
         let navigation = BocchiNavigation.shared
         switch section {
-        case .watching: return { navigation.open(.watchlist) { navigation.watchlistStatus = .current } }
-        case .planning: return { navigation.open(.watchlist) { navigation.watchlistStatus = .planning } }
-        case .recentlyCompleted: return { navigation.open(.watchlist) { navigation.watchlistStatus = .completed } }
+        case .watching: return { navigation.open(.watchlist(.current)) }
+        case .planning: return { navigation.open(.watchlist(.planning)) }
+        case .recentlyCompleted: return { navigation.open(.watchlist(.completed)) }
         case .thisSeason:
             let now = AnimeSeason.current()
             return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters(season: now.season, year: now.year) } }

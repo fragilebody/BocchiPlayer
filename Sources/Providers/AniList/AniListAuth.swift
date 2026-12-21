@@ -32,6 +32,16 @@ final class AniListAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
         appState.signIn(kind: .anilist, session: session, token: token)
     }
 
+    /// `signIn`, with a failure shown the app's usual way. Closing the sign-in window isn't one.
+    func signInReportingErrors(appState: AppState = .shared) async {
+        do {
+            try await signIn(appState: appState)
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+        } catch {
+            appState.errorMessage = "Couldn't sign in to AniList: \(error.localizedDescription)"
+        }
+    }
+
     /// Signs out of AniList and carries on as a guest.
     func signOut(appState: AppState = .shared) {
         appState.logout()

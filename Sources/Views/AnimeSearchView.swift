@@ -102,6 +102,7 @@ final class AnimeSearchModel: ObservableObject {
 struct AnimeSearchView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @StateObject private var model = AnimeSearchModel()
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         QuietScrollView {
@@ -123,6 +124,8 @@ struct AnimeSearchView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .searchable(text: $navigation.searchText, placement: .toolbar, prompt: "Search anime")
+        .searchFocused($isSearchFocused)
+        .takesFindFocus($isSearchFocused)
         .navigationTitle("Search")
         .task(id: SearchKey(text: navigation.searchText, filters: navigation.searchFilters)) {
             // Typing settles before asking.
