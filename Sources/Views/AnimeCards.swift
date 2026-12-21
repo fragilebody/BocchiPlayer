@@ -6,9 +6,12 @@
 //  anime card needs: format and episodes, the next episode's airing, and the user's list status.
 //
 
+import AppKit
 import SwiftUI
 import KitaCore
 
+/// Grids and rows build these while they scroll, dozens a second, so it is made of few views: the
+/// caption is one drawing, the badge a ready-made picture, and tooltips are there only under the pointer.
 struct AnimePosterCard: View {
     let media: ALMedia
     var width: CGFloat = AppConstants.Layout.posterSize.width
@@ -20,62 +23,44 @@ struct AnimePosterCard: View {
     private var height: CGFloat { width * 1.5 }
 
     var body: some View {
+        let title = media.title.display(titleLanguage)
+        let caption = AnimeCardCaption(title: title, subtitle: subtitle, score: userScore, format: scoreFormat, width: width)
         Button { BocchiNavigation.shared.show(media) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
-                    AnimeCover(media: media)
-                        .frame(width: width, height: height)
-                        .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
-
-                    if let status = media.mediaListEntry?.status {
-                        Image(systemName: status.systemImage)
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(5)
-                            .background(.black.opacity(0.55), in: Circle())
-                            .padding(6)
-                            .help(status.label)
-                    }
-                }
-                .overlay(alignment: .bottomLeading) {
-                    if let airing = nextAiringLabel {
-                        Text(airing)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(.black.opacity(0.65), in: Capsule())
-                            .padding(6)
-                    }
-                }
-                .hoverPop(isHovered)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(media.title.display(titleLanguage))
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        // Two lines kept for every title, so cards side by side are the same height.
-                        .lineLimit(2, reservesSpace: true)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 4) {
-                        Text(subtitle)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if let score = userScore {
-                            Spacer(minLength: 2)
-                            UserRatingBadge(score: score, format: scoreFormat, compact: true)
-                                .fixedSize()
-                                .help("Your rating")
+                AnimeCover(media: media)
+                    .frame(width: width, height: height)
+                    .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
+                    .overlay(alignment: .topTrailing) {
+                        if let status = media.mediaListEntry?.status, let badge = ListStatusBadge.image(status) {
+                            Image(decorative: badge, scale: ListStatusBadge.scale)
+                                .padding(6)
+                                .overlay { if isHovered { Color.clear.contentShape(Rectangle()).help(status.label) } }
                         }
                     }
-                    .font(.caption)
-                }
-                .frame(width: width, alignment: .leading)
+                    .overlay(alignment: .bottomLeading) {
+                        if let airing = nextAiringLabel {
+                            Text(airing)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(.black.opacity(0.65), in: Capsule())
+                                .padding(6)
+                        }
+                    }
+                    .hoverPop(isHovered)
+                caption
+                    .overlay(alignment: .bottomTrailing) {
+                        if isHovered, userScore != nil {
+                            Color.clear.frame(width: 32, height: 14).contentShape(Rectangle()).help("Your rating")
+                        }
+                    }
             }
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu { AnimeContextMenu(media: media) }
+        .accessibilityLabel(caption.spokenLabel(status: media.mediaListEntry?.status, airing: nextAiringLabel))
     }
 
     private var userScore: Double? {
@@ -106,6 +91,101 @@ struct AnimePosterCard: View {
         if seconds >= 86_400 { return "\(seconds / 86_400)d" }
         if seconds >= 3600 { return "\(seconds / 3600)h" }
         return "\(max(1, seconds / 60))m"
+    }
+}
+
+/// A card's title (two lines kept for every title, so cards side by side are the same height), and
+/// what it is with the user's rating below. Drawn in one piece: laid out as separate texts in stacks,
+/// it cost more than the rest of the card, cover included.
+struct AnimeCardCaption: View {
+    let title: String
+    let subtitle: String
+    let score: Double?
+    let format: ALScoreFormat
+    let width: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let titleFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
+    private static let detailFont = NSFont.preferredFont(forTextStyle: .caption1)
+    private static let lineHeights: (title: CGFloat, detail: CGFloat) = {
+        let layout = NSLayoutManager()
+        return (layout.defaultLineHeight(for: titleFont).rounded(.up), layout.defaultLineHeight(for: detailFont).rounded(.up))
+    }()
+    private static let detailTop = 2 * lineHeights.title + 3.5
+    private static let height = detailTop + lineHeights.detail + 0.5
+
+    var body: some View {
+        Canvas { context, size in
+            var detailWidth = size.width
+            if let score {
+                if format == .point3 {
+                    let icon = CGRect(x: size.width - 11, y: Self.detailTop + (Self.lineHeights.detail - 11) / 2, width: 11, height: 11)
+                    SmileyRatingIcon.draw(level: Int(score.rounded()), in: icon, of: context, with: .color(.userRating))
+                    detailWidth = icon.minX - 4
+                } else {
+                    let star = Text(Image(systemName: "star.fill")).font(.system(size: 8))
+                    let rating = context.resolve(Text("\(star)\u{200A}\(format.formatted(score))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(Color.userRating))
+                    context.draw(rating, at: CGPoint(x: size.width, y: Self.detailTop), anchor: .topTrailing)
+                    detailWidth = size.width - rating.measure(in: size).width - 4
+                }
+            }
+            // AppKit's drawing, as a `Text` on screen uses: the canvas's own comes out lighter.
+            context.withCGContext { cg in
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+                NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+                    // A little over the lines' height: a line that doesn't quite fit isn't drawn.
+                    Self.draw(title, Self.titleFont, .labelColor,
+                              in: CGRect(x: 0, y: 0, width: size.width, height: 2 * Self.lineHeights.title + 3))
+                    Self.draw(subtitle, Self.detailFont, .secondaryLabelColor,
+                              in: CGRect(x: 0, y: Self.detailTop, width: detailWidth, height: Self.lineHeights.detail + 3))
+                }
+            }
+        }
+        .frame(width: width, height: Self.height)
+    }
+
+    /// Breaks lines as `Text` does: no word left alone on the second.
+    private static let paragraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakStrategy = .standard
+        return style
+    }()
+
+    private static func draw(_ text: String, _ font: NSFont, _ color: NSColor, in rect: CGRect) {
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+            .draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    /// The card as VoiceOver reads it.
+    func spokenLabel(status: ALListStatus?, airing: String?) -> String {
+        let rating = score.map { score in
+            format == .point3 ? SmileyRatingIcon.label(level: Int(score.rounded())) : "Your rating \(format.formatted(score))"
+        }
+        return [title, subtitle, status?.label, rating, airing].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The mark on a poster of the list it is in, one picture for every card: a symbol drawn into each
+/// card's own layer took a good part of the time it takes to show a card.
+enum ListStatusBadge {
+    static let scale: CGFloat = 2
+    private static var images: [ALListStatus: CGImage] = [:]
+
+    static func image(_ status: ALListStatus) -> CGImage? {
+        if let made = images[status] { return made }
+        let renderer = ImageRenderer(content: Image(systemName: status.systemImage)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(5)
+            .background(.black.opacity(0.55), in: Circle()))
+        renderer.scale = scale
+        let image = renderer.cgImage
+        images[status] = image
+        return image
     }
 }
 
@@ -281,39 +361,45 @@ struct SmileyRatingIcon: View {
 
     var body: some View {
         Canvas { context, canvasSize in
-            let s = min(canvasSize.width, canvasSize.height)
-            let lineWidth = max(1.2, s * 0.11)
-            let inset = lineWidth / 2 + 0.5
-            let circleRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-            let style = GraphicsContext.Shading.foreground
-
-            context.stroke(Path(ellipseIn: circleRect), with: style, lineWidth: lineWidth)
-
-            let eyeRadius = max(0.9, s * 0.075)
-            let eyeY = s * 0.39
-            for eyeX in [s * 0.35, s * 0.65] {
-                let eye = CGRect(x: eyeX - eyeRadius, y: eyeY - eyeRadius, width: eyeRadius * 2, height: eyeRadius * 2)
-                context.fill(Path(ellipseIn: eye), with: style)
-            }
-
-            var mouth = Path()
-            let leftX = s * 0.31
-            let rightX = s * 0.69
-            switch level {
-            case ...1:
-                mouth.move(to: CGPoint(x: leftX, y: s * 0.72))
-                mouth.addQuadCurve(to: CGPoint(x: rightX, y: s * 0.72), control: CGPoint(x: s * 0.5, y: s * 0.54))
-            case 2:
-                mouth.move(to: CGPoint(x: leftX, y: s * 0.65))
-                mouth.addLine(to: CGPoint(x: rightX, y: s * 0.65))
-            default:
-                mouth.move(to: CGPoint(x: leftX, y: s * 0.60))
-                mouth.addQuadCurve(to: CGPoint(x: rightX, y: s * 0.60), control: CGPoint(x: s * 0.5, y: s * 0.78))
-            }
-            context.stroke(mouth, with: style, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            Self.draw(level: level, in: CGRect(origin: .zero, size: canvasSize), of: context, with: .foreground)
         }
         .frame(width: size, height: size)
-        .accessibilityLabel(level <= 1 ? "Disliked" : level == 2 ? "Neutral" : "Liked")
+        .accessibilityLabel(Self.label(level: level))
+    }
+
+    static func label(level: Int) -> String { level <= 1 ? "Disliked" : level == 2 ? "Neutral" : "Liked" }
+
+    static func draw(level: Int, in rect: CGRect, of context: GraphicsContext, with style: GraphicsContext.Shading) {
+        var context = context
+        context.translateBy(x: rect.minX, y: rect.minY)
+        let s = min(rect.width, rect.height)
+        let lineWidth = max(1.2, s * 0.11)
+        let inset = lineWidth / 2 + 0.5
+        let circleRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
+        context.stroke(Path(ellipseIn: circleRect), with: style, lineWidth: lineWidth)
+
+        let eyeRadius = max(0.9, s * 0.075)
+        let eyeY = s * 0.39
+        for eyeX in [s * 0.35, s * 0.65] {
+            let eye = CGRect(x: eyeX - eyeRadius, y: eyeY - eyeRadius, width: eyeRadius * 2, height: eyeRadius * 2)
+            context.fill(Path(ellipseIn: eye), with: style)
+        }
+
+        var mouth = Path()
+        let leftX = s * 0.31
+        let rightX = s * 0.69
+        switch level {
+        case ...1:
+            mouth.move(to: CGPoint(x: leftX, y: s * 0.72))
+            mouth.addQuadCurve(to: CGPoint(x: rightX, y: s * 0.72), control: CGPoint(x: s * 0.5, y: s * 0.54))
+        case 2:
+            mouth.move(to: CGPoint(x: leftX, y: s * 0.65))
+            mouth.addLine(to: CGPoint(x: rightX, y: s * 0.65))
+        default:
+            mouth.move(to: CGPoint(x: leftX, y: s * 0.60))
+            mouth.addQuadCurve(to: CGPoint(x: rightX, y: s * 0.60), control: CGPoint(x: s * 0.5, y: s * 0.78))
+        }
+        context.stroke(mouth, with: style, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
     }
 }
 

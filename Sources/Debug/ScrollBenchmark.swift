@@ -24,10 +24,12 @@ final class ScrollBenchmark: NSObject {
     private var direction: CGFloat = 1
     private var passes = 0
     private let speed = CGFloat(Double(ProcessInfo.processInfo.environment["BOCCHI_SCROLL_SPEED"] ?? "") ?? 2400) // points per second
+    /// The main thread's own time when the scrolling began: steadier between runs than dropped frames.
+    private var cpuStart: UInt64 = 0
     private static let passes = Int(ProcessInfo.processInfo.environment["BOCCHI_SCROLL_PASSES"] ?? "") ?? 2
 
-    /// Starts after `delay`, when the page has loaded.
-    func start(after delay: Duration = .seconds(10)) {
+    /// Starts after `delay`, when the page has loaded (`BOCCHI_SCROLL_DELAY` seconds).
+    func start(after delay: Duration = .seconds(Double(ProcessInfo.processInfo.environment["BOCCHI_SCROLL_DELAY"] ?? "") ?? 10)) {
         Task {
             try? await Task.sleep(for: delay)
             run()
@@ -47,6 +49,7 @@ final class ScrollBenchmark: NSObject {
         last = 0
         direction = 1
         passes = 0
+        cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let link = window.displayLink(target: self, selector: #selector(step(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -105,8 +108,9 @@ final class ScrollBenchmark: NSObject {
         let expected = (NSScreen.main?.maximumFramesPerSecond).map { 1000 / Double($0) } ?? 16.7
         let dropped = ms.reduce(0) { $0 + max(0, Int(($1 / expected).rounded()) - 1) }
         func pct(_ p: Double) -> Double { ms[min(ms.count - 1, Int(Double(ms.count) * p))] }
-        let summary = String(format: "%d frames, budget %.1f ms, p50 %.1f p95 %.1f p99 %.1f max %.1f ms, dropped %d frames (%.0f%%)",
-                             ms.count, expected, pct(0.5), pct(0.95), pct(0.99), ms.last ?? 0, dropped,
+        let busy = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart) / 1_000_000 / frames.reduce(0, +)
+        let summary = String(format: "main thread %.0f ms/s, %d frames, budget %.1f ms, p50 %.1f p95 %.1f p99 %.1f max %.1f ms, dropped %d frames (%.0f%%)",
+                             busy, ms.count, expected, pct(0.5), pct(0.95), pct(0.99), ms.last ?? 0, dropped,
                              100 * Double(dropped) / Double(ms.count + dropped))
         Log.ui.error("Scroll bench: \(summary, privacy: .public)")
     }

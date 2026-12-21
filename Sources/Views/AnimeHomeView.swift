@@ -192,7 +192,9 @@ struct AnimeHomeView: View {
 
     var body: some View {
         QuietScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 32) {
+            // Not lazy: a lazy stack built a whole row of cards in the frame it came into view, which
+            // dropped frames. There are about ten rows, and each builds only the cards in view.
+            VStack(alignment: .leading, spacing: 32) {
                 if !feed.banner.isEmpty {
                     HomeBanner(media: feed.banner)
                 } else if showsBannerPlaceholder {
