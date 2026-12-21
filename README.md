@@ -11,7 +11,7 @@ A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI,
   - Manage your AniList watchlist
   - Syncs episode progress automatically
 - Instant BitTorrent Streaming: Streams episodes directly over BitTorrent via `libtorrent`
-- Shiru Source Extensions: Uses Shiru extensions as sources for anime
+- Online Streaming: Watch anime from online sources via Seanime extensions
 - Native Playback & ASS Subtitles:
   - Hardware-accelerated video decoding (with HDR support)
   - Picture-in-Picture (with subtitles in the PIP window)
@@ -19,6 +19,9 @@ A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI,
 - Real-Time 4K Upscaling on Apple Silicon:
   - ArtCNN (Quality / Fast, with optional Denoise & Sharpen) — closer to the original image.
   - Tomori — real-time Apple Neural Engine upscaler for sharper, cleaner 1080p→4K playback.
+- Seanime Source Extensions: Uses Seanime extensions as sources for anime
+  -  Only Anime Torrent and Online Streaming Seanime extensions are supported
+- Shiru Source Extensions: Shiru extensions are also compatible
 - Skip Segments & Episode Metadata: Automatic intro/outro/recap skipping (via ani-skip API).
 
 ## Requirements
@@ -41,7 +44,8 @@ A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI,
 ## Credits
 
 - [AetherEngine](https://github.com/fragilebody/AetherEngine) - video player
-- [Shiru](https://github.com/RockinChaos/Shiru) - this app relies on extensions built for Shiru
+- [Seanime](https://github.com/5rahim/seanime) - this app relies on extensions built for Seanime
+- [Shiru](https://github.com/RockinChaos/Shiru) - this app relies on extensions built for Shiru and is inspired by Miru/Shiru
 - [Anitomy](https://github.com/erengy/anitomy) - filename parsing
 - [libtorrent](https://github.com/arvidn/libtorrent) - bittorrent library
 - [libass](https://github.com/libass/libass) - ASS subs rendering
