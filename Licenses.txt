@@ -124,7 +124,8 @@ Upstream: https://github.com/pointfreeco
 Copyright (c) 2009-2013 Jeff Mott
 Copyright (c) 2013-2016 Evan Vosberg
 Upstream: https://github.com/brix/crypto-js
-Bundled as Resources/seanime-crypto-js.js (Seanime extension support).
+Bundled in part (AES, SHA-256, MD5) as Resources/seanime-crypto-js.js
+(Seanime extension support).
 
 ------------------------------------------------------------------------
 14. Sucrase 3.35.0 — MIT License
