@@ -23,7 +23,10 @@ A clear description of the bug.
 What you expected to happen.
 
 ## Logs / Screenshots (optional)
-You can capture recent logs in Terminal with:
+In BocchiPlayer, choose **Help ▸ Export Diagnostics…** and drag the zip into this box. It holds the
+current run's logs, your player settings and recent crash reports, with tokens and your user name removed.
+
+Or capture recent logs in Terminal with:
 ```bash
 /usr/bin/log show --predicate 'process == "BocchiPlayer"' --last 5m
 ```

@@ -11,13 +11,44 @@ import KitaCore
 import TorrentKit
 
 enum BocchiDiagnostics {
-    static let issueURL = URL(string: "https://github.com/fragilebody/BocchiPlayer/issues/new")!
+    /// Help ▸ Report an Issue… opens the repository's bug report template
+    /// (`.github/ISSUE_TEMPLATE/bug_report.md`) with its Environment section filled in.
+    static let issueReporter = IssueReporter(
+        newIssueURL: URL(string: "https://github.com/fragilebody/BocchiPlayer/issues/new")!,
+        template: "bug_report.md",
+        body: bugReportBody)
 
     static func install() {
-        Diagnostics.issueURL = issueURL
+        Diagnostics.issueReporter = issueReporter
         Diagnostics.appSection = { section() }
         if let token = TMDBClient.configuredToken { LogScrubber.register(token) }
         EngineLogFile.install()
+    }
+
+    /// bug_report.md's sections (keep the two alike), filled in for this Mac.
+    nonisolated static func bugReportBody(_ details: IssueDetails) -> String {
+        """
+        ## Environment
+        - **BocchiPlayer version:** \(details.appVersion)
+        - **macOS version:** \(details.macOS)
+        - **Mac model / chip:** \(details.macModel) / \(details.chip)
+        - **Upscaler setting:** \(details.upscaler)
+
+        ## What happened?
+        A clear description of the bug.
+
+        ## Steps to reproduce
+        1.
+        2.
+        3.
+
+        ## Expected behavior
+        What you expected to happen.
+
+        ## Logs / Screenshots (optional)
+        Attach the zip from **Help ▸ Export Diagnostics…** in BocchiPlayer by dragging it into this box. \
+        It holds this run's logs, your player settings and recent crash reports, with tokens and your user name removed.
+        """
     }
 
     /// Settings, sources and torrents, without addresses, file paths or tokens.
