@@ -5,8 +5,10 @@
 //  Verifies back navigation across section jumps (genre tags from detail pages and Home "Show All").
 //
 
+import Foundation
 import Testing
 import KitaCore
+import TorrentKit
 @testable import BocchiPlayer
 
 @MainActor
@@ -235,5 +237,38 @@ struct NavigationTests {
 
     @Test func unknownSectionName() {
         #expect(BocchiSection(name: "nowhere") == nil)
+    }
+}
+
+@MainActor
+@Suite struct SearchFilterTests {
+    @Test func eachFilterInUseIsAChipThatTakesItAway() {
+        var filters = SearchFilters(genres: ["Action", "Sci-Fi"], season: "WINTER", year: 2026, format: "TV",
+                                    status: "RELEASING", sort: "SCORE_DESC", onListOnly: true)
+        #expect(filters.chips.map(\.label) == ["Action", "Sci-Fi", "Winter", "2026", "TV", "Airing", "On My Lists"])
+
+        filters.remove(filters.chips[0])
+        #expect(filters.genres == ["Sci-Fi"])
+        while let chip = filters.chips.first { filters.remove(chip) }
+        #expect(filters == SearchFilters(sort: "SCORE_DESC"))
+    }
+
+    @Test func clearingKeepsTheSortOrder() {
+        #expect(SearchFilters(genres: ["Drama"], sort: "SCORE_DESC").cleared == SearchFilters(sort: "SCORE_DESC"))
+        #expect(SearchFilters(sort: "SCORE_DESC").chips.isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct TorrentSelectionTests {
+    private func row(_ hash: String, paused: Bool) -> TorrentManager.Row {
+        TorrentManager.Row(hash: hash, name: hash, status: TorrentStatus(name: hash, state: .downloading, isPaused: paused),
+                           mediaId: nil, keep: false, savePath: URL(fileURLWithPath: "/tmp"))
+    }
+
+    @Test func theButtonResumesOnlyWhenAllArePaused() {
+        #expect(!TorrentsView.canResume([]))
+        #expect(TorrentsView.canResume([row("a", paused: true), row("b", paused: true)]))
+        #expect(!TorrentsView.canResume([row("a", paused: true), row("b", paused: false)]))
     }
 }

@@ -154,7 +154,6 @@ final class StreamProviderModel: ObservableObject, Identifiable {
 
 struct StreamPickerSheet: View {
     let request: StreamPickerPresenter.Request
-    @ObservedObject private var settings = BocchiSettings.shared
     @State private var dub: Bool
     @State private var models: [StreamProviderModel] = []
 
@@ -164,13 +163,8 @@ struct StreamPickerSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(request.media.title.display(settings.titleLanguage)).font(.headline)
-                    Text(request.media.isMovie ? "Movie" : "Episode \(request.episode)").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
+        VStack(spacing: 0) {
+            PickerSheetHeader(media: request.media, episode: request.episode) {
                 Picker("Audio", selection: $dub) {
                     Text("Sub").tag(false)
                     Text("Dub").tag(true)
@@ -179,30 +173,30 @@ struct StreamPickerSheet: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            if models.isEmpty {
-                Text("No streaming provider is turned on. Add one in Settings ▸ Sources.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+            Group {
+                if models.isEmpty {
+                    ContentUnavailableView("No Streaming Providers", systemImage: "play.tv",
+                                           description: Text("Add one or turn one on in Settings ▸ Sources."))
+                } else {
+                    Form {
                         ForEach(models) { model in
                             StreamProviderSection(model: model) { candidate in
                                 StreamPickerPresenter.shared.play(candidate, media: request.media, episode: request.episode)
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .formStyle(.grouped)
                 }
             }
-            HStack {
-                Spacer()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { StreamPickerPresenter.shared.request = nil }
                     .keyboardShortcut(.cancelAction)
             }
         }
-        .padding(18)
-        .frame(minWidth: 640, minHeight: 440)
         .onAppear(perform: reload)
         .onChange(of: dub) { reload() }
         .onDisappear { models.forEach { $0.stop() } }
@@ -224,11 +218,36 @@ private struct StreamProviderSection: View {
     @State private var isSearching = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Section {
+            if isSearching {
+                HStack {
+                    TextField("Search", text: $query, prompt: Text("Search \(model.provider.manifest.name)"))
+                        .labelsHidden()
+                        .onSubmit { if !query.isEmpty { model.search(query) } }
+                    Button("Done") { isSearching = false }
+                }
+            }
+            if let status = model.status {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(status).foregroundStyle(.secondary)
+                }
+            }
+            if let problem = model.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(model.servers.enumerated()), id: \.offset) { _, server in
+                serverRow(server.name, server.state)
+            }
+        } header: {
             HStack(spacing: 8) {
-                Text(model.provider.manifest.name).font(.headline)
-                if let match = model.match {
-                    Text(match.title).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.provider.manifest.name)
+                    if let match = model.match {
+                        Text(match.title).font(.subheadline).fontWeight(.regular).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Spacer()
                 Menu("Change Match") {
@@ -244,45 +263,19 @@ private struct StreamProviderSection: View {
                 }
                 .fixedSize()
             }
-            if isSearching {
-                HStack {
-                    TextField("Search \(model.provider.manifest.name)", text: $query)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { if !query.isEmpty { model.search(query) } }
-                    Button("Done") { isSearching = false }
-                }
-            }
-            if let status = model.status {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(status).foregroundStyle(.secondary)
-                }
-            }
-            if let problem = model.problem {
-                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(Array(model.servers.enumerated()), id: \.offset) { _, server in
-                serverRow(server.name, server.state)
-            }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
     }
 
     @ViewBuilder
     private func serverRow(_ name: String, _ state: StreamProviderModel.ServerState) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(name).frame(width: 140, alignment: .leading).lineLimit(1)
+        LabeledContent {
             switch state {
             case .waiting:
                 Text("Waiting").foregroundStyle(.tertiary)
             case .loading:
                 ProgressView().controlSize(.small)
             case .failed(let why):
-                Text(why).foregroundStyle(.secondary).lineLimit(2).help(why)
+                Text(why).lineLimit(2).help(why)
             case .ready(let answer):
                 HStack(spacing: 6) {
                     ForEach(Array(answer.videoSources.enumerated()), id: \.offset) { _, video in
@@ -295,7 +288,8 @@ private struct StreamProviderSection: View {
                     }
                 }
             }
-            Spacer(minLength: 0)
+        } label: {
+            Text(name).lineLimit(1)
         }
     }
 

@@ -14,24 +14,32 @@ struct OpenMagnetSheet: View {
     private var isValid: Bool { TorrentEngine.infoHash(ofMagnet: link.trimmingCharacters(in: .whitespacesAndNewlines)) != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Open Magnet Link")
                 .font(.headline)
-            TextField("magnet:?xt=urn:btih:…", text: $link, axis: .vertical)
+            Text("Plays the largest video in the torrent.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            TextField("Magnet link", text: $link, prompt: Text("magnet:?xt=urn:btih:…"), axis: .vertical)
+                .labelsHidden()
                 .lineLimit(3...6)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 460)
+                .padding(.top, 6)
                 .onSubmit(play)
-            HStack {
-                Spacer()
+        }
+        .padding(20)
+        .frame(width: 460)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
                 Button("Play", action: play)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid)
             }
         }
-        .padding(20)
         .onAppear {
             if let pasted = NSPasteboard.general.string(forType: .string), pasted.hasPrefix("magnet:") { link = pasted }
         }

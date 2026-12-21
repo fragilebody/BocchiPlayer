@@ -18,7 +18,7 @@ import TorrentKit
 final class TorrentManager: ObservableObject {
     static let shared = TorrentManager()
 
-    struct Row: Identifiable, Equatable {
+    nonisolated struct Row: Identifiable, Equatable, Sendable {
         var hash: String
         var name: String
         var status: TorrentStatus
@@ -51,6 +51,12 @@ final class TorrentManager: ObservableObject {
     /// At launch: bring back the torrents of the last session and start watching them.
     func start() {
         guard events == nil else { return }
+        #if DEBUG
+        // Torrents and Library start the session too when they are opened.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["BOCCHI_SAMPLE_TORRENTS"] != nil { rows = SampleTorrents.rows }
+        if environment["BOCCHI_NO_TORRENTS"] != nil || environment["BOCCHI_SAMPLE_TORRENTS"] != nil { return }
+        #endif
         restore()
         events = Task { [weak self] in
             guard let stream = self?.service.engine.events() else { return }
@@ -229,6 +235,16 @@ final class TorrentManager: ObservableObject {
               let handle = service.engine.torrent(infoHash: stream.hash),
               let file = handle.files.first(where: { $0.index == stream.index }), file.progress >= 1 else { return }
         playback.previewFileReady(handle.url(of: file), sourceId: stream.sourceId)
+    }
+
+    /// A torrent's videos by name (none until its file list is known).
+    func videoFiles(of hash: String) -> [TorrentFile] {
+        #if DEBUG
+        if let files = SampleTorrents.files(of: hash) { return files }
+        #endif
+        guard let handle = service.engine.torrent(infoHash: hash) else { return [] }
+        return TorrentService.videoFiles(in: handle.files)
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
     // MARK: - Actions

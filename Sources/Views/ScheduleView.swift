@@ -32,6 +32,7 @@ struct ScheduleView: View {
     @State private var isLoading = false
     @State private var error: String?
     @State private var openedWithUnread = ReleaseWatcher.shared.unread > 0
+    @Environment(\.isPageCovered) private var isCovered
 
     private static var calendar: Calendar { .current }
 
@@ -82,12 +83,6 @@ struct ScheduleView: View {
             }
             .padding(AppConstants.Layout.contentPadding)
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            header
-                .padding(.horizontal, AppConstants.Layout.contentPadding)
-                .padding(.vertical, 10)
-                .background(.bar)
-        }
         .onChange(of: slots) {
             // This week opens at today, unless there are new episodes to see at the top.
             guard weekOffset == 0, !openedWithUnread, let today = days.first(where: { Self.calendar.isDateInToday($0) }),
@@ -97,6 +92,8 @@ struct ScheduleView: View {
         }
         }
         .navigationTitle("Schedule")
+        .navigationSubtitle(weekTitle)
+        .toolbar { if !isCovered { toolbar } }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .task(id: "\(weekOffset)-\(mode.rawValue)-\(navigation.refreshToken)") {
             let policy: CachePolicy = navigation.refreshToken != seenRefresh ? .refresh : .fresh
@@ -106,24 +103,29 @@ struct ScheduleView: View {
         .onAppear { watcher.markRead() }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left") }
-                .help("Previous week")
-            Text(weekTitle).font(.title2.bold()).monospacedDigit()
-            Button { weekOffset += 1 } label: { Image(systemName: "chevron.right") }
-                .help("Next week")
-            if weekOffset != 0 { Button("This Week") { weekOffset = 0 } }
-            Spacer()
-            Toggle("On my lists", isOn: $onListOnly).toggleStyle(.checkbox)
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { weekOffset -= 1 } label: { Label("Previous Week", systemImage: "chevron.backward") }
+                .help("Previous Week")
+            Button("This Week") { weekOffset = 0 }
+                .disabled(weekOffset == 0)
+            Button { weekOffset += 1 } label: { Label("Next Week", systemImage: "chevron.forward") }
+                .help("Next Week")
+        }
+        ToolbarGroupSpacer()
+        ToolbarItem(placement: .primaryAction) {
             Picker("Audio", selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            .help("Japanese airings with subtitles, or English dubs")
         }
-        .buttonStyle(.borderless)
+        ToolbarGroupSpacer()
+        ToolbarItem(placement: .primaryAction) {
+            Toggle(isOn: $onListOnly) { Label("On My Lists", systemImage: "checklist") }
+                .help(onListOnly ? "Showing anime on your lists" : "Show only anime on your lists")
+        }
     }
 
     private var weekTitle: String {

@@ -30,6 +30,8 @@ final class TorrentPickerPresenter: ObservableObject {
 
     /// Shows the picker and waits for a choice. Throws `CancellationError` when the user backs out.
     func pick(media: ALMedia, episode: Int, search: SourceSearch, autoplay: Bool) async throws -> TorrentResult {
+        // The search is over once there is something to pick from.
+        isSearching = false
         if let pending = request { pending.completion(nil) }
         let choice: TorrentResult? = await withCheckedContinuation { continuation in
             request = Request(media: media, episode: episode, search: search, autoplay: autoplay && search.best != nil) { result in
@@ -80,7 +82,6 @@ final class TorrentPickerPresenter: ObservableObject {
 
 struct TorrentPickerSheet: View {
     let request: TorrentPickerPresenter.Request
-    @ObservedObject private var settings = BocchiSettings.shared
     @State private var sort: TorrentSort = .seeders
     @State private var filter = ""
     @State private var selection: TorrentResult.ID?
@@ -103,50 +104,43 @@ struct TorrentPickerSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            if counting, let best = request.search.best {
-                HStack {
-                    Image(systemName: "play.circle.fill").foregroundStyle(.tint)
-                    Text("Playing **\(best.title)** in \(countdown)…").lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Choose Another") { counting = false }
-                }
-                .padding(10)
-                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            }
-            Table(rows, selection: $selection) {
-                TableColumn("Release") { r in
-                    HStack(spacing: 6) {
-                        if r.id == request.search.best?.id { Image(systemName: "star.fill").foregroundStyle(.yellow).help("Best match") }
-                        if r.isBatch { Text("Batch").font(.caption2.bold()).padding(.horizontal, 4).background(.purple.opacity(0.3), in: Capsule()) }
-                        Text(r.title).lineLimit(1).truncationMode(.middle).help(r.title)
+        VStack(spacing: 0) {
+            PickerSheetHeader(media: request.media, episode: request.episode) {
+                TextField("Filter", text: $filter, prompt: Text("Filter"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+                Menu {
+                    Picker("Sort By", selection: $sort) {
+                        ForEach(TorrentSort.allCases) { Text($0.label).tag($0) }
                     }
+                    .pickerStyle(.inline)
+                    Divider()
+                    Toggle("Show Results Without Seeders", isOn: $showHidden)
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
                 }
-                .width(min: 320, ideal: 520)
-                TableColumn("Size") { r in Text(r.size > 0 ? ByteCountFormatter.string(fromByteCount: r.size, countStyle: .file) : "–").monospacedDigit() }
-                    .width(80)
-                TableColumn("Seeders") { r in Text("\(r.seeders)").monospacedDigit().foregroundStyle(r.seeders > 9 ? .green : .orange) }
-                    .width(60)
-                TableColumn("Leechers") { r in Text("\(r.leechers)").monospacedDigit() }
-                    .width(60)
-                TableColumn("Date") { r in Text(r.date.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "–") }
-                    .width(90)
-                TableColumn("Source") { r in Text(TorrentSources.name(of: r.sourceId)) }
-                    .width(90)
+                .fixedSize()
+                .help("Sort")
             }
-            .contextMenu(forSelectionType: TorrentResult.ID.self) { _ in } primaryAction: { ids in
-                if let id = ids.first, let r = request.search.results.first(where: { $0.id == id }) { play(r) }
-            }
-            .frame(minHeight: 320)
-            if !request.search.problems.isEmpty {
-                Label(request.search.problems.joined(separator: " · "), systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-            footer
+            if counting, let best = request.search.best { countdownBar(best) }
+            table
+            footnote
         }
-        .padding(18)
-        .frame(minWidth: 940, minHeight: 480)
+        .frame(minWidth: 940, minHeight: 520)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { TorrentPickerPresenter.shared.finish(nil) }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Play") {
+                    if let id = selection, let r = request.search.results.first(where: { $0.id == id }) { play(r) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(selection == nil)
+            }
+        }
         // A task, not a timer publisher kept on the view: this struct is made again whenever the
         // presenting view redraws, and a new publisher would start the second over each time.
         .task(id: counting) {
@@ -159,37 +153,93 @@ struct TorrentPickerSheet: View {
         .onChange(of: selection) { counting = false }
     }
 
-    private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(request.media.title.display(settings.titleLanguage)).font(.headline)
-                Text(request.media.isMovie ? "Movie" : "Episode \(request.episode)").font(.subheadline).foregroundStyle(.secondary)
-            }
+    private func countdownBar(_ best: TorrentResult) -> some View {
+        HStack(spacing: 10) {
+            Text("Playing **\(best.title)** in \(countdown)…").lineLimit(1).truncationMode(.middle).monospacedDigit()
             Spacer()
-            TextField("Filter", text: $filter).textFieldStyle(.roundedBorder).frame(width: 180)
-            Picker("Sort", selection: $sort) {
-                ForEach(TorrentSort.allCases) { Text($0.label).tag($0) }
+            Button("Choose Another") { counting = false }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.tint.quaternary)
+    }
+
+    private var table: some View {
+        Table(rows, selection: $selection) {
+            TableColumn("Release") { r in
+                HStack(spacing: 6) {
+                    if r.id == request.search.best?.id {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow).help("Best match").accessibilityLabel("Best match")
+                    }
+                    Text(r.title).lineLimit(1).truncationMode(.middle).help(r.title)
+                    if r.isBatch {
+                        Text("Batch").font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(.quaternary, in: .capsule)
+                    }
+                }
             }
-            .fixedSize()
+            .width(min: 320, ideal: 460)
+            TableColumn("Size") { r in Text(r.size > 0 ? r.size.formatted(.byteCount(style: .file)) : "–").monospacedDigit() }
+                .width(80)
+            TableColumn("Seeders") { r in Text(r.seeders.formatted()).monospacedDigit().foregroundStyle(r.seeders > 9 ? .green : .orange) }
+                .width(60)
+            TableColumn("Leechers") { r in Text(r.leechers.formatted()).monospacedDigit() }
+                .width(60)
+            TableColumn("Date") { r in Text(r.date.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "–") }
+                .width(90)
+            TableColumn("Source") { r in Text(TorrentSources.name(of: r.sourceId)) }
+                .width(90)
+        }
+        .contextMenu(forSelectionType: TorrentResult.ID.self) { _ in } primaryAction: { ids in
+            if let id = ids.first, let r = request.search.results.first(where: { $0.id == id }) { play(r) }
+        }
+        .overlay {
+            if rows.isEmpty {
+                if filter.isEmpty {
+                    ContentUnavailableView("No Torrents", systemImage: "magnifyingglass",
+                                           description: Text("Your sources have nothing with seeders for this."))
+                } else {
+                    ContentUnavailableView.search(text: filter)
+                }
+            }
         }
     }
 
-    private var footer: some View {
-        HStack {
-            Toggle("Show results without seeders", isOn: $showHidden).toggleStyle(.checkbox)
-            Spacer()
-            Button("Cancel", role: .cancel) { TorrentPickerPresenter.shared.finish(nil) }
-                .keyboardShortcut(.cancelAction)
-            Button("Play") {
-                if let id = selection, let r = request.search.results.first(where: { $0.id == id }) { play(r) }
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(selection == nil)
+    /// The sources that failed.
+    @ViewBuilder private var footnote: some View {
+        if !request.search.problems.isEmpty {
+            Label(request.search.problems.joined(separator: " · "), systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
     }
 
     private func play(_ result: TorrentResult) {
         counting = false
         TorrentPickerPresenter.shared.finish(result)
+    }
+}
+
+/// The top of the torrent and stream pickers: what is being picked for, and the sheet's controls.
+struct PickerSheetHeader<Controls: View>: View {
+    let media: ALMedia
+    let episode: Int
+    @ViewBuilder let controls: Controls
+    @Environment(\.titleLanguage) private var titleLanguage
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(media.title.display(titleLanguage)).font(.headline).lineLimit(1)
+                Text(media.isMovie ? "Movie" : "Episode \(String(episode))").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 16)
+            controls
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
     }
 }

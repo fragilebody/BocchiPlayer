@@ -52,10 +52,14 @@ struct ContentView: View {
         }
         .overlay(alignment: .bottom) {
             if picker.isSearching {
-                Label("Searching sources…", systemImage: "magnifyingglass")
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.bottom, 24)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Searching sources…")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .adaptiveGlass(in: Capsule())
+                .padding(.bottom, 24)
             }
         }
         .alert("Error", isPresented: Binding(

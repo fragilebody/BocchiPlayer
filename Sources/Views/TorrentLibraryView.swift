@@ -42,7 +42,7 @@ struct TorrentLibraryView: View {
         QuietScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
                 if groups.isEmpty {
-                    ContentUnavailableView("Nothing on disk", systemImage: "internaldrive",
+                    ContentUnavailableView("Nothing on Disk", systemImage: "internaldrive",
                                            description: Text("Use “Keep on Disk” on an anime's page to download a whole season, or turn on Settings ▸ Torrents ▸ Keep files to keep what you stream."))
                         .frame(maxWidth: .infinity, minHeight: 360)
                 }
@@ -53,6 +53,7 @@ struct TorrentLibraryView: View {
             .padding(AppConstants.Layout.contentPadding)
         }
         .navigationTitle("Library")
+        .navigationSubtitle(groups.isEmpty ? "" : "\(groups.count.formatted()) on disk")
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .onAppear { TorrentManager.shared.start() }
     }
@@ -66,20 +67,35 @@ private struct LibraryGroup: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
-            Group {
-                if let media { AnimeCover(media: media) } else { Rectangle().fill(.secondary.opacity(0.15)) }
+            Button(action: show) {
+                Group {
+                    if let media { AnimeCover(media: media) } else { placeholder }
+                }
+                .frame(width: 110, height: 165)
+                .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
             }
-            .frame(width: 110, height: 165)
-            .clipShape(RoundedRectangle(cornerRadius: AppConstants.Layout.cardCornerRadius))
-            .onTapGesture { if let mediaId { BocchiNavigation.shared.show(mediaId: mediaId) } }
+            .buttonStyle(.plain)
+            .disabled(mediaId == nil)
+            .accessibilityLabel(title)
+            .help(mediaId == nil ? "" : "Show Anime")
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.title3.bold())
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.title3.bold()).padding(.leading, 8)
                 ForEach(torrents) { row in
                     LibraryTorrent(row: row, mediaId: mediaId, media: media)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var placeholder: some View {
+        Rectangle().fill(.quaternary)
+            .overlay(Image(systemName: "film").font(.title2).foregroundStyle(.secondary))
+    }
+
+    private func show() {
+        if let mediaId { BocchiNavigation.shared.show(mediaId: mediaId) }
     }
 }
 
@@ -92,11 +108,7 @@ private struct LibraryTorrent: View {
     /// second while it downloads or seeds, and parsing every name each time cost the main thread.
     @State private var episodes: [Int: Int] = [:]
 
-    private var files: [TorrentFile] {
-        guard let handle = TorrentService.shared.engine.torrent(infoHash: row.hash) else { return [] }
-        return TorrentService.videoFiles(in: handle.files)
-            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-    }
+    private var files: [TorrentFile] { TorrentManager.shared.videoFiles(of: row.hash) }
 
     private struct ParseKey: Equatable {
         var hash: String
@@ -113,34 +125,30 @@ private struct LibraryTorrent: View {
 
     var body: some View {
         let files = files
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             if row.status.progress < 1 {
                 ProgressView(value: row.status.progress) {
-                    Text("Downloading \(Int(row.status.progress * 100))%").font(.caption)
+                    Text("Downloading \(Int(row.status.progress * 100))%").font(.caption).foregroundStyle(.secondary)
                 }
+                .controlSize(.small)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
             }
             ForEach(files) { file in
                 let episode = episodes[file.index]
-                HStack {
-                    Button { play(file, episode: episode) } label: {
-                        Image(systemName: file.progress >= 1 ? "play.circle.fill" : "play.circle")
+                LibraryFileRow(name: file.name, episode: media?.isMovie == true ? nil : episode, size: file.size,
+                               isComplete: file.progress >= 1) { play(file, episode: episode) }
+                    .contextMenu {
+                        Button("Play") { play(file, episode: episode) }
+                        Divider()
+                        if let mediaId { Button("Show Anime") { BocchiNavigation.shared.show(mediaId: mediaId) } }
+                        Button("Show in Finder") { TorrentsView.showInFinder([row]) }
                     }
-                    .buttonStyle(.borderless)
-                    .help(file.progress >= 1 ? "Play" : "Play while it downloads")
-                    if let episode, media?.isMovie != true {
-                        Text("Episode \(episode)").fontWeight(.medium)
-                    }
-                    Text(file.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
             }
         }
         // Again once the torrent knows its files (or a different torrent takes this place).
         .task(id: ParseKey(hash: row.hash, fileCount: files.count)) {
-            let all = TorrentService.shared.engine.torrent(infoHash: row.hash)?.files ?? []
-            episodes = await Self.parseEpisodes(all, torrentName: row.name)
+            episodes = await Self.parseEpisodes(files, torrentName: row.name)
         }
     }
 
@@ -159,5 +167,49 @@ private struct LibraryTorrent: View {
         } else {
             BocchiRouter.shared.play(magnet: "magnet:?xt=urn:btih:\(row.hash)", fileIndex: file.index)
         }
+    }
+}
+
+/// One video on disk: the play button or a double-click plays it.
+private struct LibraryFileRow: View {
+    let name: String
+    let episode: Int?
+    let size: Int64
+    let isComplete: Bool
+    let onPlay: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onPlay) {
+                Image(systemName: "play.fill")
+                    .foregroundStyle(isHovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isComplete ? "Play" : "Play while it downloads")
+            .accessibilityLabel(episode.map { "Play Episode \($0)" } ?? "Play \(name)")
+            if let episode {
+                Text("Episode \(String(episode))").fixedSize()
+            }
+            Text(name)
+                .foregroundStyle(episode == nil ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(name)
+            Spacer(minLength: 12)
+            Text(size.formatted(.byteCount(style: .file)))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.quaternary.opacity(isHovered ? 0.6 : 0), in: .rect(cornerRadius: 6, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(count: 2, perform: onPlay)
     }
 }

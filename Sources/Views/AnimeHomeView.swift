@@ -379,11 +379,20 @@ struct HomeBanner: View {
                         Label("View", systemImage: "info.circle")
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     Spacer()
-                    HStack(spacing: 6) {
-                        ForEach(media.indices, id: \.self) { i in
-                            Circle().fill(.white.opacity(i == index ? 0.9 : 0.35)).frame(width: 7, height: 7)
-                                .onTapGesture { index = i }
+                    HStack(spacing: 0) {
+                        ForEach(Array(media.enumerated()), id: \.element.id) { i, anime in
+                            Button { index = i } label: {
+                                Circle().fill(.white.opacity(i == index ? 0.9 : 0.35)).frame(width: 7, height: 7)
+                                    // Easier to hit than the dot is to see.
+                                    .padding(4)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(anime.title.display(settings.titleLanguage))
+                            .accessibilityLabel(anime.title.display(settings.titleLanguage))
+                            .accessibilityAddTraits(i == index ? .isSelected : [])
                         }
                     }
                 }
