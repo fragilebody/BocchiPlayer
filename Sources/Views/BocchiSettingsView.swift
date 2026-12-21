@@ -185,6 +185,13 @@ struct InterfaceSettingsTab: View {
     var body: some View {
         SettingsPage {
             GridRow {
+                RowLabel("Appearance")
+                AppearancePicker()
+            }
+
+            GroupDivider()
+
+            GridRow {
                 RowLabel("Title language")
                 Picker("Title language", selection: $settings.titleLanguage) {
                     ForEach(TitleLanguage.allCases, id: \.self) { Text($0.label).tag($0) }

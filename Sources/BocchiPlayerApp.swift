@@ -217,6 +217,10 @@ private struct PageCommands: View {
 }
 
 final class BocchiAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        AppAppearance.follow(.shared)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Where the episode playing was left, if it hasn't been written yet.
         WatchHistory.shared.flush()
