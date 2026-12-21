@@ -53,7 +53,7 @@ struct SidebarView: View {
             // A list opened from elsewhere (Home's Show All, the View menu) shows where it is.
             if case .watchlist = section { isWatchlistExpanded = true }
         }
-        .sidebarFooter { SidebarFooter() }
+        .pinnedBar(edge: .bottom) { SidebarFooter() }
         .task(id: "\(settings.session?.accountKey ?? "")-\(isGuest)-\(navigation.refreshToken)") {
             await watchlist.load(refreshToken: navigation.refreshToken)
         }
@@ -72,14 +72,14 @@ struct SidebarView: View {
     }
 }
 
-private extension View {
-    /// Pins a view under the sidebar's rows, which fade out as they scroll beneath it.
+extension View {
+    /// Pins a view over an edge of what scrolls here, which fades out beneath it.
     @ViewBuilder
-    func sidebarFooter(@ViewBuilder content: () -> some View) -> some View {
+    func pinnedBar(edge: VerticalEdge, @ViewBuilder content: () -> some View) -> some View {
         if #available(macOS 26, *) {
-            safeAreaBar(edge: .bottom, spacing: 0, content: content)
+            safeAreaBar(edge: edge, spacing: 0, content: content)
         } else {
-            safeAreaInset(edge: .bottom, spacing: 0) { content().background(.bar) }
+            safeAreaInset(edge: edge, spacing: 0) { content().background(.bar) }
         }
     }
 }

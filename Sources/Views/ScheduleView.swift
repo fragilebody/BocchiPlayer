@@ -3,8 +3,8 @@
 //  BocchiPlayer
 //
 //  The airing schedule, a week at a time and grouped by day (Shiru's Schedule page): Japanese
-//  airings from AniList, or English dubs from AniSchedule. Above it, the new episodes the release
-//  watcher announced.
+//  airings from AniList, or English dubs from AniSchedule. Above this week's, the new episodes the
+//  release watcher announced that aren't watched yet.
 //
 
 import SwiftUI
@@ -13,14 +13,6 @@ import KitaCore
 struct ScheduleView: View {
     enum Mode: String, CaseIterable { case sub = "Subbed", dub = "Dubbed" }
 
-    struct Slot: Identifiable, Hashable {
-        var id: String
-        var media: ALMedia
-        var episode: Int?
-        var date: Date
-        var isDelayed = false
-    }
-
     @ObservedObject private var settings = BocchiSettings.shared
     @ObservedObject private var watcher = ReleaseWatcher.shared
     @ObservedObject private var navigation = BocchiNavigation.shared
@@ -28,11 +20,16 @@ struct ScheduleView: View {
     @AppStorage("scheduleMode") private var mode: Mode = .sub
     @AppStorage("scheduleOnListOnly") private var onListOnly = false
     @State private var weekOffset = 0
-    @State private var slots: [Slot] = []
+    @State private var slots: [ScheduleSlot] = []
     @State private var isLoading = false
     @State private var error: String?
     @State private var openedWithUnread = ReleaseWatcher.shared.unread > 0
+    @State private var dayInView = DayInView()
+    /// Counts clicks on This Week while it is shown: they scroll to today.
+    @State private var todayRequests = 0
     @Environment(\.isPageCovered) private var isCovered
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    private let watchlist = WatchlistModel.shared
 
     private static var calendar: Calendar { .current }
 
@@ -45,51 +42,61 @@ struct ScheduleView: View {
         (0..<7).compactMap { Self.calendar.date(byAdding: .day, value: $0, to: weekStart) }
     }
 
-    /// The slots to show. Built once per redraw (`body` reads it into a constant).
-    private var shown: [Slot] {
-        // The user's lists, read once: asking the catalog for each slot's entry looked on disk for
-        // every anime never opened.
-        let listed: Set<Int> = onListOnly ? Set((AnimeCatalog.shared.cachedLists() ?? [:]).values.joined().map(\.id)) : []
-        return slots.filter { slot in
-            (settings.showAdult || slot.media.isAdult != true)
-                && (!onListOnly || slot.media.mediaListEntry?.status != nil || listed.contains(slot.media.id))
-        }
-    }
+    /// The user has no lists as a guest, so the button that asks for them is ignored.
+    private var showsOnlyListed: Bool { Self.showsOnlyListed(onListOnly: onListOnly, isGuest: isGuest) }
+    static func showsOnlyListed(onListOnly: Bool, isGuest: Bool) -> Bool { onListOnly && !isGuest }
 
     var body: some View {
-        let shown = shown
+        // Read once per redraw: the lists have what was watched since the schedule was fetched.
+        let progress = WatchProgress(lists: watchlist.lists, history: WatchHistory.shared.snapshot)
+        let days = days
+        let shown = ScheduleSlot.shown(slots, days: days, progress: progress, onListOnly: showsOnlyListed, showAdult: settings.showAdult)
         let byDay = Dictionary(grouping: shown) { Self.calendar.startOfDay(for: $0.date) }
+        let today = days.first { Self.calendar.isDateInToday($0) }
         ScrollViewReader { proxy in
-        QuietScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                if !watcher.recent.isEmpty { NewEpisodesStrip(releases: watcher.recent) }
-                if shown.isEmpty, isLoading {
-                    DelayedLoadingIndicator().controlSize(.large).frame(maxWidth: .infinity, minHeight: 300)
-                } else if let error, slots.isEmpty {
-                    ContentUnavailableView("Couldn't load the schedule", systemImage: "exclamationmark.triangle", description: Text(error))
-                        .frame(maxWidth: .infinity, minHeight: 300)
-                } else {
-                    ForEach(days, id: \.self) { day in
-                        if let items = byDay[Self.calendar.startOfDay(for: day)] {
-                            DaySection(day: day, slots: items.sorted { $0.date < $1.date }).id(day)
-                        }
+            QuietScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if weekOffset == 0 {
+                        let releases = NewEpisodesStrip.releases(watcher.recent, progress: progress)
+                        if !releases.isEmpty { NewEpisodesStrip(releases: releases).padding(.vertical, DayList.spacing) }
                     }
                     if shown.isEmpty {
-                        ContentUnavailableView("Nothing airing", systemImage: "calendar",
-                                               description: Text(onListOnly ? "Nothing on your lists airs this week." : "Nothing airs this week."))
-                            .frame(maxWidth: .infinity, minHeight: 300)
+                        placeholder
+                    } else {
+                        // One kind of row, found by its day: a row that became another kind in place kept its old cards.
+                        let listed = days.filter { byDay[$0] != nil || $0 == today }
+                        ForEach(listed, id: \.self) { day in
+                            DayRow(day: day, isLast: day == listed.last) {
+                                if let items = byDay[day] {
+                                    DayCards(items: items.sorted { $0.date < $1.date }) { slot in
+                                        ScheduleCard(slot: slot, isWatched: progress.hasWatched(slot.media, episode: slot.episode),
+                                                     canPlay: mode == .sub)
+                                    }
+                                } else {
+                                    Text("No episodes today").foregroundStyle(.secondary).frame(height: 56)
+                                }
+                            }
+                        }
                     }
                 }
+                .scrollTargetLayout()
+                .padding([.horizontal, .bottom], AppConstants.Layout.contentPadding)
             }
-            .padding(AppConstants.Layout.contentPadding)
-        }
-        .onChange(of: slots) {
-            // This week opens at today, unless there are new episodes to see at the top.
-            guard weekOffset == 0, !openedWithUnread, let today = days.first(where: { Self.calendar.isDateInToday($0) }),
-                  shown.contains(where: { Self.calendar.isDate($0.date, inSameDayAs: today) }),
-                  !Self.calendar.isDate(today, inSameDayAs: weekStart) else { return }
-            proxy.scrollTo(today, anchor: .top)
-        }
+            .onScrollTargetVisibilityChange(idType: Date.self, threshold: 0.05) { dayInView.scrolled(to: $0) }
+            .onScrollPhaseChange { _, phase in
+                if phase != .idle, phase != .animating { dayInView.userScrolls() }
+            }
+            // Every list starts at its top: a shorter one put in place could be scrolled past its end, showing nothing.
+            .id("\(weekOffset)-\(showsOnlyListed)-\(mode.rawValue)")
+            .pinnedBar(edge: .top) {
+                DayStrip(days: days, airing: Set(byDay.keys), inView: dayInView) { day in
+                    show(day, with: proxy)
+                }
+            }
+            .onChange(of: weekOffset) { dayInView.reset() }
+            .onChange(of: todayRequests) { if let today { show(today, with: proxy) } }
+            .onChange(of: slots) { open(at: shown.isEmpty ? nil : today, with: proxy) }
+            .onChange(of: showsOnlyListed) { open(at: shown.isEmpty ? nil : today, with: proxy) }
         }
         .navigationTitle("Schedule")
         .navigationSubtitle(weekTitle)
@@ -103,15 +110,54 @@ struct ScheduleView: View {
         .onAppear { watcher.markRead() }
     }
 
+    /// This week opens at today, unless there are new episodes to see at the top.
+    private func open(at today: Date?, with proxy: ScrollViewProxy) {
+        guard let today else { return }
+        dayInView.pick(today)
+        guard !openedWithUnread, today != days.first else { return }
+        // The user's own week is short: it only scrolls when today is out of view.
+        proxy.scrollTo(today, anchor: showsOnlyListed ? nil : .top)
+    }
+
+    private func show(_ day: Date, with proxy: ScrollViewProxy) {
+        dayInView.pick(day)
+        withAnimation { proxy.scrollTo(day, anchor: .top) }
+    }
+
+    @ViewBuilder
+    private var placeholder: some View {
+        Group {
+            if isLoading {
+                DelayedLoadingIndicator().controlSize(.large)
+            } else if let error {
+                ContentUnavailableView("Couldn't load the schedule", systemImage: "exclamationmark.triangle", description: Text(error))
+            } else {
+                ContentUnavailableView("Nothing airing", systemImage: "calendar",
+                                       description: Text(showsOnlyListed ? "Nothing on your lists airs this week." : "Nothing airs this week."))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 300)
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button { weekOffset -= 1 } label: { Label("Previous Week", systemImage: "chevron.backward") }
-                .help("Previous Week")
-            Button("This Week") { weekOffset = 0 }
-                .disabled(weekOffset == 0)
-            Button { weekOffset += 1 } label: { Label("Next Week", systemImage: "chevron.forward") }
-                .help("Next Week")
+        ToolbarItem(placement: .principal) {
+            ControlGroup {
+                Button { weekOffset -= 1 } label: { Label("Previous Week", systemImage: "chevron.backward") }
+                    .help("Previous Week")
+                Button("This Week") {
+                    if weekOffset == 0 { todayRequests += 1 } else { weekOffset = 0 }
+                }
+                .help("Go to Today")
+                Button { weekOffset += 1 } label: { Label("Next Week", systemImage: "chevron.forward") }
+                    .help("Next Week")
+            }
+        }
+        if !isGuest {
+            ToolbarItem(placement: .primaryAction) {
+                Toggle(isOn: $onListOnly) { Label("On My Lists", systemImage: "checklist").labelStyle(.titleAndIcon) }
+                    .help(onListOnly ? "Showing anime on your lists" : "Show only anime on your lists")
+            }
         }
         ToolbarGroupSpacer()
         ToolbarItem(placement: .primaryAction) {
@@ -121,11 +167,6 @@ struct ScheduleView: View {
             .pickerStyle(.segmented)
             .help("Japanese airings with subtitles, or English dubs")
         }
-        ToolbarGroupSpacer()
-        ToolbarItem(placement: .primaryAction) {
-            Toggle(isOn: $onListOnly) { Label("On My Lists", systemImage: "checklist") }
-                .help(onListOnly ? "Showing anime on your lists" : "Show only anime on your lists")
-        }
     }
 
     private var weekTitle: String {
@@ -134,110 +175,195 @@ struct ScheduleView: View {
         return "\(weekStart.formatted(format)) – \(end.formatted(format))"
     }
 
+    /// An answer for a week no longer shown is dropped (`Task.isCancelled`).
     private func load(policy: CachePolicy) async {
         isLoading = true
-        defer { isLoading = false }
+        defer { if !Task.isCancelled { isLoading = false } }
         let start = weekStart
         let end = Self.calendar.date(byAdding: .day, value: 7, to: start) ?? start
         do {
+            let loaded: [ScheduleSlot]
             switch mode {
             case .sub:
                 let entries = try await AnimeCatalog.shared.schedule(from: start, to: end, policy: policy)
-                slots = entries.map { Slot(id: "\($0.id)", media: $0.media, episode: $0.episode,
-                                           date: Date(timeIntervalSince1970: TimeInterval($0.airingAt))) }
+                loaded = entries.map { ScheduleSlot(id: "\($0.id)", media: $0.media, episode: $0.episode,
+                                                    date: Date(timeIntervalSince1970: TimeInterval($0.airingAt))) }
             case .dub:
-                slots = Self.dubSlots(try await AniSchedule.shared.dubSchedule(), from: start, to: end)
+                loaded = ScheduleSlot.dubs(try await AniSchedule.shared.dubSchedule(), from: start, to: end)
             }
+            guard !Task.isCancelled else { return }
+            slots = loaded
             error = nil
-        } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// An episode's place in the schedule.
+struct ScheduleSlot: Identifiable, Hashable {
+    var id: String
+    var media: ALMedia
+    var episode: Int?
+    var date: Date
+    var isDelayed = false
+
+    /// "Ep 11 of 12 · 7:15 AM · Watched"
+    func detail(isWatched: Bool, now: Date = Date()) -> String {
+        var parts = [media.episodeLabel(episode), date.formatted(date: .omitted, time: .shortened)].compactMap { $0 }
+        if isDelayed { parts.append("Delayed") } else if isWatched { parts.append("Watched") } else if date <= now { parts.append("Aired") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Nothing left to do about it: watched, or out and not on the user's lists.
+    func isDimmed(isWatched: Bool, now: Date = Date()) -> Bool {
+        isWatched || (date <= now && media.mediaListEntry?.status == nil)
+    }
+
+    /// The slots of `days`, each with the list entry the user has now.
+    static func shown(_ slots: [ScheduleSlot], days: [Date], progress: WatchProgress, onListOnly: Bool, showAdult: Bool,
+                      calendar: Calendar = .current) -> [ScheduleSlot] {
+        let days = Set(days)
+        return slots.compactMap { slot in
+            guard days.contains(calendar.startOfDay(for: slot.date)), showAdult || slot.media.isAdult != true else { return nil }
+            var slot = slot
+            slot.media.mediaListEntry = progress.entries[slot.media.id] ?? slot.media.mediaListEntry
+            return onListOnly && slot.media.mediaListEntry?.status == nil ? nil : slot
         }
     }
 
     /// AniSchedule gives each dub's next episode and its date; dubs air weekly, so the week shown
     /// gets that date moved by whole weeks, with the episode number moved alike.
-    static func dubSlots(_ schedule: [AniScheduleDub], from start: Date, to end: Date) -> [Slot] {
-        schedule.compactMap { dub -> Slot? in
+    static func dubs(_ schedule: [AniScheduleDub], from start: Date, to end: Date) -> [ScheduleSlot] {
+        schedule.compactMap { dub -> ScheduleSlot? in
             guard let media = dub.media?.media, let date = dub.date, let number = dub.episodeNumber else { return nil }
             let weeks = Int((start.timeIntervalSince(date) / (7 * 86_400)).rounded(.up))
             guard let moved = Calendar.current.date(byAdding: .weekOfYear, value: weeks, to: date), moved < end else { return nil }
             let episode = number + weeks
             if episode < 1 || (dub.episodes.map { episode > $0 } ?? false) { return nil }
             if weeks > 0, dub.isDelayed { return nil }
-            return Slot(id: "dub-\(media.id)-\(episode)", media: media, episode: episode, date: moved, isDelayed: weeks == 0 && dub.isDelayed)
+            return ScheduleSlot(id: "dub-\(media.id)-\(episode)", media: media, episode: episode, date: moved, isDelayed: weeks == 0 && dub.isDelayed)
         }
     }
 }
 
-private struct DaySection: View {
-    let day: Date
-    let slots: [ScheduleView.Slot]
+/// Which episodes the user has seen, by their lists and by what was played here.
+struct WatchProgress {
+    let entries: [Int: ALListEntry]
+    let history: WatchHistory.Snapshot
 
-    private var isToday: Bool { Calendar.current.isDateInToday(day) }
+    init(lists: [ALListStatus: [ALMedia]], history: WatchHistory.Snapshot) {
+        entries = Dictionary(lists.values.joined().compactMap { media in media.mediaListEntry.map { (media.id, $0) } },
+                             uniquingKeysWith: { a, _ in a })
+        self.history = history
+    }
+
+    /// As an anime's page has it (`AniListMapper.episodes`). A film is its one episode.
+    func hasWatched(_ media: ALMedia, episode: Int?) -> Bool {
+        hasWatched(entry: entries[media.id] ?? media.mediaListEntry, mediaId: media.id, episode: episode ?? 1)
+    }
+
+    func hasWatched(_ release: ReleaseWatcher.Release) -> Bool {
+        guard let mediaId = release.mediaId, let episode = release.episode else { return false }
+        return hasWatched(entry: entries[mediaId], mediaId: mediaId, episode: episode)
+    }
+
+    private func hasWatched(entry: ALListEntry?, mediaId: Int, episode: Int) -> Bool {
+        entry?.status == .completed || episode <= entry?.progress ?? 0
+            || history.entry(AnimeID.episode(mediaId, episode).string)?.isPlayed == true
+    }
+}
+
+/// The day the week is scrolled to. Kept apart from the page, so scrolling redraws only the strip.
+@Observable
+final class DayInView {
+    private(set) var day: Date?
+    /// Picked in the strip: near the end of the week it can't scroll all the way to the top.
+    @ObservationIgnored private var isPicked = false
+
+    func pick(_ day: Date) {
+        self.day = day
+        isPicked = true
+    }
+
+    func userScrolls() { isPicked = false }
+
+    func scrolled(to days: [Date]) {
+        guard !isPicked, let first = days.min(), first != day else { return }
+        day = first
+    }
+
+    func reset() {
+        day = nil
+        isPicked = false
+    }
+}
+
+/// The week's days: a click scrolls to one.
+private struct DayStrip: View {
+    let days: [Date]
+    let airing: Set<Date>
+    let inView: DayInView
+    let onPick: (Date) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(day.formatted(.dateTime.weekday(.wide))).font(.title3.bold())
-                    .foregroundStyle(isToday ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                Text(day.formatted(.dateTime.month(.abbreviated).day())).foregroundStyle(.secondary)
-                if isToday { Text("Today").font(.caption.weight(.semibold)).foregroundStyle(.tint) }
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280, maximum: 420), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
-                ForEach(slots) { ScheduleCard(slot: $0) }
+        HStack(spacing: 4) {
+            ForEach(days, id: \.self) { day in
+                let isToday = Calendar.current.isDateInToday(day)
+                let isInView = inView.day == day
+                Button { onPick(day) } label: {
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).day()))
+                        .font(.callout.weight(isInView ? .semibold : .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(isToday ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background { if isInView { Capsule().fill(.quaternary) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!airing.contains(day) && !isToday)
+                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                .accessibilityAddTraits(isInView ? .isSelected : [])
             }
         }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
     }
 }
 
 private struct ScheduleCard: View {
-    let slot: ScheduleView.Slot
-    @Environment(\.titleLanguage) private var titleLanguage
-    @State private var isHovered = false
-
-    private var hasAired: Bool { slot.date <= Date() }
+    let slot: ScheduleSlot
+    let isWatched: Bool
+    /// The sources know subbed releases by this number; a dub's may not be out where they look.
+    let canPlay: Bool
 
     var body: some View {
-        Button { BocchiNavigation.shared.show(slot.media) } label: {
-            HStack(spacing: 12) {
-                AnimeCover(media: slot.media)
-                    .frame(width: 56, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(slot.media.title.display(titleLanguage))
-                        .font(.subheadline.weight(.medium)).lineLimit(2)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    if let status = slot.media.mediaListEntry?.status {
-                        Label(status.label, systemImage: status.systemImage).font(.caption2).foregroundStyle(.tint)
-                    }
+        DayCard(media: slot.media, detail: slot.detail(isWatched: isWatched), status: slot.media.mediaListEntry?.status,
+                isDimmed: slot.isDimmed(isWatched: isWatched)) {
+            BocchiNavigation.shared.show(slot.media)
+        } menu: {
+            if canPlay, slot.date <= Date() {
+                let episode = slot.episode ?? 1
+                Button(slot.media.isMovie ? "Play" : "Play Episode \(episode)") {
+                    BocchiRouter.shared.play(episodeId: AnimeID.episode(slot.media.id, episode).string)
                 }
-                Spacer(minLength: 0)
+                Divider()
             }
-            .padding(8)
-            .background(.quaternary.opacity(isHovered ? 0.8 : 0.4), in: RoundedRectangle(cornerRadius: AppConstants.Layout.cardCornerRadius))
-            .opacity(hasAired ? 0.7 : 1)
-            .contentShape(Rectangle())
+            AnimeContextMenu(media: slot.media)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .contextMenu { AnimeContextMenu(media: slot.media) }
-    }
-
-    private var detail: String {
-        var parts: [String] = []
-        if let episode = slot.episode, !slot.media.isMovie {
-            parts.append(slot.media.episodes.map { "Ep \(episode) of \($0)" } ?? "Ep \(episode)")
-        }
-        parts.append(slot.date.formatted(date: .omitted, time: .shortened))
-        if slot.isDelayed { parts.append("Delayed") } else if hasAired { parts.append("Aired") }
-        return parts.joined(separator: " · ")
     }
 }
 
 /// What the release watcher found lately, newest first, each one playable.
-private struct NewEpisodesStrip: View {
+struct NewEpisodesStrip: View {
     let releases: [ReleaseWatcher.Release]
+
+    /// The ones from the last two weeks that aren't watched yet.
+    static func releases(_ recent: [ReleaseWatcher.Release], progress: WatchProgress, now: Date = Date()) -> [ReleaseWatcher.Release] {
+        recent.filter { now.timeIntervalSince($0.date) < 14 * 86_400 && !progress.hasWatched($0) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -272,6 +398,9 @@ private struct NewEpisodesStrip: View {
                     }
                 }
             }
+            // The row runs to the window's edges, its first card in line with the title.
+            .contentMargins(.horizontal, AppConstants.Layout.contentPadding, for: .scrollContent)
+            .padding(.horizontal, -AppConstants.Layout.contentPadding)
             .dragToScroll()
         }
     }
