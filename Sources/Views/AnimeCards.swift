@@ -261,23 +261,23 @@ struct ListStatusPicker: View {
 @MainActor
 enum ListActions {
     static func setStatus(_ status: ALListStatus, for media: ALMedia) {
-        guard let change = ListProgress.afterPicking(status, for: media) else { return }
-        save(change, for: media, undo: "Status Change", failure: "Couldn't update your list")
+        guard status != media.mediaListEntry?.status else { return }
+        edit(media, undo: "Status Change", failure: "Couldn't update your list") { ListProgress.afterPicking(status, for: $0) }
     }
 
     static func setScore(_ score: Double, format: ALScoreFormat, for media: ALMedia) {
         let normalized = format.normalized(score)
         if normalized <= 0, media.mediaListEntry == nil { return }
-        save(AniListClient.EntryChange(score: normalized), for: media, undo: "Rating Change",
-             failure: "Couldn't update your rating")
+        edit(media, undo: "Rating Change", failure: "Couldn't update your rating") { _ in
+            AniListClient.EntryChange(score: normalized)
+        }
     }
 
-    private static func save(_ change: AniListClient.EntryChange, for media: ALMedia, undo name: String, failure: String) {
+    private static func edit(_ media: ALMedia, undo name: String, failure: String,
+                             _ change: @escaping @Sendable (ALMedia) -> AniListClient.EntryChange?) {
         Task {
             do {
-                try await ListEdits.shared.perform(name, mediaId: media.id) {
-                    try await AnimeCatalog.shared.save(change, mediaId: media.id, by: .user)
-                }
+                try await ListEdits.shared.perform(name, mediaId: media.id, change)
             } catch {
                 AppState.shared.errorMessage = "\(failure): \(error.localizedDescription)"
             }
@@ -297,7 +297,7 @@ enum ListActions {
     private static func remove(_ media: ALMedia) {
         Task {
             do {
-                try await AnimeCatalog.shared.removeFromList(mediaId: media.id)
+                try await AnimeCatalog.shared.edit(media.id, by: .user) { _ in .remove }
             } catch {
                 AppState.shared.errorMessage = "Couldn't update your list: \(error.localizedDescription)"
             }

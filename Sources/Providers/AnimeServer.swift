@@ -12,17 +12,21 @@ import os
 import KitaCore
 import TorrentKit
 
-nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
+nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unchecked Sendable {
     let kind: ServerKind = .anilist
 
     private let catalog: AnimeCatalog
     private let history: WatchHistory
     private let torrents: TorrentService
+    /// The app's, unless a test brings its own.
+    private let edits: ListEdits?
     private let lock = NSLock()
     private var session: ServerSession?
 
-    init(catalog: AnimeCatalog = .shared, history: WatchHistory = .shared, torrents: TorrentService = .shared) {
+    init(catalog: AnimeCatalog = .shared, history: WatchHistory = .shared, torrents: TorrentService = .shared,
+         edits: ListEdits? = nil) {
         self.catalog = catalog
+        self.edits = edits
         self.history = history
         self.torrents = torrents
     }
@@ -251,24 +255,74 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
         }
     }
 
-    /// Watched episodes move the AniList entry forward (never back, unless marked unwatched).
     func setPlayed(_ played: Bool, itemId: String) async throws {
+        try await setPlayed(played, itemId: itemId, waitingSince: nil)
+    }
+
+    /// Watched episodes move the AniList entry forward (never back, unless marked unwatched).
+    /// - Parameter waitingSince: When it was marked, if it couldn't be sent then. A list change made
+    ///   since wins over a waiting "unwatched".
+    func setPlayed(_ played: Bool, itemId: String, waitingSince: Date?) async throws {
         guard let parsed = AnimeID(itemId) else { return }
-        let media = try await catalog.media(parsed.mediaId, maxAge: 60)
-        switch parsed {
-        case .episode(_, let episode):
-            history.setPlayed(played, itemId)
-            if played { Task { @MainActor in ReleaseWatcher.shared.watched(itemId) } }
-            guard !isGuest else { return }
-            let change = played ? ListProgress.afterWatching(episode: episode, of: media)
-                                : ListProgress.afterUnwatching(episode: episode, of: media)
-            if let change { try await catalog.save(change, mediaId: media.id, by: played ? .watching : .user) }
-        case .media:
-            if media.isMovie { history.setPlayed(played, AnimeID.episode(media.id, 1).string) }
-            guard !isGuest else { return }
-            let change = played ? ListProgress.afterWatchingAll(of: media) : ListProgress.afterUnwatchingAll(of: media)
-            if let change { try await catalog.save(change, mediaId: media.id, by: played ? .watching : .user) }
+        // The film's own mark is kept under its one episode.
+        var historyId: String? = itemId
+        if case .media = parsed {
+            let isMovie = await knownMedia(parsed.mediaId)?.isMovie ?? false
+            historyId = isMovie ? AnimeID.episode(parsed.mediaId, 1).string : nil
         }
+        if played {
+            if let historyId { history.setPlayed(true, historyId) }
+            if parsed.episode != nil { Task { @MainActor in ReleaseWatcher.shared.watched(itemId) } }
+        }
+        guard !isGuest else {
+            if !played, let historyId { history.setPlayed(false, historyId) }
+            return
+        }
+        let edits = await listEdits()
+        let mark = await edits.mark(itemId)
+        let language = language
+        do {
+            let edit = try await catalog.edit(parsed.mediaId, by: played ? .watching : .user) { media in
+                let change: AniListClient.EntryChange?
+                if played {
+                    change = parsed.episode.map { ListProgress.afterWatching(episode: $0, of: media) }
+                        ?? ListProgress.afterWatchingAll(of: media)
+                } else {
+                    try Self.checkUnwatching(parsed.episode, of: media, title: media.title.display(language),
+                                             mark: mark, waitingSince: waitingSince)
+                    change = parsed.episode.map { ListProgress.afterUnwatching(episode: $0, of: media) }
+                        ?? ListProgress.afterUnwatchingAll(of: media)
+                }
+                return change.map { .change($0) } ?? .nothing
+            }
+            if !played, let historyId { history.setPlayed(false, historyId) }
+            if let mark, let edit { await edits.marked(itemId, mark, edit) }
+        } catch let refusal as ListChangeRefused {
+            if mark != nil, case .changedElsewhere = refusal { await edits.refused(itemId) }
+            throw refusal
+        } catch {
+            // It waits to be sent; this Mac's own record needn't.
+            if !played, let historyId { history.setPlayed(false, historyId) }
+            throw error
+        }
+    }
+
+    /// Refuses an "unwatched" that would do something else than the user agreed to.
+    private static func checkUnwatching(_ episode: Int?, of media: ALMedia, title: String,
+                                        mark: ListEdits.Mark?, waitingSince: Date?) throws {
+        if let waitingSince, let changed = media.mediaListEntry?.updatedAt,
+           TimeInterval(changed) > waitingSince.timeIntervalSince1970 + 2 {
+            throw ListChangeRefused.superseded
+        }
+        if let mark, let warning = ListProgress.unwatchWarning(episode: episode, of: media, title: title),
+           warning != mark.warning {
+            throw ListChangeRefused.changedElsewhere
+        }
+    }
+
+    private func listEdits() async -> ListEdits {
+        if let edits { return edits }
+        return await MainActor.run { ListEdits.shared }
     }
 
     func setFavorite(_ favorite: Bool, itemId: String) async throws {

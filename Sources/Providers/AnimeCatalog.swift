@@ -49,6 +49,8 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     private let memory = OSAllocatedUnfairLock(initialState: [String: (value: any Sendable, fetched: Date)]())
     /// Requests on their way, by key, so a second caller waits for the first one's answer.
     private let inFlight = OSAllocatedUnfairLock(initialState: [String: Task<any Sendable, any Error>]())
+    /// The last edit of the list, which the next one waits for.
+    private let editing = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let viewerState = OSAllocatedUnfairLock<ALViewer?>(initialState: nil)
     /// Writes one at a time, so the last change to a file is the one that stays.
     private let writer = DispatchQueue(label: "AnimeCatalog.writer", qos: .utility)
@@ -136,9 +138,11 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         do {
             return try await shared(key) {
                 try await self.client.media(id: id)
-            } received: { fresh in
-                self.remember([fresh], full: true, fetched: self.now())
-                self.keep(key, fresh)
+            } received: { fresh, asked in
+                self.remember([fresh], full: true, fetched: asked)
+                let page = self.current(fresh, asked: asked)
+                self.store(key, page, fetched: asked)
+                return page
             }
         } catch {
             if !(error is CancellationError), let page = knownPage(id) ?? keptPage(id) { return page.media }
@@ -188,7 +192,10 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         let result = try await query(searchKey(search, page: page, perPage: perPage), maxAge: maxAge, policy: policy) {
             let result = try await self.client.page(search, page: page, perPage: perPage)
             return Page(media: result.media, hasNextPage: result.hasNextPage)
-        } received: { self.remember($0.media, full: false, fetched: self.now()) }
+        } received: { page, asked in
+            self.remember(page.media, full: false, fetched: asked)
+            return Page(media: page.media.map { self.current($0, asked: asked) }, hasNextPage: page.hasNextPage)
+        }
         return (result.media, result.hasNextPage)
     }
 
@@ -212,7 +219,10 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
                 out[status.rawValue, default: []] += group.entries.map(\.media)
             }
             return out
-        } received: { self.remember($0.values.flatMap { $0 }, full: false, fetched: self.now()) }
+        } received: { lists, asked in
+            self.remember(lists.values.flatMap { $0 }, full: false, fetched: asked)
+            return self.withNewerChanges(lists, asked: asked)
+        }
         return stored.compactMapKeys(ALListStatus.init(rawValue:))
     }
 
@@ -227,7 +237,14 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         let maxAge = to < now() ? BocchiConstants.Cache.pastSchedule : BocchiConstants.Cache.schedule
         return try await query(key, maxAge: maxAge, policy: policy) {
             try await self.client.schedule(from: from, to: to)
-        } received: { self.remember($0.map(\.media), full: false, fetched: self.now()) }
+        } received: { entries, asked in
+            self.remember(entries.map(\.media), full: false, fetched: asked)
+            return entries.map { entry in
+                var entry = entry
+                entry.media = self.current(entry.media, asked: asked)
+                return entry
+            }
+        }
     }
 
     // MARK: - Changes
@@ -235,29 +252,76 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// Who asked for a list change: the user, or watching.
     enum ChangeSource { case user, watching }
 
-    /// Saves a list change and updates every copy of the entry. Every change goes through here, and
-    /// one that takes something away (`ListProgress.takesAway`) is refused unless the user made it.
-    @discardableResult
-    func save(_ change: AniListClient.EntryChange, mediaId: Int, by source: ChangeSource) async throws -> ALListEntry {
-        if source == .watching, ListProgress.takesAway(change, from: cached(mediaId)?.mediaListEntry) {
-            Log.network.error("Refused a list change that would lower what AniList has")
-            throw ListChangeRefused()
-        }
-        let entry = try await client.saveEntry(mediaId: mediaId, change)
-        update(mediaId) { $0.mediaListEntry = entry }
-        return entry
+    /// What an edit does to the entry, once it is known.
+    enum ListAction { case change(AniListClient.EntryChange), remove, nothing }
+
+    /// What AniList had right before an edit, and has after it.
+    struct ListEdit: Equatable, Sendable {
+        var before: ALListEntry?
+        var after: ALListEntry?
     }
 
-    func removeFromList(mediaId: Int) async throws {
-        guard let entryId = cached(mediaId)?.mediaListEntry?.id else { return }
-        try await client.deleteEntry(entryId: entryId)
-        update(mediaId) { $0.mediaListEntry = nil }
+    /// The one way to change the user's list. Asks AniList for the entry as it is now, lets `decide`
+    /// say what to do with it, and does that; edits run one at a time. Kept copies can be hours old,
+    /// so an edit worked out from one could undo what was watched somewhere else since. Nothing is
+    /// sent when AniList can't say what it has.
+    /// - Returns: nil when nothing had to change.
+    @discardableResult
+    func edit(_ mediaId: Int, by source: ChangeSource,
+              _ decide: @escaping @Sendable (ALMedia) throws -> ListAction) async throws -> ListEdit? {
+        guard let account = viewer?.id else { throw ListChangeRefused.notSignedIn }
+        let edit = editing.withLock { last in
+            let previous = last
+            let edit = Task {
+                await previous?.value
+                return try await self.runEdit(mediaId, account: account, by: source, decide)
+            }
+            last = Task { _ = try? await edit.value }
+            return edit
+        }
+        return try await edit.value
+    }
+
+    private func runEdit(_ mediaId: Int, account: Int, by source: ChangeSource,
+                         _ decide: @Sendable (ALMedia) throws -> ListAction) async throws -> ListEdit? {
+        guard viewer?.id == account else { throw ListChangeRefused.accountChanged }
+        // Asked on its own: a request already on its way may be from before the last edit.
+        let asked = now()
+        let media = try await client.media(id: mediaId)
+        guard viewer?.id == account else { throw ListChangeRefused.accountChanged }
+        remember([media], full: true, fetched: asked)
+        store(mediaKey(mediaId), media, fetched: asked)
+        do {
+            switch try decide(media) {
+            case .change(let change):
+                if source == .watching, ListProgress.takesAway(change, from: media.mediaListEntry) {
+                    Log.network.error("Refused a list change that would lower what AniList has")
+                    throw ListChangeRefused.takesAway
+                }
+                let entry = try await client.saveEntry(mediaId: mediaId, change)
+                if viewer?.id == account { update(mediaId) { $0.mediaListEntry = entry } }
+                return ListEdit(before: media.mediaListEntry, after: entry)
+            case .remove:
+                if let entry = media.mediaListEntry { try await client.deleteEntry(entryId: entry.id) }
+                if viewer?.id == account { update(mediaId) { $0.mediaListEntry = nil } }
+                return media.mediaListEntry.map { ListEdit(before: $0, after: nil) }
+            case .nothing:
+                update(mediaId) { $0.mediaListEntry = media.mediaListEntry }
+                return nil
+            }
+        } catch {
+            // Nothing was changed, but the pages can show what AniList has.
+            if viewer?.id == account { update(mediaId) { $0.mediaListEntry = media.mediaListEntry } }
+            throw error
+        }
     }
 
     func setFavourite(_ favourite: Bool, mediaId: Int) async throws {
+        let account = viewer?.id
         let current = cached(mediaId)?.isFavourite ?? false
         guard current != favourite else { return }
         try await client.toggleFavourite(mediaId: mediaId)
+        guard viewer?.id == account else { return }
         update(mediaId) { $0.isFavourite = favourite }
     }
 
@@ -341,14 +405,15 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// asking), kept with `received` run on it; else, when AniList fails, the kept one however old.
     private func query<T: Codable & Sendable>(_ key: String, maxAge: TimeInterval, policy: CachePolicy,
                                               fetch: @escaping @Sendable () async throws -> T,
-                                              received: @escaping @Sendable (T) -> Void) async throws -> T {
+                                              received: @escaping @Sendable (T, Date) -> T) async throws -> T {
         if policy == .fresh, let hit = kept(key, as: T.self), now().timeIntervalSince(hit.fetched) < maxAge {
             return hit.value
         }
         do {
-            return try await shared(key, fetch) { value in
-                received(value)
-                self.keep(key, value)
+            return try await shared(key, fetch) { value, asked in
+                let value = received(value, asked)
+                self.store(key, value, fetched: asked)
+                return value
             }
         } catch {
             if !(error is CancellationError), let hit = kept(key, as: T.self) { return hit.value }
@@ -357,19 +422,20 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     }
 
     /// Runs `work` once for everyone asking for `key` while it runs. It runs on its own, so a page
-    /// that goes away doesn't cancel what another page is waiting for. `received` keeps the answer;
-    /// one that comes after the account changed is for the other account, and is dropped.
+    /// that goes away doesn't cancel what another page is waiting for. `received` keeps the answer,
+    /// dated by when it was asked for: a change made while it was on its way is newer. One that
+    /// comes after the account changed is for the other account, and is dropped.
     private func shared<T: Sendable>(_ key: String, _ work: @escaping @Sendable () async throws -> T,
-                                     received: @escaping @Sendable (T) -> Void) async throws -> T {
+                                     received: @escaping @Sendable (T, Date) -> T) async throws -> T {
         let account = viewer?.id
         let task = inFlight.withLock { tasks -> Task<any Sendable, any Error> in
             if let running = tasks[key] { return running }
             let task = Task<any Sendable, any Error>(priority: .userInitiated) {
                 defer { self.inFlight.withLock { _ = $0.removeValue(forKey: key) } }
+                let asked = self.now()
                 let value = try await work()
                 guard self.viewer?.id == account else { throw CancellationError() }
-                received(value)
-                return value
+                return received(value, asked)
             }
             tasks[key] = task
             return task
@@ -409,6 +475,27 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         writer.async {
             if let data = try? JSONEncoder().encode(envelope) { try? data.write(to: url, options: .atomic) }
         }
+    }
+
+    /// `media` from an answer asked for at `asked`, with the list state known since, if any is newer.
+    private func current(_ media: ALMedia, asked: Date) -> ALMedia {
+        guard let newer = known.withLock({ $0[media.id] }), newer.listFetched > asked else { return media }
+        var media = media
+        media.mediaListEntry = newer.media.mediaListEntry
+        media.isFavourite = newer.media.isFavourite ?? media.isFavourite
+        return media
+    }
+
+    /// The lists asked for at `asked`, with the entries changed since where they belong now.
+    private func withNewerChanges(_ lists: [String: [ALMedia]], asked: Date) -> [String: [ALMedia]] {
+        let newer = known.withLock { $0.values.filter { $0.listFetched > asked }.map(\.media) }
+        guard !newer.isEmpty else { return lists }
+        let ids = Set(newer.map(\.id))
+        var lists = lists.mapValues { $0.filter { !ids.contains($0.id) } }
+        for media in newer {
+            if let status = media.mediaListEntry?.status { lists[status.rawValue, default: []].insert(media, at: 0) }
+        }
+        return lists
     }
 
     private func remember(_ media: [ALMedia], full: Bool, fetched: Date) {
@@ -452,8 +539,24 @@ nonisolated extension Dictionary {
     }
 }
 
-/// A change that would have taken progress away without the user asking. Not worth sending again.
-nonisolated struct ListChangeRefused: LocalizedError, ServerRefusing {
+/// A list change that was not made. Not worth sending again.
+nonisolated enum ListChangeRefused: LocalizedError, ServerRefusing {
+    /// It would have lowered the entry without the user asking.
+    case takesAway
+    /// AniList has something else than the user was shown.
+    case changedElsewhere
+    /// It waited to be sent, and the entry was changed since.
+    case superseded
+    case accountChanged, notSignedIn
+
     var isRefusal: Bool { true }
-    var errorDescription: String? { "The change would have lowered your progress on AniList." }
+    var errorDescription: String? {
+        switch self {
+        case .takesAway: "The change would have lowered your progress on AniList."
+        case .changedElsewhere: "This anime's list entry has changed on AniList since."
+        case .superseded: "The list entry was changed after this change was made."
+        case .accountChanged: "The change was made with another AniList account."
+        case .notSignedIn: "You aren't signed in to AniList."
+        }
+    }
 }

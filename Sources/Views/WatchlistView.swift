@@ -39,6 +39,8 @@ struct WatchlistView: View {
                 .takesFindFocus($isFilterFocused)
                 .toolbar { if !isCovered { toolbar(years: WatchlistFilters.years(in: all)) } }
                 .onChange(of: status) { filters = WatchlistFilters() }
+                // AniList is only asked when the kept lists are too old.
+                .task(id: status) { await watchlist.load(refreshToken: BocchiNavigation.shared.refreshToken) }
         }
     }
 

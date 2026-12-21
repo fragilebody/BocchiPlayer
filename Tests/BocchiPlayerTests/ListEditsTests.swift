@@ -9,6 +9,7 @@
 import Foundation
 import KitaCore
 import Testing
+import os
 @testable import BocchiPlayer
 
 private let completedOn = ALFuzzyDate(year: 2022, month: 12, day: 24)
@@ -96,94 +97,316 @@ private func media(_ status: ALListStatus?, progress: Int = 0) -> ALMedia {
         #expect(!ListProgress.takesAway(Change(progress: 4), from: nil))
     }
 
-    @Test func undoSendsEmptyDatesAsEmpty() throws {
-        let change = AniListClient.EntryChange.restoring(ALListEntry(id: 9, status: .current, progress: 3))
-        #expect(change.completedAt == ALFuzzyDate() && change.score == 0 && change.repeatCount == 0)
+    @Test func undoSendsOnlyWhatDiffersAndEmptyDatesAsEmpty() throws {
+        let before = ALListEntry(id: 9, status: .current, progress: 3, score: 7)
+        let after = ALListEntry(id: 9, status: .completed, progress: 12, score: 7, completedAt: completedOn)
+        let change = AniListClient.EntryChange.turning(after, into: before)
+        #expect(change == AniListClient.EntryChange(status: .current, progress: 3, completedAt: ALFuzzyDate()))
         let sent = try JSONEncoder.sorted.encode(GQLValue.date(change.completedAt))
         #expect(String(decoding: sent, as: UTF8.self) == #"{"day":null,"month":null,"year":null}"#)
+        #expect(AniListClient.EntryChange.turning(before, into: before).isEmpty)
     }
+}
+
+/// AniList with one anime (id 7, 12 episodes): it keeps the entry and changes it as it is told.
+private final class FakeEntry: Sendable {
+    private let entry: OSAllocatedUnfairLock<ALListEntry?>
+    private let log = OSAllocatedUnfairLock(initialState: [String]())
+    init(_ entry: ALListEntry?) { self.entry = OSAllocatedUnfairLock(initialState: entry) }
+
+    var now: ALListEntry? { entry.withLock { $0 } }
+    /// "save" and "delete", in order.
+    var changes: [String] { log.withLock { $0 } }
+    /// Changed on the site, or on another device.
+    func set(_ change: @Sendable (inout ALListEntry?) -> Void) { entry.withLock { change(&$0) } }
+
+    func serve() { StubAniList.reset { self.answer($0) } }
+
+    private var json: String {
+        now.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) } ?? "null"
+    }
+    private var media: String { #"{"id":7,"title":{"romaji":"Kessoku"},"status":"FINISHED","episodes":12,"mediaListEntry":\#(json)}"# }
+
+    private func answer(_ body: String) -> String {
+        let request = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
+        let query = request?["query"] as? String ?? "", sent = request?["variables"] as? [String: Any] ?? [:]
+        if query.contains("DeleteMediaListEntry") {
+            log.withLock { $0.append("delete") }
+            entry.withLock { $0 = nil }
+            return #"{"data":{"DeleteMediaListEntry":{"deleted":true}}}"#
+        }
+        if query.contains("SaveMediaListEntry") {
+            log.withLock { $0.append("save") }
+            var new = now ?? ALListEntry(id: 70)
+            if let status = sent["status"] as? String { new.status = ALListStatus(rawValue: status) }
+            if let progress = sent["progress"] as? Int { new.progress = progress }
+            if let count = sent["repeat"] as? Int { new.repeat = count }
+            if let score = sent["score"] as? Double { new.score = score }
+            func date(_ value: Any?) -> ALFuzzyDate? {
+                (value as? [String: Any]).map { ALFuzzyDate(year: $0["year"] as? Int, month: $0["month"] as? Int, day: $0["day"] as? Int) }
+            }
+            if let started = date(sent["startedAt"]) { new.startedAt = started }
+            if let completed = date(sent["completedAt"]) { new.completedAt = completed }
+            let saved = new
+            entry.withLock { $0 = saved }
+            return #"{"data":{"SaveMediaListEntry":\#(json)}}"#
+        }
+        if query.contains("MediaListCollection") {
+            let status = now?.status?.rawValue ?? "CURRENT"
+            return #"{"data":{"MediaListCollection":{"lists":[{"status":"\#(status)","entries":[{"media":\#(media)}]}]}}}"#
+        }
+        return #"{"data":{"Media":\#(media)}}"#
+    }
+}
+
+/// What a page and the menus use, on one catalog.
+@MainActor private struct Setup {
+    let anilist: FakeEntry
+    let catalog = makeCatalog(clock: TestClock())
+    let history = WatchHistory(url: nil)
+    let undo = UndoManager()
+    let edits: ListEdits
+    let server: AnimeServer
+
+    init(_ entry: ALListEntry?) {
+        anilist = FakeEntry(entry)
+        anilist.serve()
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        undo.groupsByEvent = false
+        let undo = undo
+        edits = ListEdits(catalog: catalog, history: history, undoManager: { undo })
+        server = AnimeServer(catalog: catalog, history: history, edits: edits)
+        server.restore(session: ServerSession(kind: .anilist, serverURL: BocchiConstants.AniList.site,
+                                              userId: "5", userName: "kita"), token: "t")
+    }
+
+    /// One change by the user, which is one step to undo.
+    func step(_ body: () async throws -> Void) async rethrows {
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping() }
+        try await body()
+    }
+
+    func undoLast() async {
+        undo.undo()
+        await edits.lastRestore?.value
+    }
+
+    /// Marks an episode the way the page does; the question, if there is one, is confirmed.
+    /// - Returns: The question.
+    @discardableResult
+    func mark(_ episode: Int, played: Bool) async throws -> String? {
+        let item = MediaItem(id: "al:7:\(episode)", title: "", kind: .episode, episodeNumber: episode)
+        let hooks = edits.markingHooks
+        let question = hooks.warning(item, played)
+        let done = hooks.willMark(item, played)
+        defer { done?() }
+        try await server.setPlayed(played, itemId: item.id)
+        return question
+    }
+}
+
+private func watching(_ progress: Int, score: Double = 0) -> ALListEntry {
+    ALListEntry(id: 70, status: .current, progress: progress, repeat: 0, score: score,
+                startedAt: ALFuzzyDate(year: 2022, month: 10, day: 9))
 }
 
 /// Shares `StubAniList` with the catalog's tests, so it runs inside their serialized suite.
 extension CatalogCacheTests {
-    private static func entryJSON(_ status: String, _ progress: Int, done: Bool) -> String {
-        let date = done ? #"{"year":2022,"month":12,"day":24}"# : #"{"year":null,"month":null,"day":null}"#
-        return #"{"id":70,"status":"\#(status)","progress":\#(progress),"repeat":0,"score":10,"completedAt":\#(date)}"#
-    }
-
-    /// Answers like AniList with one entry: a save sets what was sent, a lookup gives it back.
-    private static func serve(_ entry: @escaping @Sendable (String) -> String) {
-        StubAniList.reset { query in
-            if query.contains("SaveMediaListEntry") { return #"{"data":{"SaveMediaListEntry":\#(entry(query))}}"# }
-            return #"{"data":{"Media":{"id":7,"title":{"romaji":"Kessoku"},"episodes":12,"mediaListEntry":\#(entry(query))}}}"#
-        }
-    }
-
     @MainActor @Test func undoPutsTheEntryAndResumePointBack() async throws {
-        let completed = Self.entryJSON("COMPLETED", 12, done: true), lowered = Self.entryJSON("CURRENT", 4, done: false)
-        Self.serve { _ in completed }
-        let catalog = makeCatalog(clock: TestClock())
-        _ = try await catalog.media(7)
-        let history = WatchHistory(url: nil)
-        history.record("al:7:5", position: 300, duration: 1400)
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        let edits = ListEdits(catalog: catalog, history: history, undoManager: { undo })
+        var completed = watching(12, score: 10)
+        completed.status = .completed
+        completed.completedAt = completedOn
+        let setup = Setup(completed)
+        _ = try await setup.catalog.media(7)
+        setup.history.record("al:7:5", position: 300, duration: 1400)
 
-        Self.serve { _ in lowered }
-        undo.beginUndoGrouping()
-        try await edits.perform("Mark as Unwatched", mediaId: 7) {
-            history.setPlayed(false, "al:7:5")
-            try await catalog.save(AniListClient.EntryChange(status: .current, progress: 4), mediaId: 7, by: .user)
-        }
-        undo.endUndoGrouping()
-        #expect(catalog.cached(7)?.mediaListEntry?.progress == 4)
-        #expect(undo.canUndo && undo.undoActionName == "Mark as Unwatched")
+        var question: String?
+        try await setup.step { question = try await setup.mark(5, played: false) }
+        #expect(question != nil)
+        #expect(setup.anilist.now?.status == .current && setup.anilist.now?.progress == 4)
+        #expect(setup.history.entry("al:7:5")?.positionSeconds == 0)
+        #expect(setup.undo.undoActionName == "Mark as Unwatched")
 
-        // AniList still has the lowered entry when asked, and answers the save with what was sent.
-        Self.serve { $0.contains("SaveMediaListEntry") && $0.contains("COMPLETED") && $0.contains("2022") ? completed : lowered }
-        undo.undo()
-        await edits.lastRestore?.value
-        let entry = catalog.cached(7)?.mediaListEntry
-        #expect(entry?.status == .completed && entry?.progress == 12 && entry?.completedAt?.year == 2022)
-        #expect(history.entry("al:7:5")?.positionSeconds == 300)
-        #expect(undo.canRedo)
+        await setup.undoLast()
+        #expect(setup.anilist.now == completed)
+        #expect(setup.catalog.cached(7)?.mediaListEntry == completed)
+        #expect(setup.history.entry("al:7:5")?.positionSeconds == 300)
+
+        setup.undo.redo()
+        await setup.edits.lastRestore?.value
+        #expect(setup.anilist.now?.status == .current && setup.anilist.now?.progress == 4)
     }
 
-    @MainActor @Test func undoLeavesAnEntryThatChangedSince() async throws {
-        let first = Self.entryJSON("CURRENT", 6, done: false), second = Self.entryJSON("CURRENT", 2, done: false)
-        Self.serve { _ in first }
-        let catalog = makeCatalog(clock: TestClock())
-        _ = try await catalog.media(7)
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        let edits = ListEdits(catalog: catalog, history: WatchHistory(url: nil), undoManager: { undo })
-        Self.serve { _ in second }
-        undo.beginUndoGrouping()
-        try await edits.perform("Mark as Unwatched", mediaId: 7) {
-            try await catalog.save(AniListClient.EntryChange(progress: 2), mediaId: 7, by: .user)
-        }
-        undo.endUndoGrouping()
+    /// Watched on another device since the page was kept: undoing the rating leaves that alone.
+    @MainActor @Test func undoingARatingKeepsProgressMadeElsewhere() async throws {
+        let setup = Setup(watching(5))
+        _ = try await setup.catalog.media(7)
+        setup.anilist.set { $0?.progress = 10 }
 
-        let onSite = Self.entryJSON("CURRENT", 9, done: false)
-        Self.serve { _ in onSite }
-        let asked = StubAniList.count
-        undo.undo()
-        await edits.lastRestore?.value
-        #expect(StubAniList.count == asked + 1)   // looked, and saved nothing
-        #expect(catalog.cached(7)?.mediaListEntry?.progress == 9)
+        try await setup.step { try await setup.edits.perform("Rating Change", mediaId: 7) { _ in .init(score: 8) } }
+        #expect(setup.anilist.now?.score == 8 && setup.anilist.now?.progress == 10)
+        // And watched on after rating, too.
+        setup.anilist.set { $0?.progress = 11 }
+        await setup.undoLast()
+        #expect(setup.anilist.now?.score == 0 && setup.anilist.now?.progress == 11)
+    }
+
+    @MainActor @Test func aMarkThatChangesNothingCannotBeUndone() async throws {
+        let setup = Setup(watching(5))
+        _ = try await setup.catalog.media(7)
+        setup.anilist.set { $0?.progress = 10 }
+        try await setup.step { try await setup.mark(6, played: true) }
+        #expect(setup.anilist.changes.isEmpty)
+        #expect(setup.undo.undoActionName.isEmpty)
+        #expect(setup.catalog.cached(7)?.mediaListEntry?.progress == 10)
+    }
+
+    /// An anime nothing is known about yet isn't one that is on no list: undoing must not delete it.
+    @MainActor @Test func undoNeverDeletesAnEntryThatWasThere() async throws {
+        let setup = Setup(watching(5, score: 9))
+        #expect(setup.catalog.cached(7) == nil)
+        try await setup.step { try await setup.mark(6, played: true) }
+        #expect(setup.anilist.now?.progress == 6)
+        await setup.undoLast()
+        #expect(setup.anilist.now == watching(5, score: 9))
+        #expect(setup.anilist.changes == ["save", "save"])
+    }
+
+    @MainActor @Test func undoTakesOffWhatTheChangePutOnTheList() async throws {
+        let setup = Setup(nil)
+        try await setup.step {
+            try await setup.edits.perform("Status Change", mediaId: 7) { ListProgress.afterPicking(.planning, for: $0) }
+        }
+        #expect(setup.anilist.now?.status == .planning)
+        await setup.undoLast()
+        #expect(setup.anilist.now == nil)
+    }
+
+    /// Two changes made and undone without waiting: each undoes its own.
+    @MainActor @Test func overlappingChangesUndoOneByOne() async throws {
+        let setup = Setup(watching(5))
+        _ = try await setup.catalog.media(7)
+        StubAniList.state.withLock { $0.delay = 0.03 }
+        let edits = setup.edits
+        async let first: Void = edits.perform("Status Change", mediaId: 7) { ListProgress.afterPicking(.completed, for: $0) }
+        async let second: Void = edits.perform("Rating Change", mediaId: 7) { _ in .init(score: 8) }
+        // Both register in this one group; the second's step then only holds the rating.
+        setup.undo.beginUndoGrouping()
+        _ = try await (first, second)
+        setup.undo.endUndoGrouping()
+        #expect(setup.anilist.now?.status == .completed && setup.anilist.now?.score == 8)
+
+        await setup.undoLast()   // both, one after the other
+        #expect(setup.anilist.now?.status == .current && setup.anilist.now?.progress == 5 && setup.anilist.now?.score == 0)
+        #expect(AppState.shared.errorMessage == nil)
+    }
+
+    @MainActor @Test func undoLeavesAValueThatChangedSince() async throws {
+        let setup = Setup(watching(6))
+        _ = try await setup.catalog.media(7)
+        try await setup.step { try await setup.mark(3, played: false) }
+        #expect(setup.anilist.now?.progress == 2)
+        setup.anilist.set { $0?.progress = 9 }
+        await setup.undoLast()
+        #expect(setup.anilist.now?.progress == 9)
+        #expect(AppState.shared.errorMessage != nil)
         AppState.shared.errorMessage = nil
     }
 
-    @Test func watchingCannotLowerAnEntry() async throws {
-        let completed = Self.entryJSON("COMPLETED", 12, done: true)
-        Self.serve { _ in completed }
-        let catalog = makeCatalog(clock: TestClock())
-        _ = try await catalog.media(7)
-        let asked = StubAniList.count
-        await #expect(throws: ListChangeRefused.self) {
-            try await catalog.save(AniListClient.EntryChange(status: .current, progress: 1), mediaId: 7, by: .watching)
+    @MainActor @Test func anUndoThatCannotReachAniListStays() async throws {
+        let setup = Setup(watching(6))
+        _ = try await setup.catalog.media(7)
+        try await setup.step { try await setup.mark(6, played: false) }
+        StubAniList.state.withLock { $0.status = 400; $0.body = { _ in "" } }
+        // The step comes back in a group of its own.
+        setup.undo.groupsByEvent = true
+        await setup.undoLast()
+        #expect(setup.anilist.now?.progress == 5)
+        #expect(AppState.shared.errorMessage != nil)
+        AppState.shared.errorMessage = nil
+        setup.anilist.serve()
+        #expect(setup.undo.canUndo)
+        await setup.undoLast()
+        #expect(setup.anilist.now?.progress == 6)
+    }
+
+    /// The page showed 5 watched, AniList has 10: unmarking the 5th would undo six, which nobody asked about.
+    @MainActor @Test func unmarkingIsRefusedWhenThePageWasBehind() async throws {
+        let setup = Setup(watching(5))
+        _ = try await setup.catalog.media(7)
+        setup.anilist.set { $0?.progress = 10 }
+        setup.history.setPlayed(true, "al:7:5")
+        await #expect(throws: ListChangeRefused.changedElsewhere) { try await setup.mark(5, played: false) }
+        #expect(setup.anilist.changes.isEmpty)
+        #expect(setup.history.entry("al:7:5")?.isPlayed == true)
+        #expect(setup.catalog.cached(7)?.mediaListEntry?.progress == 10)   // the page shows it now
+        AppState.shared.errorMessage = nil
+
+        // Asked again with what AniList has, it goes through.
+        var question: String?
+        try await setup.step { question = try await setup.mark(5, played: false) }
+        #expect(question != nil)
+        #expect(setup.anilist.now?.progress == 4)
+    }
+
+    /// An "unwatched" that waited to be sent loses to a change made since, and still goes otherwise.
+    @MainActor @Test func aWaitingUnmarkLosesToANewerChange() async throws {
+        var entry = watching(12)
+        entry.updatedAt = 1_000_000
+        let setup = Setup(entry)
+        await #expect(throws: ListChangeRefused.superseded) {
+            try await setup.server.setPlayed(false, itemId: "al:7:5", waitingSince: Date(timeIntervalSince1970: 999_000))
         }
-        #expect(StubAniList.count == asked)
+        #expect(setup.anilist.changes.isEmpty)
+        try await setup.server.setPlayed(false, itemId: "al:7:5", waitingSince: Date(timeIntervalSince1970: 1_001_000))
+        #expect(setup.anilist.now?.progress == 4)
+    }
+
+    @MainActor @Test func watchingCannotLowerAnEntry() async throws {
+        let setup = Setup(watching(3))
+        _ = try await setup.catalog.media(7)
+        setup.anilist.set { $0?.progress = 8 }   // the kept copy says 3
+        await #expect(throws: ListChangeRefused.takesAway) {
+            try await setup.catalog.edit(7, by: .watching) { _ in .change(.init(progress: 4)) }
+        }
+        #expect(setup.anilist.now?.progress == 8)
+        try await setup.server.setPlayed(true, itemId: "al:7:4")
+        #expect(setup.anilist.changes.isEmpty)
+    }
+
+    /// Lists asked for before a change and answered after it don't bring the old state back.
+    @MainActor @Test func aLateListAnswerDoesNotUndoAChange() async throws {
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock)
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        let anilist = FakeEntry(watching(5))
+        anilist.serve()
+        StubAniList.state.withLock { $0.delay = 0.5 }
+        let late = Task { try await catalog.lists() }
+        for _ in 0..<200 where StubAniList.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(StubAniList.count == 1)
+        StubAniList.state.withLock { $0.delay = 0 }
+        clock.advance(1)
+        try await catalog.edit(7, by: .user) { _ in .change(.init(status: .completed, progress: 12)) }
+
+        let lists = try await late.value
+        #expect(lists[.current]?.isEmpty != false)
+        #expect(lists[.completed]?.first?.mediaListEntry?.progress == 12)
+        #expect(catalog.cachedLists()?[.completed]?.first?.mediaListEntry?.progress == 12)
+        #expect(catalog.cached(7)?.mediaListEntry?.status == .completed)
+    }
+
+    @MainActor @Test func anEditFromBeforeSwitchingAccountsStaysOutOfTheNewOne() async throws {
+        let anilist = FakeEntry(watching(5))
+        anilist.serve()
+        StubAniList.state.withLock { $0.delay = 0.2 }
+        let catalog = makeCatalog(clock: TestClock())
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        let edit = Task { try await catalog.edit(7, by: .user) { _ in .change(.init(progress: 6)) } }
+        for _ in 0..<200 where StubAniList.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        catalog.viewer = ALViewer(id: 6, name: "ryo")
+        await #expect(throws: ListChangeRefused.accountChanged) { try await edit.value }
+        #expect(anilist.changes.isEmpty && catalog.cached(7) == nil)
     }
 }

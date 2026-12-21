@@ -262,11 +262,26 @@ nonisolated final class AniListClient: Sendable {
         var startedAt: ALFuzzyDate?
         var completedAt: ALFuzzyDate?
 
-        /// Everything `entry` says, also what it leaves empty (Undo).
-        static func restoring(_ entry: ALListEntry) -> EntryChange {
-            EntryChange(status: entry.status, progress: entry.progress ?? 0, repeatCount: entry.repeat ?? 0,
-                        score: entry.score ?? 0, startedAt: entry.startedAt ?? ALFuzzyDate(),
-                        completedAt: entry.completedAt ?? ALFuzzyDate())
+        /// Turns `from` into `to`: only what differs is sent, a value that goes away as empty (Undo).
+        static func turning(_ from: ALListEntry?, into to: ALListEntry) -> EntryChange {
+            func changed<T: Equatable>(_ value: KeyPath<ALListEntry, T?>, empty: T) -> T? {
+                let new = to[keyPath: value] ?? empty
+                return new == from?[keyPath: value] ?? empty ? nil : new
+            }
+            return EntryChange(status: to.status == from?.status ? nil : to.status,
+                               progress: changed(\.progress, empty: 0), repeatCount: changed(\.repeat, empty: 0),
+                               score: changed(\.score, empty: 0), startedAt: changed(\.startedAt, empty: ALFuzzyDate()),
+                               completedAt: changed(\.completedAt, empty: ALFuzzyDate()))
+        }
+
+        var isEmpty: Bool { self == EntryChange() }
+
+        /// Whether `entry` already has every value this would set.
+        func isIn(_ entry: ALListEntry) -> Bool {
+            (status == nil || status == entry.status) && (progress == nil || progress == entry.progress ?? 0)
+                && (repeatCount == nil || repeatCount == entry.repeat ?? 0) && (score == nil || score == entry.score ?? 0)
+                && (startedAt == nil || startedAt == entry.startedAt ?? ALFuzzyDate())
+                && (completedAt == nil || completedAt == entry.completedAt ?? ALFuzzyDate())
         }
     }
 

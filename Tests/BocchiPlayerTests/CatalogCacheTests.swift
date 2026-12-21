@@ -100,7 +100,7 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
                         folder: folder, now: { clock.now })
 }
 
-@Suite(.serialized) struct CatalogCacheTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct CatalogCacheTests {
     @Test func aSearchIsAskedOnceWhileItIsYoung() async throws {
         StubAniList.reset { _ in pageAnswer }
         let clock = TestClock()
@@ -185,18 +185,18 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         StubAniList.reset { query in
             query.contains("SaveMediaListEntry")
                 ? #"{"data":{"SaveMediaListEntry":{"id":70,"status":"COMPLETED","progress":12}}}"#
-                : listsAnswer("CURRENT")
+                : query.contains("MediaListCollection") ? listsAnswer("CURRENT") : mediaAnswer("CURRENT", progress: 1)
         }
         let catalog = makeCatalog(clock: TestClock())
         catalog.viewer = ALViewer(id: 5, name: "kita")
         _ = try await catalog.lists()
-        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7, by: .user)
+        try await catalog.edit(7, by: .user) { _ in .change(AniListClient.EntryChange(status: .completed, progress: 12)) }
         let kept = try #require(catalog.cachedLists())
         #expect(kept[.current]?.isEmpty == true)
         #expect(kept[.completed]?.first?.mediaListEntry?.progress == 12)
         // Still young: no second lists request.
         _ = try await catalog.lists()
-        #expect(StubAniList.count == 2)
+        #expect(StubAniList.count == 3)   // the lists, then the entry and its change
     }
 
     @Test func aPageIsAskedAgainOnceItsEpisodeHasAired() async throws {
@@ -327,7 +327,7 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         _ = try await catalog.media(7)
         clock.advance(60)
         _ = try await catalog.lists()
-        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7, by: .user)
+        try await catalog.edit(7, by: .user) { _ in .change(AniListClient.EntryChange(status: .completed, progress: 12)) }
         try await Task.sleep(for: .milliseconds(300))
         let relaunched = makeCatalog(clock: clock, folder: folder)
         relaunched.viewer = ALViewer(id: 5, name: "kita")
@@ -364,7 +364,7 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         StubAniList.reset { query in
             query.contains("SaveMediaListEntry")
                 ? #"{"data":{"SaveMediaListEntry":{"id":70,"status":"COMPLETED","progress":12}}}"#
-                : listsAnswer("CURRENT")
+                : query.contains("MediaListCollection") ? listsAnswer("CURRENT") : mediaAnswer("CURRENT", progress: 1)
         }
         let catalog = makeCatalog(clock: TestClock())
         catalog.viewer = ALViewer(id: 5, name: "kita")
@@ -375,7 +375,7 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         #expect(model.counts[.current] == 1)
         #expect(!model.isLoading)
 
-        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7, by: .user)
+        try await catalog.edit(7, by: .user) { _ in .change(AniListClient.EntryChange(status: .completed, progress: 12)) }
         model.applyKept()
         #expect(model.counts[.current] == 0)
         #expect(model.counts[.completed] == 1)
