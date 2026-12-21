@@ -10,10 +10,14 @@ import KitaCore
 
 struct WatchlistView: View {
     let status: ALListStatus
-    @ObservedObject private var navigation = BocchiNavigation.shared
     @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.isPageCovered) private var isCovered
+    @Environment(\.titleLanguage) private var titleLanguage
     @State private var auth = AniListAuth()
-    @State private var filter = ""
+    @State private var filters = WatchlistFilters()
+    @State private var isShowingFilters = false
+    /// One order for every list.
+    @AppStorage("watchlistSort") private var sort = WatchlistSort.default
     @FocusState private var isFilterFocused: Bool
     private let watchlist = WatchlistModel.shared
 
@@ -24,31 +28,43 @@ struct WatchlistView: View {
                 .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
                 .navigationTitle("Watchlist")
         } else {
-            list
+            let all = watchlist.lists[status] ?? []
+            let shown = sort.sorted(filters.apply(to: all), language: titleLanguage)
+            page(all: all, shown: shown)
                 .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
                 .navigationTitle(status.label)
-                .navigationSubtitle(subtitle)
-                .searchable(text: $filter, placement: .toolbar, prompt: "Filter")
+                .navigationSubtitle(subtitle(all: all.count, shown: shown.count))
+                .searchable(text: $filters.text, placement: .toolbar, prompt: "Filter by title")
                 .searchFocused($isFilterFocused)
                 .takesFindFocus($isFilterFocused)
-                .onChange(of: status) { filter = "" }
+                .toolbar { if !isCovered { toolbar(years: WatchlistFilters.years(in: all)) } }
+                .onChange(of: status) { filters = WatchlistFilters() }
         }
     }
 
-    private var subtitle: String {
-        guard let count = watchlist.counts[status], count > 0 else { return "" }
-        return "\(count.formatted()) anime"
+    private func subtitle(all: Int, shown: Int) -> String {
+        guard all > 0 else { return "" }
+        return filters.isEmpty ? "\(all.formatted()) anime" : "\(shown.formatted()) of \(all.formatted()) anime"
     }
 
-    private var list: some View {
+    private func page(all: [ALMedia], shown: [ALMedia]) -> some View {
         QuietScrollView {
-            Group {
-                let all = watchlist.lists[status] ?? []
-                let media = Self.filtered(all, by: filter)
-                if !media.isEmpty {
-                    AnimeGrid(media: media)
+            VStack(alignment: .leading, spacing: 20) {
+                let chips = filters.chips
+                if !chips.isEmpty {
+                    FilterChipRow(chips: chips) { filters.remove($0) } onClear: { clearFilters() }
+                }
+                if !shown.isEmpty {
+                    AnimeGrid(media: shown)
                 } else if !all.isEmpty {
-                    ContentUnavailableView.search(text: filter).frame(maxWidth: .infinity, minHeight: 400)
+                    ContentUnavailableView {
+                        Label("No Matches", systemImage: "line.3.horizontal.decrease")
+                    } description: {
+                        Text("No anime in \(status.label) matches these filters.")
+                    } actions: {
+                        Button("Clear Filters") { clearFilters() }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 400)
                 } else if watchlist.isLoading {
                     DelayedLoadingIndicator().controlSize(.large).frame(maxWidth: .infinity, minHeight: 400)
                 } else {
@@ -63,6 +79,33 @@ struct WatchlistView: View {
         .id(status)
     }
 
+    /// The chips' filters and the title typed.
+    private func clearFilters() { filters = WatchlistFilters() }
+
+    @ToolbarContentBuilder
+    private func toolbar(years: [Int]) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { isShowingFilters.toggle() } label: { Label("Filter", systemImage: "line.3.horizontal.decrease") }
+                .help("Filter")
+                .popover(isPresented: $isShowingFilters, arrowEdge: .bottom) {
+                    WatchlistFilterForm(filters: $filters, years: years)
+                }
+            Menu {
+                Picker("Sort By", selection: $sort.key) {
+                    ForEach(WatchlistSort.Key.allCases) { Text($0.label).tag($0) }
+                }
+                Picker("Order", selection: $sort.isAscending) {
+                    Text("Ascending").tag(true)
+                    Text("Descending").tag(false)
+                }
+            } label: {
+                Label("Sort", systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.inline)
+            .help("Sort")
+        }
+    }
+
     private var signInPrompt: some View {
         ContentUnavailableView {
             Label("Sign In to AniList", systemImage: "person.crop.circle.badge.plus")
@@ -71,16 +114,6 @@ struct WatchlistView: View {
         } actions: {
             Button("Sign In…") { Task { await auth.signInReportingErrors() } }
                 .buttonStyle(.borderedProminent)
-        }
-    }
-
-    /// The entries whose title, in any language or any synonym, contains every word typed.
-    static func filtered(_ media: [ALMedia], by text: String) -> [ALMedia] {
-        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return media }
-        return media.filter { m in
-            let titles = ([m.title.romaji, m.title.english, m.title.native] + (m.synonyms ?? [])).compactMap { $0 }
-            return words.allSatisfy { word in titles.contains { $0.localizedStandardContains(word) } }
         }
     }
 }

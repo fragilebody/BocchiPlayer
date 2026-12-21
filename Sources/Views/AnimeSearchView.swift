@@ -10,7 +10,7 @@ import SwiftUI
 import Combine
 import KitaCore
 
-struct SearchFilters: Equatable, Hashable {
+nonisolated struct SearchFilters: Equatable, Hashable {
     var genres: [String] = []
     var season: String?
     var year: Int?
@@ -30,24 +30,18 @@ struct SearchFilters: Equatable, Hashable {
                                             ("SCORE_DESC", "Score"), ("START_DATE_DESC", "Newest"),
                                             ("FAVOURITES_DESC", "Favourites"), ("TITLE_ROMAJI", "Title")]
 
-    /// One filter in use, as shown above the results.
-    struct Chip: Identifiable, Equatable {
-        var id: String
-        var label: String
-    }
-
     /// The filters in use, without the sort order (it has its own menu and always has a value).
-    var chips: [Chip] {
-        var out = genres.map { Chip(id: "genre:\($0)", label: $0) }
-        if let season { out.append(Chip(id: "season", label: AnimeSeason.label(season))) }
-        if let year { out.append(Chip(id: "year", label: String(year))) }
-        if let format { out.append(Chip(id: "format", label: Self.formats.first { $0.0 == format }?.1 ?? format)) }
-        if let status { out.append(Chip(id: "status", label: Self.statuses.first { $0.0 == status }?.1 ?? status)) }
-        if onListOnly { out.append(Chip(id: "onList", label: "On My Lists")) }
+    var chips: [FilterChip] {
+        var out = genres.map { FilterChip(id: "genre:\($0)", label: $0) }
+        if let season { out.append(FilterChip(id: "season", label: AnimeSeason.label(season))) }
+        if let year { out.append(FilterChip(id: "year", label: String(year))) }
+        if let format { out.append(FilterChip(id: "format", label: Self.formats.first { $0.0 == format }?.1 ?? format)) }
+        if let status { out.append(FilterChip(id: "status", label: Self.statuses.first { $0.0 == status }?.1 ?? status)) }
+        if onListOnly { out.append(FilterChip(id: "onList", label: "On My Lists")) }
         return out
     }
 
-    mutating func remove(_ chip: Chip) {
+    mutating func remove(_ chip: FilterChip) {
         switch chip.id {
         case "season": season = nil
         case "year": year = nil
@@ -138,7 +132,11 @@ struct AnimeSearchView: View {
     var body: some View {
         QuietScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if !navigation.searchFilters.chips.isEmpty { chipRow }
+                let chips = navigation.searchFilters.chips
+                if !chips.isEmpty {
+                    FilterChipRow(chips: chips) { navigation.searchFilters.remove($0) }
+                        onClear: { navigation.searchFilters = navigation.searchFilters.cleared }
+                }
                 if model.results.isEmpty, model.isLoading {
                     DelayedLoadingIndicator().controlSize(.large).frame(maxWidth: .infinity, minHeight: 300)
                 } else if model.results.isEmpty, let error = model.error {
@@ -191,26 +189,6 @@ struct AnimeSearchView: View {
             .help("Sort")
         }
     }
-
-    /// The filters in use; a click takes one away.
-    private var chipRow: some View {
-        FlowLayout(spacing: 8) {
-            ForEach(navigation.searchFilters.chips) { chip in
-                Button { navigation.searchFilters.remove(chip) } label: {
-                    HStack(spacing: 4) {
-                        Text(chip.label)
-                        Image(systemName: "xmark").imageScale(.small).foregroundStyle(.secondary)
-                    }
-                }
-                .buttonBorderShape(.capsule)
-                .accessibilityLabel("Remove \(chip.label)")
-                .help("Remove this filter")
-            }
-            Button("Clear All") { navigation.searchFilters = navigation.searchFilters.cleared }
-                .buttonStyle(.link)
-                .padding(.vertical, 3)
-        }
-    }
 }
 
 /// The Filter button's popover.
@@ -239,23 +217,8 @@ private struct SearchFilterForm: View {
                 }
                 if !isGuest { Toggle("On My Lists", isOn: $filters.onListOnly) }
             }
-            Section("Genres") {
-                FlowLayout(spacing: 6) {
-                    ForEach(SearchFilters.allGenres, id: \.self) { genre in
-                        Toggle(genre, isOn: Binding(
-                            get: { filters.genres.contains(genre) },
-                            set: { on in
-                                if on { filters.genres.append(genre) } else { filters.genres.removeAll { $0 == genre } }
-                            }))
-                    }
-                }
-                .toggleStyle(.button)
-                .buttonBorderShape(.capsule)
-            }
+            Section("Genres") { GenreToggles(genres: $filters.genres) }
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 340)
+        .filterFormStyle()
     }
 }
