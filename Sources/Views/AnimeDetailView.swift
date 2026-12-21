@@ -178,7 +178,7 @@ final class AnimePageModel: ObservableObject {
 
     func load(policy: CachePolicy = .fresh) async {
         guard let mediaId else { return }
-        if let fresh = try? await AnimeCatalog.shared.media(mediaId, policy: policy) { media = fresh }
+        if let fresh = try? await AnimeCatalog.shared.media(mediaId, policy: policy), !Task.isCancelled { media = fresh }
     }
 
     func refreshFromCatalog() {

@@ -50,8 +50,8 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
             catalog.viewer = nil
             return
         }
-        catalog.viewer = ALViewer(id: id, name: session.userName)
-        // The avatar and preferences come with the full answer.
+        catalog.restoreViewer(id: id, name: session.userName)
+        // The avatar and preferences may have changed since.
         Task { [catalog] in
             if let viewer = try? await catalog.client.viewer(), viewer.id == id {
                 catalog.viewer = viewer

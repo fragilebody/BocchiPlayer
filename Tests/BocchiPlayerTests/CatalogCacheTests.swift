@@ -73,6 +73,23 @@ private func listsAnswer(_ status: String) -> String {
     #"{"data":{"MediaListCollection":{"lists":[{"status":"\#(status)","entries":[{"media":{"id":7,"title":{"romaji":"Kessoku"},"mediaListEntry":{"id":70,"status":"\#(status)","progress":1}}}]}]}}}"#
 }
 
+/// Anime 7's page, on the given list with `progress`, or on none.
+private func mediaAnswer(_ status: String? = nil, progress: Int = 0) -> String {
+    let entry = status.map { #"{"id":70,"status":"\#($0)","progress":\#(progress)}"# } ?? "null"
+    return #"{"data":{"Media":{"id":7,"title":{"romaji":"Kessoku"},"studios":{"nodes":[{"name":"CloverWorks"}]},"mediaListEntry":\#(entry)}}}"#
+}
+
+private func temporaryFolder() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("catalog-\(UUID().uuidString)")
+}
+
+/// Disk writes are queued: waits until every file is there.
+private func waitForFiles(_ names: String..., in folder: URL) async throws {
+    for _ in 0..<100 where !names.allSatisfy({ FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }) {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
 private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [StubAniList.self]
@@ -193,6 +210,152 @@ private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         clock.advance(700)
         _ = try await catalog.media(9)
         #expect(StubAniList.count == 2)
+    }
+
+    // MARK: - Whose list state, and which answer's
+
+    @Test func aGuestsPageIsNotUsedAfterSigningIn() async throws {
+        StubAniList.reset { _ in mediaAnswer() }
+        let folder = temporaryFolder()
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock, folder: folder)
+        #expect(try await catalog.media(7).mediaListEntry == nil)
+        try await waitForFiles("media-0-7.json", in: folder)
+
+        StubAniList.state.withLock { $0.body = { _ in mediaAnswer("COMPLETED", progress: 12) } }
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        #expect(catalog.cached(7) == nil)
+        #expect(try await catalog.media(7).mediaListEntry?.progress == 12)
+
+        try await waitForFiles("media-5-7.json", in: folder)
+        let relaunched = makeCatalog(clock: clock, folder: folder)
+        relaunched.viewer = ALViewer(id: 5, name: "kita")
+        #expect(relaunched.cached(7)?.mediaListEntry?.status == .completed)
+    }
+
+    @Test func anAnswerFromBeforeSigningInIsDropped() async throws {
+        StubAniList.reset { _ in mediaAnswer() }
+        StubAniList.state.withLock { $0.delay = 0.3 }
+        let folder = temporaryFolder()
+        let catalog = makeCatalog(clock: TestClock(), folder: folder)
+        let late = Task { try await catalog.media(7) }
+        for _ in 0..<100 where StubAniList.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        await #expect(throws: CancellationError.self) { try await late.value }
+        #expect(catalog.cached(7) == nil)
+    }
+
+    @Test func pagesKeptWithoutTheirAccountAreRemoved() throws {
+        let folder = temporaryFolder()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let names = ["media-7.json", "schedule-499375-499543.json", "media-5-7.json", "schedule-5-499375-499543.json", "lists-5.json"]
+        for name in names { try Data("{}".utf8).write(to: folder.appendingPathComponent(name)) }
+        _ = makeCatalog(clock: TestClock(), folder: folder)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == Set(names.suffix(3)))
+    }
+
+    @Test func newerListsUpdateAnOlderPage() async throws {
+        StubAniList.reset { query in
+            query.contains("MediaListCollection") ? listsAnswer("CURRENT") : mediaAnswer("PLANNING")
+        }
+        let folder = temporaryFolder()
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock, folder: folder)
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        _ = try await catalog.media(7)
+        clock.advance(60)
+        _ = try await catalog.lists()
+        let page = try await catalog.media(7)
+        #expect(page.mediaListEntry?.status == .current)
+        #expect(page.studios?.nodes?.first?.name == "CloverWorks")
+
+        // After a relaunch both come from disk, the page still as it was kept.
+        try await waitForFiles("media-5-7.json", "lists-5.json", in: folder)
+        let relaunched = makeCatalog(clock: clock, folder: folder)
+        relaunched.viewer = ALViewer(id: 5, name: "kita")
+        #expect(relaunched.cached(7)?.mediaListEntry?.status == .current)
+        #expect(try await relaunched.media(7).studios?.nodes?.first?.name == "CloverWorks")
+        #expect(StubAniList.count == 2)
+    }
+
+    @Test func olderListsLeaveANewerPageAlone() async throws {
+        StubAniList.reset { query in
+            query.contains("MediaListCollection") ? listsAnswer("CURRENT") : mediaAnswer("COMPLETED", progress: 12)
+        }
+        let folder = temporaryFolder()
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock, folder: folder)
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        _ = try await catalog.lists()
+        clock.advance(60)
+        #expect(try await catalog.media(7).mediaListEntry?.status == .completed)
+
+        try await waitForFiles("media-5-7.json", "lists-5.json", in: folder)
+        let relaunched = makeCatalog(clock: clock, folder: folder)
+        relaunched.viewer = ALViewer(id: 5, name: "kita")
+        #expect(relaunched.cached(7)?.mediaListEntry?.status == .completed)
+    }
+
+    @Test func aPageIsAskedAgainWhenTheListsNoLongerHaveIt() async throws {
+        StubAniList.reset { query in
+            query.contains("MediaListCollection") ? #"{"data":{"MediaListCollection":{"lists":[]}}}"# : mediaAnswer("CURRENT", progress: 3)
+        }
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock)
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        _ = try await catalog.media(7)
+        clock.advance(60)
+        _ = try await catalog.lists()
+        clock.advance(60)
+        StubAniList.state.withLock { $0.body = { _ in mediaAnswer() } }
+        #expect(try await catalog.media(7).mediaListEntry == nil)
+        #expect(StubAniList.count == 3)
+        // Its new page is newer than the lists: not asked again.
+        _ = try await catalog.media(7)
+        #expect(StubAniList.count == 3)
+    }
+
+    @Test func aSavedChangeOutlivesARelaunch() async throws {
+        StubAniList.reset { query in
+            if query.contains("SaveMediaListEntry") { return #"{"data":{"SaveMediaListEntry":{"id":70,"status":"COMPLETED","progress":12}}}"# }
+            return query.contains("MediaListCollection") ? listsAnswer("CURRENT") : mediaAnswer("CURRENT", progress: 1)
+        }
+        let folder = temporaryFolder()
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock, folder: folder)
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        _ = try await catalog.media(7)
+        clock.advance(60)
+        _ = try await catalog.lists()
+        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7)
+        try await Task.sleep(for: .milliseconds(300))
+        let relaunched = makeCatalog(clock: clock, folder: folder)
+        relaunched.viewer = ALViewer(id: 5, name: "kita")
+        #expect(relaunched.cached(7)?.mediaListEntry?.progress == 12)
+        #expect(relaunched.cached(7)?.studios?.nodes?.first?.name == "CloverWorks")
+    }
+
+    @Test func theAccountIsKnownAtLaunchAndForgottenOnSigningOut() async throws {
+        let folder = temporaryFolder()
+        let clock = TestClock()
+        let picture = "https://example.com/kita.png"
+        let catalog = makeCatalog(clock: clock, folder: folder)
+        catalog.viewer = ALViewer(id: 5, name: "kita", avatar: .init(large: picture))
+        // Signing in hands the session to the server, which knows only the id and name.
+        catalog.restoreViewer(id: 5, name: "kita")
+        #expect(catalog.viewer?.avatar?.large == picture)
+        // Clearing the cache isn't signing out.
+        catalog.clearCache()
+        try await waitForFiles("viewer-5.json", in: folder)
+
+        let relaunched = makeCatalog(clock: clock, folder: folder)
+        relaunched.restoreViewer(id: 5, name: "kita")
+        #expect(relaunched.viewer?.avatar?.large == picture)
+
+        relaunched.forgetAccount()
+        #expect(relaunched.viewer == nil)
+        relaunched.restoreViewer(id: 5, name: "kita")
+        #expect(relaunched.viewer?.avatar == nil)
     }
 
     // MARK: - The sidebar's lists (here for the shared AniList stub)

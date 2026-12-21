@@ -8,6 +8,10 @@
 //  asking the same thing at once share one request. Changes the user makes patch the kept copies
 //  instead of throwing them away. Pages and `AnimeServer` all go through here.
 //
+//  Answers carry the user's own list state (status, progress, rating), so each is kept for the
+//  account it was asked as. An entry comes in several answers (its page, the lists, a search): the
+//  newest one says what its list state is.
+//
 
 import Foundation
 import CryptoKit
@@ -19,6 +23,8 @@ extension Notification.Name {
     /// An episode shown on Home came out generic ("Episode 11", the show's banner) and its title or
     /// picture has come in since (`AnimeServer.episodeItems`).
     nonisolated static let episodeDataChanged = Notification.Name("BocchiPlayer.episodeDataChanged")
+    /// The signed-in AniList account, or what is known of it (its picture), changed.
+    nonisolated static let viewerChanged = Notification.Name("BocchiPlayer.viewerChanged")
 }
 
 /// Whether a kept answer may be used.
@@ -36,13 +42,24 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     let aniZip: AniZipClient
     private let folder: URL?
     private let now: @Sendable () -> Date
-    /// Entries by id, with whether they carry the full page's fields and when they were fetched.
-    private let known = OSAllocatedUnfairLock(initialState: [Int: (media: ALMedia, full: Bool, fetched: Date)]())
+    /// Entries by id.
+    private let known = OSAllocatedUnfairLock(initialState: [Int: Known]())
     /// Kept answers by key, decoded, with when they were fetched.
     private let memory = OSAllocatedUnfairLock(initialState: [String: (value: any Sendable, fetched: Date)]())
     /// Requests on their way, by key, so a second caller waits for the first one's answer.
     private let inFlight = OSAllocatedUnfairLock(initialState: [String: Task<any Sendable, any Error>]())
     private let viewerState = OSAllocatedUnfairLock<ALViewer?>(initialState: nil)
+    /// Writes one at a time, so the last change to a file is the one that stays.
+    private let writer = DispatchQueue(label: "AnimeCatalog.writer", qos: .utility)
+
+    private struct Known {
+        var media: ALMedia
+        /// It has the full page's fields.
+        var full: Bool
+        var fetched: Date
+        /// When its list state was fetched or changed; later than `fetched` when that came in a list.
+        var listFetched: Date
+    }
 
     init(client: AniListClient = .shared, aniZip: AniZipClient = .shared, folder: URL? = AnimeCatalog.defaultFolder,
          now: @escaping @Sendable () -> Date = { Date() }) {
@@ -50,7 +67,18 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         self.aniZip = aniZip
         self.folder = folder
         self.now = now
-        if let folder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        if let folder {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Self.removeUnownedFiles(in: folder)
+        }
+    }
+
+    /// Pages and schedules kept before they were filed by account: whose list state they carry isn't known.
+    private static func removeUnownedFiles(in folder: URL) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.wholeMatch(of: /media-\d+\.json|schedule-\d+-\d+\.json/) != nil {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 
     static var defaultFolder: URL? {
@@ -63,8 +91,29 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     var viewer: ALViewer? {
         get { viewerState.withLock { $0 } }
-        set { viewerState.withLock { $0 = newValue } }
+        set {
+            let old = viewerState.withLock { viewer in
+                defer { viewer = newValue }
+                return viewer
+            }
+            guard old != newValue else { return }
+            // What was known carries the other account's list state.
+            if old?.id != newValue?.id { known.withLock { $0.removeAll() } }
+            // Only AniList's full answer: `restore` has just the id and name.
+            if let newValue, newValue.avatar != nil { keep(viewerKey(newValue.id), newValue) }
+            NotificationCenter.default.post(name: .viewerChanged, object: nil)
+        }
     }
+
+    /// Signed in as this account, with what AniList said about it last time (its picture), so
+    /// nothing waits for it to be asked again.
+    func restoreViewer(id: Int, name: String) {
+        guard viewer?.id != id else { return }
+        viewer = kept(viewerKey(id), as: ALViewer.self)?.value ?? ALViewer(id: id, name: name)
+    }
+
+    private func viewerKey(_ id: Int) -> String { "viewer-\(id)" }
+    private func mediaKey(_ id: Int) -> String { "media-\(viewer?.id ?? 0)-\(id)" }
 
     var isSignedIn: Bool { viewer != nil }
 
@@ -72,35 +121,54 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     /// What is known about `id` without asking AniList.
     func cached(_ id: Int) -> ALMedia? {
-        if let hit = known.withLock({ $0[id]?.media }) { return hit }
-        guard let stored = kept("media-\(id)", as: ALMedia.self) else { return nil }
-        remember([stored.value], full: true, fetched: stored.fetched)
-        return stored.value
+        known.withLock({ $0[id]?.media }) ?? keptPage(id)?.media
     }
 
     /// The full entry (relations, schedule, recommendations). Kept for `maxAge`, and no longer once
     /// its next episode has aired.
     func media(_ id: Int, maxAge: TimeInterval = BocchiConstants.Cache.media, policy: CachePolicy = .fresh) async throws -> ALMedia {
-        if policy == .fresh {
-            if let hit = known.withLock({ $0[id] }), hit.full, isFresh(hit.media, fetched: hit.fetched, maxAge: maxAge) {
-                return hit.media
-            }
-            if let stored = kept("media-\(id)", as: ALMedia.self), isFresh(stored.value, fetched: stored.fetched, maxAge: maxAge) {
-                remember([stored.value], full: true, fetched: stored.fetched)
-                return stored.value
-            }
+        if policy == .fresh, let page = knownPage(id) ?? keptPage(id),
+           isFresh(page.media, fetched: page.fetched, maxAge: maxAge), !isGoneFromLists(page) {
+            return page.media
         }
+        let key = mediaKey(id)
         do {
-            return try await shared("media-\(id)") {
-                let fresh = try await self.client.media(id: id)
+            return try await shared(key) {
+                try await self.client.media(id: id)
+            } received: { fresh in
                 self.remember([fresh], full: true, fetched: self.now())
-                self.keep("media-\(id)", fresh)
-                return fresh
+                self.keep(key, fresh)
             }
         } catch {
-            if !(error is CancellationError), let stored = kept("media-\(id)", as: ALMedia.self) { return stored.value }
+            if !(error is CancellationError), let page = knownPage(id) ?? keptPage(id) { return page.media }
             throw error
         }
+    }
+
+    private func knownPage(_ id: Int) -> Known? {
+        known.withLock { $0[id] }.flatMap { $0.full ? $0 : nil }
+    }
+
+    /// The kept page, now known, with the list state of the lists when those are newer.
+    private func keptPage(_ id: Int) -> Known? {
+        guard let stored = kept(mediaKey(id), as: ALMedia.self) else { return nil }
+        if let lists = keptLists(), lists.fetched > stored.fetched,
+           let listed = lists.value.values.lazy.compactMap({ $0.first { $0.id == id } }).first {
+            remember([listed], full: false, fetched: lists.fetched)
+        }
+        remember([stored.value], full: true, fetched: stored.fetched)
+        return knownPage(id)
+    }
+
+    /// Its page says it is on a list, but the lists fetched since don't have it: it was taken off
+    /// somewhere else, or is hidden from the lists. Only its page can say.
+    private func isGoneFromLists(_ page: Known) -> Bool {
+        guard page.media.mediaListEntry != nil, let lists = keptLists(), lists.fetched > page.listFetched else { return false }
+        return !lists.value.values.contains { $0.contains { $0.id == page.media.id } }
+    }
+
+    private func keptLists() -> (value: [String: [ALMedia]], fetched: Date)? {
+        viewer.flatMap { kept("lists-\($0.id)", as: [String: [ALMedia]].self) }
     }
 
     private func isFresh(_ media: ALMedia, fetched: Date, maxAge: TimeInterval) -> Bool {
@@ -149,13 +217,12 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     /// The kept lists, however old, without asking AniList.
     func cachedLists() -> [ALListStatus: [ALMedia]]? {
-        guard let viewer, let stored = kept("lists-\(viewer.id)", as: [String: [ALMedia]].self) else { return nil }
-        return stored.value.compactMapKeys(ALListStatus.init(rawValue:))
+        keptLists()?.value.compactMapKeys(ALListStatus.init(rawValue:))
     }
 
     /// Episodes airing in a span. A week that is over is kept for a day; the current one for an hour.
     func schedule(from: Date, to: Date, policy: CachePolicy = .fresh) async throws -> [ALScheduleEntry] {
-        let key = "schedule-\(Int(from.timeIntervalSince1970) / 3600)-\(Int(to.timeIntervalSince1970) / 3600)"
+        let key = "schedule-\(viewer?.id ?? 0)-\(Int(from.timeIntervalSince1970) / 3600)-\(Int(to.timeIntervalSince1970) / 3600)"
         let maxAge = to < now() ? BocchiConstants.Cache.pastSchedule : BocchiConstants.Cache.schedule
         return try await query(key, maxAge: maxAge, policy: policy) {
             try await self.client.schedule(from: from, to: to)
@@ -187,14 +254,17 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     /// Changes the kept copies of an entry (its page and the lists) and tells the pages.
     func update(_ mediaId: Int, _ change: (inout ALMedia) -> Void) {
+        if let stored = kept(mediaKey(mediaId), as: ALMedia.self) {
+            var page = stored.value
+            change(&page)
+            store(mediaKey(mediaId), page, fetched: stored.fetched)
+        }
         let changed: ALMedia? = known.withLock { known in
             guard var entry = known[mediaId] else { return nil }
             change(&entry.media)
+            entry.listFetched = now()
             known[mediaId] = entry
             return entry.media
-        }
-        if let changed, let stored = kept("media-\(mediaId)", as: ALMedia.self) {
-            store("media-\(mediaId)", changed, fetched: stored.fetched)
         }
         patchLists(mediaId, changed: changed, change)
         NotificationCenter.default.post(name: .animeChanged, object: mediaId)
@@ -237,8 +307,15 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             tasks.values.forEach { $0.cancel() }
             tasks.removeAll()
         }
-        if let folder { try? FileManager.default.removeItem(at: folder) }
-        if let folder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        if let folder {
+            // After the writes on their way, which would put files back.
+            writer.sync {
+                try? FileManager.default.removeItem(at: folder)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+        }
+        // The account isn't something to fetch again: it is still signed in.
+        if let viewer, viewer.avatar != nil { keep(viewerKey(viewer.id), viewer) }
     }
 
     // MARK: - Answers
@@ -260,11 +337,9 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             return hit.value
         }
         do {
-            return try await shared(key) {
-                let value = try await fetch()
+            return try await shared(key, fetch) { value in
                 received(value)
                 self.keep(key, value)
-                return value
             }
         } catch {
             if !(error is CancellationError), let hit = kept(key, as: T.self) { return hit.value }
@@ -273,13 +348,19 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     }
 
     /// Runs `work` once for everyone asking for `key` while it runs. It runs on its own, so a page
-    /// that goes away doesn't cancel what another page is waiting for.
-    private func shared<T: Sendable>(_ key: String, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    /// that goes away doesn't cancel what another page is waiting for. `received` keeps the answer;
+    /// one that comes after the account changed is for the other account, and is dropped.
+    private func shared<T: Sendable>(_ key: String, _ work: @escaping @Sendable () async throws -> T,
+                                     received: @escaping @Sendable (T) -> Void) async throws -> T {
+        let account = viewer?.id
         let task = inFlight.withLock { tasks -> Task<any Sendable, any Error> in
             if let running = tasks[key] { return running }
             let task = Task<any Sendable, any Error>(priority: .userInitiated) {
                 defer { self.inFlight.withLock { _ = $0.removeValue(forKey: key) } }
-                return try await work()
+                let value = try await work()
+                guard self.viewer?.id == account else { throw CancellationError() }
+                received(value)
+                return value
             }
             tasks[key] = task
             return task
@@ -316,7 +397,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         guard let folder else { return }
         let url = folder.appendingPathComponent(key + ".json")
         let envelope = Envelope(fetched: fetched, value: value)
-        DispatchQueue.global(qos: .utility).async {
+        writer.async {
             if let data = try? JSONEncoder().encode(envelope) { try? data.write(to: url, options: .atomic) }
         }
     }
@@ -324,18 +405,23 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     private func remember(_ media: [ALMedia], full: Bool, fetched: Date) {
         known.withLock { known in
             for m in media {
-                if let existing = known[m.id], existing.full, !full {
-                    // A list answer has fewer fields: keep the page's, take the fresher list state.
-                    var merged = existing.media
-                    merged.mediaListEntry = m.mediaListEntry
-                    merged.isFavourite = m.isFavourite ?? merged.isFavourite
-                    merged.nextAiringEpisode = m.nextAiringEpisode
-                    merged.episodes = m.episodes ?? merged.episodes
-                    merged.status = m.status ?? merged.status
-                    known[m.id] = (merged, true, existing.fetched)
-                } else {
-                    known[m.id] = (m, full, fetched)
+                guard let existing = known[m.id] else {
+                    known[m.id] = Known(media: m, full: full, fetched: fetched, listFetched: fetched)
+                    continue
                 }
+                var entry = Known(media: m, full: full, fetched: fetched, listFetched: fetched)
+                if existing.full, !full {
+                    // A list answer has fewer fields: keep the page's, take the fresher ones.
+                    entry = existing
+                    entry.media.nextAiringEpisode = m.nextAiringEpisode
+                    entry.media.episodes = m.episodes ?? existing.media.episodes
+                    entry.media.status = m.status ?? existing.media.status
+                }
+                let newest = fetched >= existing.listFetched ? m : existing.media
+                entry.media.mediaListEntry = newest.mediaListEntry
+                entry.media.isFavourite = newest.isFavourite ?? existing.media.isFavourite
+                entry.listFetched = max(fetched, existing.listFetched)
+                known[m.id] = entry
             }
         }
     }
