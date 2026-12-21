@@ -38,6 +38,10 @@ final class TorrentManager: ObservableObject {
     private var waitingResume: [String: CheckedContinuation<Void, Never>] = [:]
     /// Torrents the user manually resumed after hitting the ratio limit (respected until the limit changes).
     private var ratioLimitBypassed: Set<String> = []
+    /// The torrent playing as a stream: a status line now and then, and when its data stops.
+    private var stallWatch = TorrentStallWatch()
+    private var lastStreamStatus = Date.distantPast
+    static let streamStatusInterval: TimeInterval = 30
 
     init(service: TorrentService = .shared, library: TorrentLibrary = .shared) {
         self.service = service
@@ -131,14 +135,21 @@ final class TorrentManager: ObservableObject {
 
     private func handle(_ event: TorrentEvent) {
         switch event {
+        case .added(let hash):
+            Log.playback.notice("Torrent \(hash, privacy: .public) added: \(self.displayName(hash), privacy: .public)")
+        case .removed(let hash):
+            Log.playback.notice("Torrent \(hash, privacy: .public) removed")
         case .resumeData(let hash, let data):
             if library.entries[hash] != nil, let url = library.resumeDataURL(hash) {
                 try? data.write(to: url, options: .atomic)
             }
             waitingResume.removeValue(forKey: hash)?.resume()
         case .metadataReceived(let hash):
-            service.engine.torrent(infoHash: hash)?.requestResumeData()
+            let handle = service.engine.torrent(infoHash: hash)
+            Log.playback.notice("Torrent \(hash, privacy: .public) metadata: \(self.displayName(hash), privacy: .public), \(handle?.files.count ?? 0) files")
+            handle?.requestResumeData()
         case .finished(let hash):
+            Log.playback.notice("Torrent \(hash, privacy: .public) finished: \(self.displayName(hash), privacy: .public)")
             service.engine.torrent(infoHash: hash)?.requestResumeData()
             enforceSeedingLimit()
             if library.entries[hash]?.keep == true, let title = library.entries[hash]?.title {
@@ -146,8 +157,6 @@ final class TorrentManager: ObservableObject {
             }
         case .error(let hash, let message):
             Log.playback.error("Torrent \(hash ?? "-", privacy: .public): \(message, privacy: .public)")
-        default:
-            break
         }
     }
 
@@ -161,22 +170,65 @@ final class TorrentManager: ObservableObject {
         if fresh != rows { rows = fresh }
         enforceSeedingLimit()
         announceFinishedStream()
+        logStream(fresh)
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
             for handle in service.engine.torrents where handle.hasMetadata { handle.requestResumeData() }
         }
     }
 
+    /// The torrent and file index playing as a stream now (`sourceId` is "<hash>:<index>").
+    private var playingStream: (sourceId: String, hash: String, index: Int)? {
+        guard let source = PlaybackManager.shared.currentSource, source.input != nil,
+              let sourceId = source.sourceId else { return nil }
+        let parts = sourceId.split(separator: ":")
+        guard parts.count == 2, let index = Int(parts[1]) else { return nil }
+        return (sourceId, String(parts[0]), index)
+    }
+
+    private func displayName(_ hash: String) -> String {
+        let name = service.engine.torrent(infoHash: hash)?.status.name ?? ""
+        return name.isEmpty ? library.entries[hash]?.title ?? "(no name yet)" : name
+    }
+
+    /// For bug reports: the streaming torrent's state every `streamStatusInterval`, and a line when
+    /// its data stops for a while (and when it comes back).
+    private func logStream(_ rows: [Row]) {
+        let row = playingStream.flatMap { stream in rows.first { $0.hash == stream.hash } }
+        let status = row?.status
+        let done = status.map { $0.state == .finished || $0.state == .seeding || $0.isPaused
+            || ($0.totalWanted > 0 && $0.totalWantedDone >= $0.totalWanted) } ?? true
+        let now = Date()
+        switch stallWatch.update(hash: row?.hash, rate: status?.downloadRate ?? 0, done: done, now: now) {
+        case .stalled?:
+            if let row { Log.playback.error("Torrent \(row.hash, privacy: .public) stalled: no data for \(Int(TorrentStallWatch.threshold)) s, \(Self.describe(row.status), privacy: .public)") }
+        case .resumed?:
+            if let row { Log.playback.notice("Torrent \(row.hash, privacy: .public) data again: \(Self.describe(row.status), privacy: .public)") }
+        case nil:
+            break
+        }
+        guard let row, now.timeIntervalSince(lastStreamStatus) >= Self.streamStatusInterval else { return }
+        lastStreamStatus = now
+        Log.playback.notice("Torrent \(row.hash, privacy: .public) streaming: \(Self.describe(row.status), privacy: .public)")
+    }
+
+    nonisolated static func describe(_ status: TorrentStatus) -> String {
+        let rate = ByteCountFormatter.string(fromByteCount: Int64(status.downloadRate), countStyle: .binary)
+        let wanted = status.totalWanted > 0 ? Double(status.totalWantedDone) / Double(status.totalWanted) : status.progress
+        let swarm = status.swarmSeeds.map { seeds in "swarm \(seeds) seeds/\(status.swarmPeers ?? 0) peers" } ?? "swarm unknown"
+        return "\(status.state) \(String(format: "%.1f", wanted * 100))% of selected, \(rate)/s, "
+            + "\(status.peers) peers (\(status.seeds) seeds), \(swarm)"
+            + (status.isPaused ? ", paused" : "") + (status.errorMessage.map { ", error: \($0)" } ?? "")
+    }
+
     /// The episode playing from a torrent stream has all its pieces now: the player's seek-bar
     /// previews can read the file on disk instead of only what it has buffered.
     private func announceFinishedStream() {
         let playback = PlaybackManager.shared
-        guard let source = playback.currentSource, source.input != nil, let sourceId = source.sourceId else { return }
-        let parts = sourceId.split(separator: ":")
-        guard parts.count == 2, let index = Int(parts[1]),
-              let handle = service.engine.torrent(infoHash: String(parts[0])),
-              let file = handle.files.first(where: { $0.index == index }), file.progress >= 1 else { return }
-        playback.previewFileReady(handle.url(of: file), sourceId: sourceId)
+        guard let stream = playingStream,
+              let handle = service.engine.torrent(infoHash: stream.hash),
+              let file = handle.files.first(where: { $0.index == stream.index }), file.progress >= 1 else { return }
+        playback.previewFileReady(handle.url(of: file), sourceId: stream.sourceId)
     }
 
     // MARK: - Actions
@@ -291,5 +343,40 @@ final class TorrentManager: ObservableObject {
         }
         for wait in waits { await wait.value }
         timer.cancel()
+    }
+}
+
+/// Notices when the streaming torrent's data stops arriving for `threshold` seconds, and when it
+/// comes back (each once). Done or paused torrents, and another torrent starting, reset it.
+nonisolated struct TorrentStallWatch: Sendable {
+    static let threshold: TimeInterval = 20
+    enum Change: Equatable { case stalled, resumed }
+
+    private var hash: String?
+    private var idleSince: Date?
+    private(set) var isStalled = false
+
+    mutating func update(hash: String?, rate: Int, done: Bool, now: Date) -> Change? {
+        if hash != self.hash {
+            self.hash = hash
+            idleSince = nil
+            isStalled = false
+        }
+        guard hash != nil, !done else {
+            idleSince = nil
+            isStalled = false
+            return nil
+        }
+        if rate > 0 {
+            idleSince = nil
+            guard isStalled else { return nil }
+            isStalled = false
+            return .resumed
+        }
+        let since = idleSince ?? now
+        idleSince = since
+        guard !isStalled, now.timeIntervalSince(since) >= Self.threshold else { return nil }
+        isStalled = true
+        return .stalled
     }
 }

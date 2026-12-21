@@ -20,6 +20,8 @@ struct BocchiPlayerApp: App {
     init() {
         // The provider this app signs in to; servers are only made at sign-in, after this.
         ServerRegistry.register(.anilist) { AnimeServer() }
+        // First, so the engine's lines from launch on reach its log file.
+        BocchiDiagnostics.install()
 
         if !AppConstants.isRunningTests {
             Task.detached(priority: .utility) {
@@ -84,6 +86,7 @@ struct BocchiPlayerApp: App {
             VideoCommands(appState: appState, settings: settings)
             AudioCommands(appState: appState, settings: settings, tracks: AetherPlayer.shared.trackMenu)
             SubtitleCommands(appState: appState, tracks: AetherPlayer.shared.trackMenu)
+            DiagnosticsCommands(settings: settings)
         }
 
         Settings {
