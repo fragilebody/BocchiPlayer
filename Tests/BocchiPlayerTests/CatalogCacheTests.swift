@@ -90,7 +90,7 @@ private func waitForFiles(_ names: String..., in folder: URL) async throws {
     }
 }
 
-private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
+func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [StubAniList.self]
     let client = AniListClient(session: URLSession(configuration: config),
@@ -190,7 +190,7 @@ private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         let catalog = makeCatalog(clock: TestClock())
         catalog.viewer = ALViewer(id: 5, name: "kita")
         _ = try await catalog.lists()
-        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7)
+        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7, by: .user)
         let kept = try #require(catalog.cachedLists())
         #expect(kept[.current]?.isEmpty == true)
         #expect(kept[.completed]?.first?.mediaListEntry?.progress == 12)
@@ -327,7 +327,7 @@ private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         _ = try await catalog.media(7)
         clock.advance(60)
         _ = try await catalog.lists()
-        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7)
+        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7, by: .user)
         try await Task.sleep(for: .milliseconds(300))
         let relaunched = makeCatalog(clock: clock, folder: folder)
         relaunched.viewer = ALViewer(id: 5, name: "kita")
@@ -375,7 +375,7 @@ private func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         #expect(model.counts[.current] == 1)
         #expect(!model.isLoading)
 
-        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7)
+        try await catalog.save(AniListClient.EntryChange(status: .completed, progress: 12), mediaId: 7, by: .user)
         model.applyKept()
         #expect(model.counts[.current] == 0)
         #expect(model.counts[.completed] == 1)

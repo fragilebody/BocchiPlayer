@@ -255,6 +255,7 @@ struct AnimeHomeView: View {
                     ForEach(feed.continueWatching) { item in
                         MediaResumeCard(item: item) { PlaybackManager.shared.startPlayback(item: item) }
                             onSelect: { appState.showDetail(for: item) }
+                            onRemove: { appState.clearResumePoint(of: item) }
                     }
                 }
             }

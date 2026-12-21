@@ -261,6 +261,13 @@ nonisolated final class AniListClient: Sendable {
         var score: Double?
         var startedAt: ALFuzzyDate?
         var completedAt: ALFuzzyDate?
+
+        /// Everything `entry` says, also what it leaves empty (Undo).
+        static func restoring(_ entry: ALListEntry) -> EntryChange {
+            EntryChange(status: entry.status, progress: entry.progress ?? 0, repeatCount: entry.repeat ?? 0,
+                        score: entry.score ?? 0, startedAt: entry.startedAt ?? ALFuzzyDate(),
+                        completedAt: entry.completedAt ?? ALFuzzyDate())
+        }
     }
 
     @discardableResult

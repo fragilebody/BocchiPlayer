@@ -26,7 +26,7 @@ struct AnimeDetailView: View {
     @State private var heroHeight = AppConstants.Layout.detailHeroMinHeight
 
     init(route: DetailRoute) {
-        _model = StateObject(wrappedValue: ItemDetailModel(route: route))
+        _model = StateObject(wrappedValue: ItemDetailModel(route: route, marking: ListEdits.shared.markingHooks))
         _anime = StateObject(wrappedValue: AnimePageModel(mediaId: AnimeID(route.itemId)?.mediaId))
     }
 
@@ -207,7 +207,7 @@ struct AnimeActionBar: View {
                     ListStatusPicker(media: media)
                     if media.mediaListEntry != nil {
                         Divider()
-                        Button("Remove from List", role: .destructive) { ListActions.remove(media) }
+                        Button("Remove from List…", role: .destructive) { ListActions.confirmRemoval(media) }
                     }
                 } label: {
                     Label(media.mediaListEntry?.status?.label ?? "Add to List",

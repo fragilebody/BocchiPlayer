@@ -237,7 +237,7 @@ struct AnimeContextMenu: View {
             Divider()
             Menu("Set Status") { ListStatusPicker(media: media) }
             if media.mediaListEntry != nil {
-                Button("Remove from List", role: .destructive) { ListActions.remove(media) }
+                Button("Remove from List…", role: .destructive) { ListActions.confirmRemoval(media) }
             }
         }
     }
@@ -261,34 +261,40 @@ struct ListStatusPicker: View {
 @MainActor
 enum ListActions {
     static func setStatus(_ status: ALListStatus, for media: ALMedia) {
-        Task {
-            do {
-                var change = AniListClient.EntryChange(status: status)
-                if status == .completed {
-                    change.progress = media.episodes
-                    change.completedAt = .from(Date())
-                }
-                if status == .current, media.mediaListEntry?.startedAt?.year == nil { change.startedAt = .from(Date()) }
-                try await AnimeCatalog.shared.save(change, mediaId: media.id)
-            } catch {
-                AppState.shared.errorMessage = "Couldn't update your list: \(error.localizedDescription)"
-            }
-        }
+        guard let change = ListProgress.afterPicking(status, for: media) else { return }
+        save(change, for: media, undo: "Status Change", failure: "Couldn't update your list")
     }
 
     static func setScore(_ score: Double, format: ALScoreFormat, for media: ALMedia) {
         let normalized = format.normalized(score)
         if normalized <= 0, media.mediaListEntry == nil { return }
+        save(AniListClient.EntryChange(score: normalized), for: media, undo: "Rating Change",
+             failure: "Couldn't update your rating")
+    }
+
+    private static func save(_ change: AniListClient.EntryChange, for media: ALMedia, undo name: String, failure: String) {
         Task {
             do {
-                try await AnimeCatalog.shared.save(AniListClient.EntryChange(score: normalized), mediaId: media.id)
+                try await ListEdits.shared.perform(name, mediaId: media.id) {
+                    try await AnimeCatalog.shared.save(change, mediaId: media.id, by: .user)
+                }
             } catch {
-                AppState.shared.errorMessage = "Couldn't update your rating: \(error.localizedDescription)"
+                AppState.shared.errorMessage = "\(failure): \(error.localizedDescription)"
             }
         }
     }
 
-    static func remove(_ media: ALMedia) {
+    /// Asks first: AniList deletes the rating and notes with the entry, and Undo can't bring notes back.
+    static func confirmRemoval(_ media: ALMedia) {
+        let alert = NSAlert()
+        alert.messageText = "Remove \(media.title.display(BocchiSettings.shared.titleLanguage)) from your list?"
+        alert.informativeText = "AniList deletes its status, progress, rating and notes. This can't be undone."
+        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { remove(media) }
+    }
+
+    private static func remove(_ media: ALMedia) {
         Task {
             do {
                 try await AnimeCatalog.shared.removeFromList(mediaId: media.id)

@@ -16,6 +16,7 @@
 import Foundation
 import CryptoKit
 import os
+import KitaCore
 
 extension Notification.Name {
     /// An entry changed (list status, progress, favourite). `object` is the AniList id.
@@ -231,9 +232,17 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     // MARK: - Changes
 
-    /// Saves a list change and updates every copy of the entry.
+    /// Who asked for a list change: the user, or watching.
+    enum ChangeSource { case user, watching }
+
+    /// Saves a list change and updates every copy of the entry. Every change goes through here, and
+    /// one that takes something away (`ListProgress.takesAway`) is refused unless the user made it.
     @discardableResult
-    func save(_ change: AniListClient.EntryChange, mediaId: Int) async throws -> ALListEntry {
+    func save(_ change: AniListClient.EntryChange, mediaId: Int, by source: ChangeSource) async throws -> ALListEntry {
+        if source == .watching, ListProgress.takesAway(change, from: cached(mediaId)?.mediaListEntry) {
+            Log.network.error("Refused a list change that would lower what AniList has")
+            throw ListChangeRefused()
+        }
         let entry = try await client.saveEntry(mediaId: mediaId, change)
         update(mediaId) { $0.mediaListEntry = entry }
         return entry
@@ -441,4 +450,10 @@ nonisolated extension Dictionary {
         for (k, v) in self { if let nk = transform(k) { out[nk] = v } }
         return out
     }
+}
+
+/// A change that would have taken progress away without the user asking. Not worth sending again.
+nonisolated struct ListChangeRefused: LocalizedError, ServerRefusing {
+    var isRefusal: Bool { true }
+    var errorDescription: String? { "The change would have lowered your progress on AniList." }
 }

@@ -17,6 +17,13 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         var durationSeconds: Double
         var isPlayed: Bool
         var updatedAt: Date
+
+        /// Where to go on from: 0 once watched, unless it was started over since. An episode counts
+        /// as watched a little before its end, so a stop in the credits isn't a new start.
+        var resumeSeconds: Double {
+            guard isPlayed else { return positionSeconds }
+            return positionSeconds < durationSeconds * 0.8 ? positionSeconds : 0
+        }
     }
 
     /// A copy to read without locking.
@@ -88,6 +95,31 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         save(within: 0)
     }
 
+    /// Forgets where `id` was left off; it stays watched or not.
+    func clearPosition(_ id: String) {
+        let changed = state.withLock { entries in
+            guard let entry = entries[id], entry.positionSeconds != 0 else { return false }
+            entries[id]?.positionSeconds = 0
+            return true
+        }
+        if changed { save(within: 0) }
+    }
+
+    /// Every episode of an anime, by id.
+    func entries(of mediaId: Int) -> [String: Entry] {
+        state.withLock { $0.filter { AnimeID($0.key)?.mediaId == mediaId } }
+    }
+
+    /// Puts back the episodes that differ between two copies (Undo), leaving alone those played since.
+    func replace(_ from: [String: Entry], with to: [String: Entry]) {
+        state.withLock { entries in
+            for id in Set(from.keys).union(to.keys) where from[id] != to[id] && entries[id] == from[id] {
+                entries[id] = to[id]
+            }
+        }
+        save(within: 0)
+    }
+
     /// Writes changes not yet on disk, now and on this thread (the app is quitting).
     func flush() {
         writer.sync {}
@@ -95,10 +127,10 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         write()
     }
 
-    /// Episodes started but not finished, most recent first.
+    /// Episodes started but not finished (a watched one started over too), most recent first.
     func inProgress(limit: Int) -> [(id: String, entry: Entry)] {
         state.withLock { entries in
-            entries.filter { !$0.value.isPlayed && $0.value.positionSeconds > 30 }
+            entries.filter { $0.value.resumeSeconds > 30 }
                 .sorted { $0.value.updatedAt > $1.value.updatedAt }
                 .prefix(limit)
                 .map { ($0.key, $0.value) }

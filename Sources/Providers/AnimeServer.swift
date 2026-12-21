@@ -110,16 +110,19 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
         return ItemPage(items: page, totalCount: all.count)
     }
 
-    /// Episodes started here and not finished, newest first.
+    /// Episodes started here and not finished, newest first. Watched ones are left out, except those
+    /// started again since the show was finished (`ListProgress.isRewatch`).
     func continueWatching(limit: Int) async throws -> [MediaItem] {
         var candidates: [(ALMedia, Int)] = []
-        for (id, _) in history.inProgress(limit: limit * 2) {
+        var rewatched: Set<String> = []
+        for (id, entry) in history.inProgress(limit: limit * 2) {
             guard let parsed = AnimeID(id), let episode = parsed.episode else { continue }
             guard let media = await knownMedia(parsed.mediaId) else { continue }
+            if ListProgress.isRewatch(startedAt: entry.updatedAt, of: media) { rewatched.insert(id) }
             candidates.append((media, episode))
         }
         let items = await episodeItems(candidates)
-        return Array(items.compactMap { $0 }.filter { !$0.isPlayed }.prefix(limit))
+        return Array(items.compactMap { $0 }.filter { !$0.isPlayed || rewatched.contains($0.id) }.prefix(limit))
     }
 
     /// The next episode of each show being watched: from the AniList list when signed in, else from
@@ -259,15 +262,12 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
             guard !isGuest else { return }
             let change = played ? ListProgress.afterWatching(episode: episode, of: media)
                                 : ListProgress.afterUnwatching(episode: episode, of: media)
-            if let change { try await catalog.save(change, mediaId: media.id) }
+            if let change { try await catalog.save(change, mediaId: media.id, by: played ? .watching : .user) }
         case .media:
             if media.isMovie { history.setPlayed(played, AnimeID.episode(media.id, 1).string) }
             guard !isGuest else { return }
-            let change = played
-                ? AniListClient.EntryChange(status: .completed, progress: media.episodes ?? media.playableEpisodeCount,
-                                            completedAt: .from(Date()))
-                : AniListClient.EntryChange(status: .planning, progress: 0)
-            try await catalog.save(change, mediaId: media.id)
+            let change = played ? ListProgress.afterWatchingAll(of: media) : ListProgress.afterUnwatchingAll(of: media)
+            if let change { try await catalog.save(change, mediaId: media.id, by: played ? .watching : .user) }
         }
     }
 
@@ -353,6 +353,8 @@ nonisolated final class AnimeServer: MediaServer, @unchecked Sendable {
     private func record(_ report: PlaybackReport, saveWithin: TimeInterval) async {
         guard let parsed = AnimeID(report.itemId) else { return }
         let id = parsed.episode == nil ? AnimeID.episode(parsed.mediaId, 1).string : parsed.string
+        // Stopped at the start, or the resume point cleared: the player may be playing something else.
+        guard report.positionSeconds > 0 else { return history.clearPosition(id) }
         let duration = await MainActor.run { AetherPlayer.shared.duration }
         history.record(id, position: report.positionSeconds, duration: duration, saveWithin: saveWithin)
     }
