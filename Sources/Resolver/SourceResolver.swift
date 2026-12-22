@@ -114,7 +114,8 @@ final class SourceResolver {
         return search
     }
 
-    /// The last search made for an episode, for a while: the next episode's is made before it plays.
+    /// The last search made for an episode, for a while: the next episode's is made before it plays, and
+    /// another torrent may be wanted for the one playing.
     private var kept: (key: String, search: SourceSearch, made: Date)?
     private static let searchKeptFor: TimeInterval = 600
 
@@ -175,7 +176,7 @@ final class SourceResolver {
             Log.playback.notice("Episode \(episode) from the torrent already chosen: \(title, privacy: .public)")
             let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
                                                      startSeconds: startSeconds)
-            BufferingStatus.watch(handle, file: file)
+            BufferingStatus.watch(handle, file: file, episode: (media, episode))
             return source
         }
 
@@ -206,10 +207,15 @@ final class SourceResolver {
         Log.playback.notice("Opening \(result.title, privacy: .public)")
         PlaybackManager.shared.preparationMessage = "Finding peers…"
         let began = ContinuousClock.now
+        leaveUnanswered(for: hash)
+        let item = PlaybackManager.shared.currentItem?.id
         let watcher = Task { @MainActor [torrents] in
             // Peers turn up before the file list does.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
+                // Once another was picked or something else plays, the wait for this one still takes a moment to end.
+                guard !Task.isCancelled, opening == hash, PlaybackManager.shared.currentItem?.id == item else { return }
+                if ContinuousClock.now - began > BufferingStatus.patience { BufferingStatus.offerAnother((media, episode)) }
                 if let handle = torrents.engine.torrent(infoHash: hash) {
                     let status = handle.status
                     PlaybackManager.shared.preparationMessage = "Getting the file list · \(status.peers) peer\(status.peers == 1 ? "" : "s")"
@@ -218,6 +224,7 @@ final class SourceResolver {
         }
         defer { watcher.cancel() }
         let handle = try await torrents.open(.magnet(magnet))
+        if opening == hash { opening = nil }
         let listTime = ContinuousClock.now - began
         Log.playback.notice("Got the file list of \(result.title, privacy: .public): \(handle.files.count) files")
         guard let file = mapFile(handle, media: media, episode: episode, zip: zip) else {
@@ -229,8 +236,19 @@ final class SourceResolver {
         TorrentLibrary.shared.note(handle: handle, mediaId: media.id, title: result.title)
         let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
                                                  startSeconds: startSeconds)
-        BufferingStatus.watch(handle, file: file, listTime: listTime)
+        BufferingStatus.watch(handle, file: file, listTime: listTime, episode: (media, episode))
         return source
+    }
+
+    /// The torrent whose file list playback waits for.
+    private var opening: String?
+
+    /// Removes the torrent waited for before when it never sent its file list: another was picked instead.
+    private func leaveUnanswered(for hash: String) {
+        if let opening, opening != hash, let handle = torrents.engine.torrent(infoHash: opening), !handle.hasMetadata {
+            torrents.engine.remove(handle, deleteFiles: false)
+        }
+        opening = hash
     }
 
     /// - Parameter numbered: The file's name must say it is `episode`; for a torrent chosen for another
@@ -268,8 +286,23 @@ final class SourceResolver {
 enum BufferingStatus {
     private static var task: Task<Void, Never>?
 
-    /// - Parameter listTime: How long the file list took, when it had to be fetched.
-    static func watch(_ handle: TorrentHandle, file: TorrentFile, listTime: Duration? = nil) {
+    /// How long a torrent may give nothing before another is offered.
+    static let patience: Duration = .seconds(12)
+
+    /// Shows "Try Another Torrent" until something else is being prepared: the picker with what the last
+    /// search found, or a new search.
+    static func offerAnother(_ episode: (media: ALMedia, number: Int)) {
+        guard PlaybackManager.shared.preparationAction == nil else { return }
+        Log.playback.notice("Nothing from the torrent for \(patience.components.seconds) s: offering another")
+        PlaybackManager.shared.preparationAction = .init(title: "Try Another Torrent") {
+            TorrentPickerPresenter.shared.choose(media: episode.media, episode: episode.number, usingLastSearch: true)
+        }
+    }
+
+    /// - Parameters:
+    ///   - listTime: How long the file list took, when it had to be fetched.
+    ///   - episode: What plays, to offer another torrent for.
+    static func watch(_ handle: TorrentHandle, file: TorrentFile, listTime: Duration? = nil, episode: (media: ALMedia, number: Int)? = nil) {
         task?.cancel()
         guard file.progress < 1 else {
             PlaybackManager.shared.preparationMessage = nil
@@ -278,11 +311,19 @@ enum BufferingStatus {
         let item = PlaybackManager.shared.currentItem?.id
         PlaybackManager.shared.preparationMessage = "Buffering…"
         let began = ContinuousClock.now
+        var received = handle.status.totalDownloaded, lastReceived = began
+        PlaybackManager.shared.preparationAction = nil
         task = Task { @MainActor in
             while !Task.isCancelled {
                 let state = AetherPlayer.shared.playbackState
                 guard PlaybackManager.shared.currentItem?.id == item, state == .loading || state == .idle else { break }
                 let status = handle.status
+                if status.totalDownloaded > received {
+                    (received, lastReceived) = (status.totalDownloaded, .now)
+                    PlaybackManager.shared.preparationAction = nil
+                } else if let episode, ContinuousClock.now - lastReceived > patience {
+                    offerAnother(episode)
+                }
                 let speed = ByteCountFormatter.string(fromByteCount: Int64(status.downloadRate), countStyle: .file)
                 PlaybackManager.shared.preparationMessage = "Buffering · \(status.peers) peer\(status.peers == 1 ? "" : "s") · \(speed)/s"
                 try? await Task.sleep(for: .milliseconds(500))

@@ -52,14 +52,22 @@ final class TorrentPickerPresenter: ObservableObject {
     }
 
     /// "Choose Torrent…" on an anime's page: search, let the user pick, then play that episode.
-    func choose(media: ALMedia, episode: Int) {
-        isSearching = true
+    /// - Parameter usingLastSearch: Pick from what was found for it a moment ago, if anything was.
+    func choose(media: ALMedia, episode: Int, usingLastSearch: Bool = false) {
+        guard request == nil else { return }
+        let known = usingLastSearch ? SourceResolver.shared.keptSearch(mediaId: media.id, episode: episode) : nil
+        isSearching = known == nil
         Task {
             defer { isSearching = false }
             do {
-                let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode, needingIDs: true,
-                                                                waitingAtMost: BocchiConstants.Cache.playbackDataWait)
-                let search = try await SourceResolver.shared.search(media: media, episode: episode, zip: zip)
+                let search: SourceSearch
+                if let known {
+                    search = known
+                } else {
+                    let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode, needingIDs: true,
+                                                                    waitingAtMost: BocchiConstants.Cache.playbackDataWait)
+                    search = try await SourceResolver.shared.search(media: media, episode: episode, zip: zip)
+                }
                 let picked = try await pick(media: media, episode: episode, search: search, autoplay: false)
                 SourceResolver.shared.override(picked, mediaId: media.id, episode: episode)
                 // The anime plays from torrents from now on, until a stream is picked for it.
