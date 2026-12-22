@@ -26,6 +26,8 @@ struct AnimeDetailView: View {
     /// The cast, details and related anime, below what is seen first: added once the page has slid in, as
     /// building them held that up. There at once on a page that doesn't slide (after the player).
     @State private var showsRest = AppState.shared.pageSlide.isSettled
+    /// Scrolled far enough that the page's text would run into the title bar's: the bar then has a background.
+    @State private var isScrolled = false
 
     init(route: DetailRoute) {
         _model = StateObject(wrappedValue: ItemDetailModel(route: route, marking: ListEdits.shared.markingHooks))
@@ -75,6 +77,12 @@ struct AnimeDetailView: View {
                     .padding(.bottom, AppConstants.Layout.detailPadding)
                 }
                 .scrollClipDisabled()
+                .onScrollGeometryChange(for: Bool.self) { scroll in
+                    // The hero keeps its top 120 points free of text.
+                    scroll.contentOffset.y + scroll.contentInsets.top > 60
+                } action: { _, scrolled in
+                    withAnimation(.easeInOut(duration: AppConstants.Animation.fast)) { isScrolled = scrolled }
+                }
                 .ignoresSafeArea(edges: .top)
                 .background { episodeArrowKeys }
             } else if model.loadFailed {
@@ -96,11 +104,26 @@ struct AnimeDetailView: View {
             heroHeight = height
         }
         .background(DetailStyle.background.ignoresSafeArea())
+        // The page's own rather than the toolbar's, which stays hidden while Home under it hides its.
+        .overlay(alignment: .top) {
+            Color.clear.frame(height: 0)
+                .background(.bar, ignoresSafeAreaEdges: .top)
+                .opacity(isScrolled ? 1 : 0)
+                .allowsHitTesting(false)
+        }
         .environment(\.offersDownloads, false)
         .environment(\.offersEpisodeFavorites, false)
         .navigationTitle(model.item?.title ?? "")
-        // The artwork shows the title.
+        // Its own below: the window's can't fade in, or be white over the artwork.
         .toolbar(removing: .title)
+        .toolbar {
+            if !isCovered, let title = model.item?.title {
+                ToolbarItem(placement: .navigation) {
+                    TitleBarName(title: title, isOverArtwork: !isScrolled, slide: appState.pageSlide)
+                }
+                .hideSharedToolbarBackground()
+            }
+        }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onChange(of: model.isFilled, initial: true) { _, isFilled in
             if isFilled, !isCovered { appState.pageSlide.ready() }
@@ -155,6 +178,31 @@ struct AnimeDetailView: View {
     static func relationLabel(_ type: String?) -> String? {
         guard let type else { return nil }
         return type.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+/// The anime's name in the title bar, next to the Back button. It fades in as the page slides into place
+/// under it: late, as the leading edge is the last the page covers.
+private struct TitleBarName: View {
+    let title: String
+    let isOverArtwork: Bool
+    let slide: PageSlide
+    @State private var isShown = false
+
+    var body: some View {
+        Text(title)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(isOverArtwork ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .shadow(color: .black.opacity(isOverArtwork ? 0.6 : 0), radius: 3)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            // On top of the toolbar's own few points between items.
+            .padding(.leading, 8)
+            .opacity(isShown ? 1 : 0)
+            .onChange(of: slide.incoming == nil, initial: true) { _, isArriving in
+                guard isArriving else { return }
+                withAnimation(.easeInOut(duration: 0.35).delay(AppConstants.Animation.pageSlide * 0.6)) { isShown = true }
+            }
     }
 }
 
