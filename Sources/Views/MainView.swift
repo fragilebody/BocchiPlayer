@@ -28,10 +28,14 @@ struct MainView: View {
                     case .history: HistoryView()
                     case .watchlist(let status): WatchlistView(status: status)
                     case .torrents: TorrentsView()
-                    case .library: TorrentLibraryView()
+                    case .library: LibraryView()
                     }
                 } page: { route in
-                    AnimeDetailView(route: route)
+                    if let mediaId = LibraryRoute.mediaId(route.itemId) {
+                        LibraryFilesView(mediaId: mediaId)
+                    } else {
+                        AnimeDetailView(route: route)
+                    }
                 }
                 .toolbar {
                     // A page opened by "Show All" or a detail genre tag: back to where it was opened.

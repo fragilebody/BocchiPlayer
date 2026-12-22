@@ -266,6 +266,23 @@ import KitaCore
         #expect(world.model.source(for: "al:1:1", isOffline: false) == nil)
     }
 
+    /// Of two files of an episode, the one double-clicked plays, once.
+    @Test func theFileAskedForPlays() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        try world.file("[A] Mushishi - 01 [1080p].mkv")
+        try world.file("[B] Mushishi - 01 [720p].mkv")
+        await world.refresh()
+        let files = world.model.files(for: "al:1:1")
+        #expect(files.count == 2)
+        world.hasPick = true
+        for file in files {
+            world.model.playNext(file)
+            #expect(world.model.source(for: "al:1:1", isOffline: false)?.url.path == file.path)
+        }
+        #expect(world.model.source(for: "al:1:1", isOffline: false) == nil)
+    }
+
     @Test func aFilmPlaysByItsOwnPage() async throws {
         let world = try World()
         world.add(1, "Kimi no Na wa", episodes: 1)
@@ -290,5 +307,63 @@ import KitaCore
         world.history.setPlayed(true, "al:1:4")
         await world.refresh()
         #expect(world.model.anime.first?.unwatched == 1)
+    }
+}
+
+@MainActor
+@Suite struct LibraryListTests {
+    private func file(_ episode: Int?, _ name: String = "", size: Int64 = 10, added: Double = 0, connected: Bool = true) -> LibraryFile {
+        LibraryFile(path: "/l/\(name)\(episode.map(String.init) ?? "extra").mkv", size: size, added: Date(timeIntervalSince1970: added), quality: nil,
+                    mediaId: 1, episode: episode, isDownload: true, isConnected: connected, isDownloading: false)
+    }
+
+    private func anime(_ id: Int, _ title: String, _ files: [LibraryFile]) -> LibraryAnime {
+        LibraryAnime(id: id, media: ALMedia(id: id, title: ALTitle(romaji: title)), files: files, unwatched: 0)
+    }
+
+    private func item(_ episode: Int, played: Bool = false, resume: Double = 0, last: Double = 0) -> MediaItem {
+        MediaItem(id: "al:1:\(episode)", title: "", kind: .episode, durationSeconds: 1400, resumePositionSeconds: resume, isPlayed: played,
+                  lastPlayedDate: Date(timeIntervalSince1970: last))
+    }
+
+    @Test func sorting() {
+        let list = [anime(1, "B", [file(1, size: 5, added: 9)]), anime(2, "a", [file(1, size: 7, added: 3)]), anime(3, "C", [file(1, size: 7, added: 5)])]
+        #expect(LibrarySort.title.sorted(list, language: .romaji).map(\.id) == [2, 1, 3])
+        #expect(LibrarySort.added.sorted(list, language: .romaji).map(\.id) == [1, 3, 2])
+        #expect(LibrarySort.size.sorted(list, language: .romaji).map(\.id) == [2, 3, 1])
+    }
+
+    @Test func theNextEpisode() {
+        let files = [file(1), file(2), file(3), file(4), file(nil)]
+        let show = anime(1, "A", files)
+        #expect(show.nextFile([:])?.episode == 1)
+        #expect(show.nextFile([1: item(1, played: true), 2: item(2, played: true), 3: item(3), 4: item(4)])?.episode == 3)
+        #expect(show.nextFile([1: item(1), 2: item(2, resume: 300, last: 1), 3: item(3, resume: 300, last: 2), 4: item(4)])?.episode == 3)
+        #expect(show.nextFile([1: item(1, played: true), 2: item(2, played: true), 3: item(3, played: true), 4: item(4, played: true)])?.episode == 1)
+        #expect(anime(1, "A", [file(1, connected: false)]).nextFile([:]) == nil)
+    }
+
+    @Test func aLongListShowsThePartAroundTheNextEpisode() {
+        let files = (1...28).map { file($0) }
+        #expect(LibraryAnime.window(of: files, around: files[9], count: 12).map(\.episode) == Array(9...20))
+        #expect(LibraryAnime.window(of: files, around: files[27], count: 12).map(\.episode) == Array(17...28))
+        #expect(LibraryAnime.window(of: files, around: nil, count: 12).map(\.episode) == Array(1...12))
+        #expect(LibraryAnime.window(of: Array(files.prefix(12)), around: files[9], count: 12).count == 12)
+    }
+
+    @Test func theFilesPageIsLatestFirstWithExtrasLast() {
+        #expect(LibraryFilesView.latestFirst([file(1), file(2), file(nil)]).map(\.episode) == [2, 1, nil])
+    }
+
+    @Test func aPagesRoute() {
+        #expect(LibraryRoute.mediaId(LibraryRoute.item(42).id) == 42)
+        #expect(LibraryRoute.mediaId("al:42") == nil)
+        #expect(DetailRoute(for: LibraryRoute.item(42)).itemId == "library:42")
+    }
+
+    /// The name of a private video isn't searched for unless the user types it.
+    @Test func choosingStartsWithTheTitleOfAReleaseOnly() {
+        #expect(ChooseAnimeSheet.searchText(for: "/Users/me/Videos/birthday 2024.mov") == "")
+        #expect(ChooseAnimeSheet.searchText(for: "/Users/me/Anime/[Group] Mushishi - 01 [1080p].mkv") == "Mushishi")
     }
 }

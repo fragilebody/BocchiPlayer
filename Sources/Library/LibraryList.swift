@@ -1,0 +1,160 @@
+//
+//  LibraryList.swift
+//  BocchiPlayer
+//
+//  What the Library's pages show and do, apart from drawing it: order, filter, which episode comes
+//  next, and playing a file.
+//
+
+import AppKit
+import UniformTypeIdentifiers
+import KitaCore
+
+enum LibraryLayout: String, CaseIterable, Identifiable {
+    case posters, list
+
+    var id: Self { self }
+    var label: String { self == .posters ? "Posters" : "List" }
+    var systemImage: String { self == .posters ? "square.grid.2x2" : "list.bullet" }
+}
+
+enum LibrarySort: String, CaseIterable, Identifiable {
+    case added, title, size
+
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .added: return "Date Added"
+        case .title: return "Title"
+        case .size: return "Size"
+        }
+    }
+
+    /// Newest and largest first; titles from A.
+    func sorted(_ anime: [LibraryAnime], language: TitleLanguage) -> [LibraryAnime] {
+        // Each key once: titles and sizes are worked out from the files.
+        let titled = anime.map { (anime: $0, title: $0.title(language), number: self == .size ? Double($0.size) : $0.added.timeIntervalSinceReferenceDate) }
+        return titled.sorted { a, b in
+            if self != .title, a.number != b.number { return a.number > b.number }
+            return a.title.localizedStandardCompare(b.title) == .orderedAscending
+        }.map(\.anime)
+    }
+}
+
+extension LibraryAnime {
+    /// The entry, or a stand-in with the name its files give until AniList has answered.
+    var shownMedia: ALMedia {
+        media ?? ALMedia(id: id, title: ALTitle(romaji: files.first.flatMap { FileName(path: $0.name).title } ?? "Unknown Anime"))
+    }
+
+    func title(_ language: TitleLanguage) -> String { shownMedia.title.display(language) }
+
+    /// "10 ep · 3.6 GB"
+    var summary: String {
+        guard isConnected else { return "Not connected" }
+        let size = size.formatted(.byteCount(style: .file))
+        guard !shownMedia.isMovie, episodeCount > 0 else { return size }
+        return "\(episodeCount) ep · \(size)"
+    }
+
+    /// "10 episodes · 3.6 GB"
+    var longSummary: String {
+        let size = size.formatted(.byteCount(style: .file)) + (isConnected ? "" : " · Not connected")
+        guard !shownMedia.isMovie, episodeCount > 0 else { return size }
+        return "\(episodeCount) \(episodeCount == 1 ? "episode" : "episodes") · \(size)"
+    }
+
+    func matches(_ filter: String) -> Bool {
+        filter.isEmpty || (shownMedia.title.all + (shownMedia.synonyms ?? [])).contains { $0.localizedStandardContains(filter) }
+    }
+
+    /// What Play plays: the episode last left in the middle, else the first on disk not watched, else the first.
+    func nextFile(_ episodes: [Int: MediaItem]) -> LibraryFile? {
+        let playable = files.filter { $0.isConnected && $0.episode != nil }
+        func item(_ file: LibraryFile) -> MediaItem? { file.episode.flatMap { episodes[$0] } }
+        let started = playable.filter { (item($0)?.resumePositionSeconds ?? 0) > WatchHistory.viewingThreshold && item($0)?.isPlayed == false }
+        return started.max { (item($0)?.lastPlayedDate ?? .distantPast) < (item($1)?.lastPlayedDate ?? .distantPast) }
+            ?? playable.first { item($0)?.isPlayed == false } ?? playable.first
+    }
+
+    /// The part of a long list to show first: `count` files with `next` near its start, one watched before it.
+    static func window(of files: [LibraryFile], around next: LibraryFile?, count: Int) -> ArraySlice<LibraryFile> {
+        guard files.count > count else { return files[...] }
+        let index = next.flatMap { files.firstIndex(of: $0) } ?? 0
+        let start = min(max(index - 1, 0), files.count - count)
+        return files[start..<(start + count)]
+    }
+}
+
+/// The page of one anime's files, among the detail pages: `library:<AniList id>`.
+enum LibraryRoute {
+    static func item(_ mediaId: Int) -> MediaItem { MediaItem(id: "library:\(mediaId)", title: "", kind: .series) }
+
+    static func mediaId(_ itemId: String) -> Int? {
+        itemId.hasPrefix("library:") ? Int(itemId.dropFirst("library:".count)) : nil
+    }
+}
+
+@MainActor
+enum LibraryActions {
+    /// An anime's episodes by number, with titles, pictures and how far they were watched. Offline, as
+    /// last known.
+    static func episodes(of media: ALMedia) async -> [Int: MediaItem] {
+        let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal)
+        let tmdb = await TMDBMetadata.details(for: media, mappings: zip?.mappings, waitingAtMost: BocchiConstants.TMDB.wait)
+        let current = AnimeCatalog.shared.cached(media.id) ?? media
+        let items = AniListMapper.episodes(current, zip: zip, tmdb: tmdb, language: BocchiSettings.titleLanguage, history: WatchHistory.shared.snapshot)
+        return Dictionary(items.compactMap { item in AnimeID(item.id)?.episode.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Plays a file as its episode, with the anime's others queued, so progress and the next episode
+    /// work; by itself when it is none.
+    static func play(_ file: LibraryFile, media: ALMedia? = nil) {
+        guard let mediaId = file.mediaId, let episode = file.episode else {
+            // The player logs what it plays; the name of a private video stays out of bug reports.
+            LogScrubber.register(file.path)
+            LogScrubber.register(file.name)
+            PlaybackManager.shared.startPlayback(item: LocalFileID(path: file.path).item)
+            return
+        }
+        Task {
+            let media = media ?? ALMedia(id: mediaId, title: ALTitle())
+            let episodes = await episodes(of: media)
+            let item = episodes[episode] ?? MediaItem(id: AnimeID.episode(mediaId, episode).string, title: "Episode \(episode)", kind: .episode,
+                                                      seriesName: media.title.display(BocchiSettings.titleLanguage),
+                                                      seriesId: AnimeID.media(mediaId).string, episodeNumber: episode)
+            // Of several files of an episode, the one asked for.
+            if !file.isDownloading { LibraryModel.shared.playNext(file) }
+            PlaybackManager.shared.startPlayback(item: item, queue: episodes.sorted { $0.key < $1.key }.map(\.value))
+        }
+    }
+
+    static func showFiles(of mediaId: Int) { AppState.shared.showDetail(for: LibraryRoute.item(mediaId)) }
+
+    static func showInFinder(_ files: [LibraryFile]) {
+        let urls = files.filter(\.isConnected).map(\.url).filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
+    /// File ▸ Add to Library…: videos and folders, added where they are.
+    static func add() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.movie] + BocchiConstants.Torrent.videoExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.prompt = "Add"
+        panel.message = "Choose videos or folders. They stay where they are, and new videos in a folder show up by themselves."
+        guard panel.runModal() == .OK else { return }
+        add(panel.urls)
+        BocchiNavigation.shared.go(to: .library)
+    }
+
+    @discardableResult
+    static func add(_ urls: [URL]) -> Bool {
+        guard LibraryModel.shared.add(urls) else {
+            AppState.shared.errorMessage = "None of these is a video or a folder."
+            return false
+        }
+        return true
+    }
+}

@@ -224,6 +224,9 @@ struct NavigationTests {
         nav.section = .history
         nav.find()
         #expect(nav.section == .history)
+        nav.section = .library
+        nav.find()
+        #expect(nav.section == .library)
         nav.section = .watchlist(.planning)
 
         // An anime's page has no field: Search opens, and Back returns to the page.

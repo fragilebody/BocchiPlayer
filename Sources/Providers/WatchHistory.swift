@@ -81,6 +81,10 @@ nonisolated final class WatchHistory: @unchecked Sendable {
     }
 
     static var defaultURL: URL? {
+        #if DEBUG
+        // A test library comes with a history of its own.
+        if let folder = DebugLibrary.folder { return folder.appendingPathComponent("watch-history.json") }
+        #endif
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         let dir = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

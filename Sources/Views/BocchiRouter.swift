@@ -14,6 +14,9 @@ final class BocchiRouter: ObservableObject {
     static let shared = BocchiRouter()
 
     @Published var isShowingOpenMagnet = false
+    @Published var isShowingLibraryFolders = false
+    /// The Library's file whose anime the user is choosing.
+    @Published var choosingAnime: LibraryFile?
 
     func open(_ url: URL) {
         switch url.scheme?.lowercased() {

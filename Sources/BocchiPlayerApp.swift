@@ -88,6 +88,12 @@ struct BocchiPlayerApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open Magnet Link…") { router.isShowingOpenMagnet = true }
                     .keyboardShortcut("o", modifiers: [.command])
+                Divider()
+                Button("Add to Library…") { LibraryActions.add() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .disabled(appState.isPresentingPlayer)
+                Button("Library Folders…") { router.isShowingLibraryFolders = true }
+                    .disabled(appState.isPresentingPlayer)
             }
             PlaybackCommands(appState: appState, settings: settings,
                              chapterList: AetherPlayer.shared.chapterList)

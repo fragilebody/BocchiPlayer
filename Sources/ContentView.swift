@@ -44,6 +44,12 @@ struct ContentView: View {
         .sheet(isPresented: $router.isShowingOpenMagnet) {
             OpenMagnetSheet()
         }
+        .sheet(isPresented: $router.isShowingLibraryFolders) {
+            LibraryFoldersSheet()
+        }
+        .sheet(item: $router.choosingAnime) { file in
+            ChooseAnimeSheet(file: file)
+        }
         .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
             TorrentPickerSheet(request: request)
         }

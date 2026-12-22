@@ -56,7 +56,7 @@ final class LibraryModel {
     static let shared = LibraryModel()
 
     private(set) var anime: [LibraryAnime] = []
-    /// Videos no anime was found for, newest first.
+    /// Videos no anime was found for, by name.
     private(set) var unidentified: [LibraryFile] = []
     /// How much of the videos still downloading is there, by path.
     private(set) var progress: [String: Double] = [:]
@@ -101,6 +101,7 @@ final class LibraryModel {
     @ObservationIgnored private var loaded: [Int: ALMedia] = [:]
     /// Episode id → its files on disk, complete and in reach.
     @ObservationIgnored private var playable: [String: [LibraryFile]] = [:]
+    @ObservationIgnored private var asked: (episodeId: String, path: String)?
     /// Path → "hash:index", what the player knows a torrent's file by.
     @ObservationIgnored private var torrentIDs: [String: String] = [:]
 
@@ -385,6 +386,8 @@ final class LibraryModel {
         return true
     }
 
+    var downloadFolder: String { around.downloadFolder().path }
+
     func removeFolder(_ path: String) {
         store.removeFolder(path)
         rebuild()
@@ -421,7 +424,9 @@ final class LibraryModel {
             return LibraryAnime(id: id, media: media, files: files.sorted(by: Self.inOrder), unwatched: left.count)
         }.sorted { $0.id < $1.id }
         if fresh != anime || !Self.sameMedia(fresh, anime) { anime = fresh }
-        let unknown = others.sorted { ($0.added, $0.path) > ($1.added, $1.path) }
+        let unknown = others.sorted { a, b in
+            a.name == b.name ? a.path < b.path : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
         if unknown != unidentified { unidentified = unknown }
         let added = store.folders.map { Folder(path: $0, isConnected: LibraryScanner.isReachable($0)) }
         if added != folders { folders = added }
@@ -461,6 +466,12 @@ final class LibraryModel {
         return (playable[AnimeID.episode(id.mediaId, id.episode ?? 1).string] ?? []).sorted { $0.added > $1.added }
     }
 
+    /// The next play of its episode uses this file, also when there is another one or a torrent was picked.
+    func playNext(_ file: LibraryFile) {
+        guard let mediaId = file.mediaId, let episode = file.episode else { return }
+        asked = (AnimeID.episode(mediaId, episode).string, file.path)
+    }
+
     /// The file that plays an item. Nil when a torrent or stream was just picked for it, or a newer
     /// torrent is still downloading it; offline, the file is all there is.
     func source(for itemId: String, isOffline: Bool) -> PlaybackSource? {
@@ -469,6 +480,10 @@ final class LibraryModel {
         let episode = id.episode ?? 1
         let files = files(for: itemId)
         guard let newest = files.first else { return nil }
+        if let asked, asked.episodeId == AnimeID.episode(id.mediaId, episode).string {
+            self.asked = nil
+            if let file = files.first(where: { $0.path == asked.path }), FileManager.default.fileExists(atPath: file.path) { return source(of: file) }
+        }
         if !isOffline {
             if around.hasPick(id.mediaId, episode) { return nil }
             if let torrent = around.unfinishedTorrent(id.mediaId, episode), torrent > newest.added { return nil }
@@ -524,8 +539,9 @@ extension LibraryModel.Surroundings {
 
 #if DEBUG
 /// `BOCCHI_LIBRARY=<folder>`: the Library keeps its data in that folder instead of the user's, and has its
-/// "Downloads" for the download folder (or `BOCCHI_LIBRARY_DOWNLOADS=<folder>`).
-enum DebugLibrary {
+/// "Downloads" for the download folder (or `BOCCHI_LIBRARY_DOWNLOADS=<folder>`). The watch history is
+/// kept there too, so playing from it leaves the user's alone.
+nonisolated enum DebugLibrary {
     static let downloads = ProcessInfo.processInfo.environment["BOCCHI_LIBRARY_DOWNLOADS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         ?? folder?.appendingPathComponent("Downloads")
     static let folder = ProcessInfo.processInfo.environment["BOCCHI_LIBRARY"].map { URL(fileURLWithPath: $0, isDirectory: true) }

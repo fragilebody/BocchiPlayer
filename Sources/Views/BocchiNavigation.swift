@@ -43,8 +43,8 @@ enum BocchiSection: Hashable, Identifiable {
     /// Whether the page has a field in its toolbar that Find can go to.
     var hasSearchField: Bool {
         switch self {
-        case .search, .history, .watchlist: return true
-        case .home, .schedule, .torrents, .library: return false
+        case .search, .history, .watchlist, .library: return true
+        case .home, .schedule, .torrents: return false
         }
     }
 
