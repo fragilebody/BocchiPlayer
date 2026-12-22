@@ -98,7 +98,10 @@ final class StreamResolver {
     }
 
     nonisolated static var defaultFile: URL? {
-        StreamProviderStore.defaultFolder?.appendingPathComponent("stream-matches.json")
+        #if DEBUG
+        if let folder = DebugLibrary.folder { return folder.appendingPathComponent("stream-matches.json") }
+        #endif
+        return StreamProviderStore.defaultFolder?.appendingPathComponent("stream-matches.json")
     }
 
     private func save() {
