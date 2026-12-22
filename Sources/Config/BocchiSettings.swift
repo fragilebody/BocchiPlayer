@@ -68,13 +68,13 @@ final class BocchiSettings: ObservableObject {
     @Published var downloadLimitMBps: Double { didSet { save(downloadLimitMBps, .downloadLimit); applyTorrentSettings() } }
     @Published var uploadLimitMBps: Double { didSet { save(uploadLimitMBps, .uploadLimit); applyTorrentSettings() } }
     @Published var maxConnections: Int { didSet { save(maxConnections, .maxConnections); applyTorrentSettings() } }
-    @Published var seedingLimit: Int { didSet { save(seedingLimit, .seedingLimit); TorrentManager.shared.enforceSeedingLimit() } }
+    @Published var seedingLimit: Int { didSet { save(seedingLimit, .seedingLimit); TorrentManager.shared.seedingLimitsChanged() } }
     /// Stop seeding a finished torrent once its upload/download ratio reaches this (0 for no limit).
     @Published var seedingRatioLimit: Double {
         didSet {
             if seedingRatioLimit < 0 { seedingRatioLimit = 0; return }
             save(seedingRatioLimit, .seedingRatioLimit)
-            TorrentManager.shared.seedingRatioLimitChanged()
+            TorrentManager.shared.seedingLimitsChanged()
         }
     }
     @Published var listenPort: Int { didSet { save(listenPort, .listenPort); applyTorrentSettings() } }

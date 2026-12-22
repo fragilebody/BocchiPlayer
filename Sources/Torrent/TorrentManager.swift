@@ -36,16 +36,20 @@ final class TorrentManager: ObservableObject {
     private var events: Task<Void, Never>?
     private var lastResumeSave = Date.distantPast
     private var waitingResume: [String: CheckedContinuation<Void, Never>] = [:]
-    /// Torrents the user manually resumed after hitting the ratio limit (respected until the limit changes).
-    private var ratioLimitBypassed: Set<String> = []
+    /// Finished torrents the user resumed: the sharing limits leave them running until a limit changes.
+    private var resumedByUser: Set<String> = []
+    /// The app's own download folder, whose leftovers are deleted at launch.
+    private let ownFolder: URL
     /// The torrent playing as a stream: a status line now and then, and when its data stops.
     private var stallWatch = TorrentStallWatch()
     private var lastStreamStatus = Date.distantPast
     static let streamStatusInterval: TimeInterval = 30
 
-    init(service: TorrentService = .shared, library: TorrentLibrary = .shared) {
+    init(service: TorrentService = .shared, library: TorrentLibrary = .shared,
+         ownFolder: URL = BocchiConstants.Torrent.defaultDownloadFolder) {
         self.service = service
         self.library = library
+        self.ownFolder = ownFolder
     }
 
     /// At launch: bring back the torrents of the last session and start watching them.
@@ -57,7 +61,7 @@ final class TorrentManager: ObservableObject {
         if environment["BOCCHI_SAMPLE_TORRENTS"] != nil { rows = SampleTorrents.rows }
         if environment["BOCCHI_NO_TORRENTS"] != nil || environment["BOCCHI_SAMPLE_TORRENTS"] != nil { return }
         #endif
-        restore()
+        restore(keepFiles: BocchiSettings.shared.keepFiles)
         events = Task { [weak self] in
             guard let stream = self?.service.engine.events() else { return }
             for await event in stream { self?.handle(event) }
@@ -67,8 +71,7 @@ final class TorrentManager: ObservableObject {
         }
     }
 
-    private func restore() {
-        let keepFiles = BocchiSettings.shared.keepFiles
+    func restore(keepFiles: Bool) {
         for entry in library.entries.values {
             guard let url = library.resumeDataURL(entry.hash), let data = try? Data(contentsOf: url) else {
                 library.forget(entry.hash)
@@ -82,6 +85,9 @@ final class TorrentManager: ObservableObject {
                     // Streamed last time and not to be kept: its files go now.
                     service.engine.remove(handle, deleteFiles: true)
                     library.forget(entry.hash)
+                } else if entry.isPaused == true {
+                    // Adding a torrent starts it.
+                    handle.pause()
                 }
             } catch {
                 Log.playback.error("Could not restore torrent \(entry.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -105,10 +111,11 @@ final class TorrentManager: ObservableObject {
     /// yet, since what it owns can't be told.
     private func sweepOrphans() {
         let folder = service.downloadFolder.standardizedFileURL
-        guard folder == BocchiConstants.Torrent.defaultDownloadFolder.standardizedFileURL else { return }
+        guard folder == ownFolder.standardizedFileURL else { return }
         let torrents = service.engine.torrents
         guard torrents.allSatisfy(\.hasMetadata) else { return }
         let claimed = Self.claimedNames(torrents.map { ($0.infoHash, $0.files.map(\.path)) })
+            .union(Self.names(ofFiles: library.leftFiles.keys, in: folder))
         for url in Self.orphans(in: folder, claimed: claimed) {
             do {
                 try FileManager.default.removeItem(at: url)
@@ -131,6 +138,15 @@ final class TorrentManager: ObservableObject {
             }
         }
         return names
+    }
+
+    /// The top-level names in `folder` that the files at `paths` are in.
+    nonisolated static func names(ofFiles paths: some Sequence<String>, in folder: URL) -> Set<String> {
+        let base = folder.standardizedFileURL.path + "/"
+        return Set(paths.compactMap { path in
+            let path = URL(fileURLWithPath: path).standardizedFileURL.path
+            return path.hasPrefix(base) ? path.dropFirst(base.count).split(separator: "/").first.map(String.init) : nil
+        })
     }
 
     /// The items directly in `folder` whose names aren't claimed. `.DS_Store` is left alone.
@@ -175,12 +191,21 @@ final class TorrentManager: ObservableObject {
         }.sorted { ($0.status.state == .seeding ? 1 : 0, $0.name) < ($1.status.state == .seeding ? 1 : 0, $1.name) }
         if fresh != rows { rows = fresh }
         enforceSeedingLimit()
+        // Playing a paused torrent's file starts it for good.
+        if let hash = playingHash { library.setPaused(false, hash) }
         announceFinishedStream()
         logStream(fresh)
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
             for handle in service.engine.torrents where handle.hasMetadata { handle.requestResumeData() }
         }
+    }
+
+    /// The torrent whose file is playing, streamed or from disk.
+    private var playingHash: String? {
+        guard let hash = PlaybackManager.shared.currentSource?.sourceId?.split(separator: ":").first.map(String.init),
+              library.entries[hash] != nil else { return nil }
+        return hash
     }
 
     /// The torrent and file index playing as a stream now (`sourceId` is "<hash>:<index>").
@@ -250,25 +275,38 @@ final class TorrentManager: ObservableObject {
     // MARK: - Actions
 
     func pause(_ hash: String) {
-        ratioLimitBypassed.remove(hash)
+        resumedByUser.remove(hash)
+        library.setPaused(true, hash)
         service.engine.torrent(infoHash: hash)?.pause()
         tick()
     }
 
     func resume(_ hash: String) {
+        library.setPaused(false, hash)
         if let handle = service.engine.torrent(infoHash: hash) {
-            let ratioLimit = BocchiSettings.shared.seedingRatioLimit
-            if ratioLimit > 0, handle.status.ratio >= ratioLimit {
-                ratioLimitBypassed.insert(hash)
-            }
+            // Noted before it runs, or a sharing limit could pause it again at once.
+            if handle.status.progress >= 1 { resumedByUser.insert(hash) }
             handle.resume()
         }
         tick()
     }
 
+    /// - Parameter deleteFiles: Its files too, for good. Otherwise they stay, and the Library has them.
     func remove(_ hash: String, deleteFiles: Bool) {
-        ratioLimitBypassed.remove(hash)
-        if let handle = service.engine.torrent(infoHash: hash) { service.engine.remove(handle, deleteFiles: deleteFiles) }
+        if playingHash == hash { PlaybackManager.shared.stopPlayback() }
+        resumedByUser.remove(hash)
+        if let handle = service.engine.torrent(infoHash: hash) {
+            let files = handle.files
+            if deleteFiles {
+                library.forgetLeftFiles(files.map { handle.url(of: $0).path })
+            } else {
+                let mediaId = library.entries[hash]?.mediaId
+                library.leave(Dictionary(files.filter { $0.progress > 0 }.map {
+                    (handle.url(of: $0).path, .init(mediaId: mediaId, isComplete: $0.progress >= 1))
+                }, uniquingKeysWith: { a, _ in a }))
+            }
+            service.engine.remove(handle, deleteFiles: deleteFiles)
+        }
         library.forget(hash)
         tick()
     }
@@ -277,16 +315,43 @@ final class TorrentManager: ObservableObject {
     func setKeep(_ keep: Bool, _ hash: String) {
         library.setKeep(keep, hash)
         if keep, let handle = service.engine.torrent(infoHash: hash) {
-            let count = (handle.files.map(\.index).max() ?? -1) + 1
+            let files = handle.files
+            let count = (files.map(\.index).max() ?? -1) + 1
             handle.setPriorities(Array(repeating: .normal, count: max(count, 0)))
-            handle.resume()
+            // One that has everything stays paused if it was: it would only start sharing.
+            if files.isEmpty || files.contains(where: { $0.progress < 1 }) {
+                library.setPaused(false, hash)
+                handle.resume()
+            }
         }
         tick()
     }
 
-    /// Called when the user changes the ratio limit in Settings.
-    func seedingRatioLimitChanged() {
-        ratioLimitBypassed.removeAll()
+    /// What the torrent has on disk: its folder or file. Empty while nothing is there.
+    func itemsOnDisk(of hash: String) -> [URL] {
+        guard let handle = service.engine.torrent(infoHash: hash) else { return [] }
+        return Self.topItems(of: handle.files.map(\.path), in: handle.savePath)
+    }
+
+    nonisolated static func topItems(of paths: [String], in folder: URL) -> [URL] {
+        var seen = Set<String>()
+        return paths.compactMap { $0.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init) }
+            .filter { seen.insert($0).inserted }
+            .map { folder.appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Whether the torrent knows its files, so there may be some to delete.
+    func knowsFiles(_ hash: String) -> Bool {
+        #if DEBUG
+        if let files = SampleTorrents.files(of: hash) { return !files.isEmpty }
+        #endif
+        return service.engine.torrent(infoHash: hash)?.hasMetadata ?? false
+    }
+
+    /// Called when the user changes a sharing limit in Settings.
+    func seedingLimitsChanged() {
+        resumedByUser.removeAll()
         enforceSeedingLimit()
     }
 
@@ -303,7 +368,7 @@ final class TorrentManager: ObservableObject {
             return (handle.infoHash, s.ratio)
         }
         let toPause = Self.torrentsToPause(seeding: candidates, maxCount: countLimit, maxRatio: ratioLimit,
-                                           playing: playing, bypassedRatio: ratioLimitBypassed)
+                                           playing: playing, resumed: resumedByUser)
         guard !toPause.isEmpty else { return }
         for handle in handles where toPause.contains(handle.infoHash) {
             handle.pause()
@@ -312,26 +377,27 @@ final class TorrentManager: ObservableObject {
     }
 
     /// Pure selection of active finished/seeding torrent hashes to pause:
-    /// 1. Any torrent (not playing, not manually resumed past the limit) with `ratio >= maxRatio` (when `maxRatio > 0`).
-    /// 2. Any remaining torrents (not playing) beyond `maxCount`, highest ratio first.
+    /// 1. Any torrent with `ratio >= maxRatio` (when `maxRatio > 0`).
+    /// 2. Any remaining torrents beyond `maxCount`, highest ratio first.
+    /// Neither takes the one playing or the ones the user resumed, though those count towards `maxCount`.
     nonisolated static func torrentsToPause(
         seeding: [(hash: String, ratio: Double)],
         maxCount: Int,
         maxRatio: Double,
         playing: String? = nil,
-        bypassedRatio: Set<String> = []
+        resumed: Set<String> = []
     ) -> Set<String> {
         let eligible = seeding.filter { $0.hash != playing }
         var pause: Set<String> = []
         if maxRatio > 0 {
-            for item in eligible where item.ratio >= maxRatio && !bypassedRatio.contains(item.hash) {
+            for item in eligible where item.ratio >= maxRatio && !resumed.contains(item.hash) {
                 pause.insert(item.hash)
             }
         }
         let remaining = eligible.filter { !pause.contains($0.hash) }
         let limit = max(maxCount, 0)
         if remaining.count > limit {
-            for item in remaining.sorted(by: { ($0.ratio, $0.hash) > ($1.ratio, $1.hash) }).prefix(remaining.count - limit) {
+            for item in remaining.filter({ !resumed.contains($0.hash) }).sorted(by: { ($0.ratio, $0.hash) > ($1.ratio, $1.hash) }).prefix(remaining.count - limit) {
                 pause.insert(item.hash)
             }
         }

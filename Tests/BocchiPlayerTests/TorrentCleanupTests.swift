@@ -48,7 +48,7 @@ import Testing
         #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 5, maxRatio: 0).isEmpty)
         // Playing torrent and manually resumed torrents are spared from the ratio limit.
         #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 5, maxRatio: 2.0,
-                                               playing: "b", bypassedRatio: ["c"]).isEmpty)
+                                               playing: "b", resumed: ["c"]).isEmpty)
     }
 
     @Test func seedingCountLimitRunsAfterRatioLimit() {

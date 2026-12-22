@@ -23,16 +23,31 @@ final class TorrentLibrary: ObservableObject {
         var added: Date
         /// Keep on disk: download every file and keep it after the app quits.
         var keep: Bool
+        /// Paused by the user, so it stays paused after a relaunch. (Not set for one paused by a sharing limit.)
+        var isPaused: Bool?
         var id: String { hash }
     }
 
+    /// A file left on disk when its torrent was removed.
+    struct LeftFile: Codable, Hashable {
+        /// The anime it was downloaded for.
+        var mediaId: Int?
+        /// The torrent had all of it.
+        var isComplete: Bool
+    }
+
     @Published private(set) var entries: [String: Entry] = [:]
+    /// By path. The clean-up at launch leaves these alone.
+    @Published private(set) var leftFiles: [String: LeftFile] = [:]
     private let folder: URL?
 
     init(folder: URL? = TorrentLibrary.defaultFolder) {
         self.folder = folder
         if let folder, let data = try? Data(contentsOf: folder.appendingPathComponent("library.json")) {
             entries = (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
+        }
+        if let folder, let data = try? Data(contentsOf: folder.appendingPathComponent(Self.leftFilesName)) {
+            leftFiles = (try? JSONDecoder().decode([String: LeftFile].self, from: data)) ?? [:]
         }
     }
 
@@ -63,11 +78,39 @@ final class TorrentLibrary: ObservableObject {
         save()
     }
 
+    func setPaused(_ paused: Bool, _ hash: String) {
+        guard let entry = entries[hash], (entry.isPaused ?? false) != paused else { return }
+        entries[hash]?.isPaused = paused ? true : nil
+        save()
+    }
+
+    /// Notes the files a removed torrent left on disk.
+    func leave(_ files: [String: LeftFile]) {
+        guard !files.isEmpty else { return }
+        leftFiles.merge(files) { _, new in new }
+        saveLeftFiles()
+    }
+
+    /// The files at `paths` are gone.
+    func forgetLeftFiles(_ paths: some Sequence<String>) {
+        let before = leftFiles.count
+        for path in paths { leftFiles[path] = nil }
+        if leftFiles.count != before { saveLeftFiles() }
+    }
+
     /// Kept on disk: playing one of its files must not stop the others downloading.
     func isKept(_ hash: String) -> Bool { entries[hash]?.keep == true }
 
     func resumeDataURL(_ hash: String) -> URL? {
         folder?.appendingPathComponent("\(hash).resume")
+    }
+
+    private static let leftFilesName = "left-files.json"
+
+    private func saveLeftFiles() {
+        guard let folder else { return }
+        let data = try? JSONEncoder().encode(leftFiles)
+        try? data?.write(to: folder.appendingPathComponent(Self.leftFilesName), options: .atomic)
     }
 
     private func save() {

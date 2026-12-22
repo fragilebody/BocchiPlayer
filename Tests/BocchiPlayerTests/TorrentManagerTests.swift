@@ -1,0 +1,192 @@
+//
+//  TorrentManagerTests.swift
+//  BocchiPlayerTests
+//
+//  What the Torrents page's actions do to torrents and their files, with a torrent session of its own
+//  that talks to nobody, in a folder of its own.
+//
+
+import Foundation
+import Testing
+@testable import BocchiPlayer
+@testable import TorrentKit
+
+@MainActor
+@Suite(.serialized) struct TorrentManagerTests {
+    /// Finished torrents, their files, and a manager for them.
+    @MainActor private final class Session {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("torrents-\(UUID().uuidString)")
+        let downloads: URL
+        let library: TorrentLibrary
+        let service: TorrentService
+        let manager: TorrentManager
+
+        init(root: URL? = nil) throws {
+            let root = root ?? self.root
+            downloads = root.appendingPathComponent("Downloads")
+            let data = root.appendingPathComponent("Data")
+            for folder in [downloads, data] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+            var settings = TorrentSettings()
+            settings.loopbackOnly = true
+            settings.extraTrackers = ["udp://127.0.0.1:9/announce"]
+            library = TorrentLibrary(folder: data)
+            service = TorrentService(settings: settings, folder: downloads)
+            manager = TorrentManager(service: service, library: library, ownFolder: downloads)
+        }
+
+        var home: URL { downloads.deletingLastPathComponent() }
+
+        /// A torrent of `names` that has all of them.
+        func addFinished(_ name: String, files: [String] = [], mediaId: Int? = 1) async throws -> TorrentHandle {
+            let url = downloads.appendingPathComponent(name)
+            if files.isEmpty {
+                try Data(repeating: 7, count: 40_000).write(to: url)
+            } else {
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                for file in files { try Data(repeating: 7, count: 40_000).write(to: url.appendingPathComponent(file)) }
+            }
+            let handle = try service.engine.add(.torrentFile(try TorrentEngine.makeTorrent(for: url, pieceSize: 16_384)), savePath: downloads)
+            library.note(handle: handle, mediaId: mediaId, title: name)
+            try await wait { handle.status.progress >= 1 && handle.status.state == .seeding }
+            return handle
+        }
+
+        /// Writes the torrents' resume data, as the app does while it runs.
+        func saveResumeData() async throws {
+            let events = service.engine.events()
+            var left = Set(service.engine.torrents.map(\.infoHash))
+            for handle in service.engine.torrents { handle.requestResumeData() }
+            for await event in events {
+                guard case .resumeData(let hash, let data) = event else { continue }
+                let url = try #require(library.resumeDataURL(hash))
+                try data.write(to: url)
+                left.remove(hash)
+                if left.isEmpty { break }
+            }
+        }
+
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            Issue.record("waited too long")
+        }
+
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: downloads.appendingPathComponent(name).path) }
+    }
+
+    @Test func removingWithFilesDeletesThem() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let handle = try await session.addFinished("Show - 01.mkv")
+        _ = try await session.addFinished("Show - 02.mkv")
+        session.manager.remove(handle.infoHash, deleteFiles: true)
+        try await session.wait { !session.exists("Show - 01.mkv") }
+        #expect(session.exists("Show - 02.mkv"))
+        #expect(session.library.leftFiles.isEmpty)
+        #expect(session.library.entries.count == 1)
+        session.service.engine.shutdown()
+    }
+
+    /// The clean-up at launch deleted them, in the app's own download folder.
+    @Test func removingOnlyTheTorrentKeepsItsFilesAcrossLaunches() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let single = try await session.addFinished("Show - 01.mkv", mediaId: 5)
+        let batch = try await session.addFinished("Batch", files: ["Batch - 01.mkv", "Batch - 02.mkv"], mediaId: 6)
+        try Data("x".utf8).write(to: session.downloads.appendingPathComponent("nobody's.mkv"))
+        session.manager.remove(single.infoHash, deleteFiles: false)
+        session.manager.remove(batch.infoHash, deleteFiles: false)
+        #expect(session.library.entries.isEmpty)
+        let left = session.library.leftFiles
+        #expect(Set(left.keys.map { ($0 as NSString).lastPathComponent }) == ["Show - 01.mkv", "Batch - 01.mkv", "Batch - 02.mkv"])
+        #expect(!left.values.contains { !$0.isComplete })
+        #expect(left.first { $0.key.hasSuffix("Show - 01.mkv") }?.value.mediaId == 5)
+        session.service.engine.shutdown()
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: false)
+        #expect(next.exists("Show - 01.mkv") && next.exists("Batch/Batch - 01.mkv") && next.exists("Batch/Batch - 02.mkv"))
+        #expect(!next.exists("nobody's.mkv"))
+        next.service.engine.shutdown()
+    }
+
+    @Test func aPausedTorrentStaysPausedAfterARelaunch() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let paused = try await session.addFinished("Show - 01.mkv"), running = try await session.addFinished("Show - 02.mkv")
+        session.manager.pause(paused.infoHash)
+        try await session.wait { paused.status.isPaused }
+        try await session.saveResumeData()
+        session.service.engine.shutdown()
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: true)
+        let pausedAgain = try #require(next.service.engine.torrent(infoHash: paused.infoHash))
+        let runningAgain = try #require(next.service.engine.torrent(infoHash: running.infoHash))
+        try await next.wait { pausedAgain.status.isPaused && runningAgain.status.progress >= 1 }
+        #expect(!runningAgain.status.isPaused)
+        next.manager.resume(paused.infoHash)
+        #expect(next.library.entries[paused.infoHash]?.isPaused == nil)
+        next.service.engine.shutdown()
+    }
+
+    @Test func keepingAFinishedTorrentLeavesItPaused() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let handle = try await session.addFinished("Show - 01.mkv")
+        session.manager.pause(handle.infoHash)
+        try await session.wait { handle.status.isPaused }
+        session.manager.setKeep(true, handle.infoHash)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(handle.status.isPaused)
+        #expect(session.library.isKept(handle.infoHash))
+        session.service.engine.shutdown()
+    }
+
+    /// Of a batch only the episode played is wanted, so it counts as finished; keeping it wants the rest.
+    @Test func keepingABatchDownloadsTheRestOfIt() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let made = try await session.addFinished("Batch", files: ["Batch - 01.mkv", "Batch - 02.mkv"])
+        let torrent = try TorrentEngine.makeTorrent(for: session.downloads.appendingPathComponent("Batch"), pieceSize: 16_384)
+        session.manager.remove(made.infoHash, deleteFiles: true)
+        try await session.wait { !session.exists("Batch/Batch - 01.mkv") }
+        let handle = try session.service.engine.add(.torrentFile(torrent), savePath: session.downloads)
+        session.library.note(handle: handle, mediaId: 1, title: "Batch")
+        session.manager.pause(handle.infoHash)
+        try await session.wait { handle.status.isPaused }
+        session.manager.setKeep(true, handle.infoHash)
+        try await session.wait { !handle.status.isPaused }
+        #expect(session.library.entries[handle.infoHash]?.isPaused == nil)
+        session.service.engine.shutdown()
+    }
+
+    @Test func finderIsShownTheFolderOrFile() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let single = try await session.addFinished("Show - 01.mkv")
+        let batch = try await session.addFinished("Batch", files: ["Batch - 01.mkv", "Batch - 02.mkv"])
+        #expect(session.manager.itemsOnDisk(of: single.infoHash).map(\.lastPathComponent) == ["Show - 01.mkv"])
+        #expect(session.manager.itemsOnDisk(of: batch.infoHash).map(\.lastPathComponent) == ["Batch"])
+        try FileManager.default.removeItem(at: session.downloads.appendingPathComponent("Show - 01.mkv"))
+        #expect(session.manager.itemsOnDisk(of: single.infoHash).isEmpty)
+        #expect(session.manager.itemsOnDisk(of: "unknown").isEmpty)
+        session.service.engine.shutdown()
+    }
+
+    @Test func aResumedTorrentIsSparedFromBothLimits() {
+        let seeding = [("a", 0.5), ("b", 1.2), ("c", 1.8), ("d", 2.5)]
+        // "d" is over the ratio and "c" shares the most, but the user resumed both. They still count.
+        #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 3, maxRatio: 2, resumed: ["c", "d"]) == ["b"])
+        #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 1, maxRatio: 0, resumed: ["a", "b", "c", "d"]).isEmpty)
+    }
+
+    @Test func onlyLeftFilesInTheFolderAreClaimed() {
+        let folder = URL(fileURLWithPath: "/tmp/Downloads")
+        let names = TorrentManager.names(ofFiles: ["/tmp/Downloads/a.mkv", "/tmp/Downloads/Batch/x/b.mkv", "/tmp/Downloads2/c.mkv",
+                                                   "/tmp/Downloads/../d.mkv"], in: folder)
+        #expect(names == ["a.mkv", "Batch"])
+    }
+}

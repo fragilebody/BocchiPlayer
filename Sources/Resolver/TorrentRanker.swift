@@ -144,8 +144,11 @@ nonisolated enum TorrentRanker {
 
     /// The magnet to add: the result's own, else one made from its hash with the default trackers.
     static func magnet(for r: TorrentResult, trackers: [String]) -> String {
-        if r.link.hasPrefix("magnet:") { return r.link }
-        var parts = ["xt=urn:btih:\(r.hash)", "dn=" + (r.title.addingPercentEncoding(withAllowedCharacters: magnetValueAllowed) ?? "")]
+        r.link.hasPrefix("magnet:") ? r.link : magnet(hash: r.hash, name: r.title, trackers: trackers)
+    }
+
+    static func magnet(hash: String, name: String, trackers: [String]) -> String {
+        var parts = ["xt=urn:btih:\(hash)", "dn=" + (name.addingPercentEncoding(withAllowedCharacters: magnetValueAllowed) ?? "")]
         parts += trackers.map { "tr=" + ($0.addingPercentEncoding(withAllowedCharacters: magnetValueAllowed) ?? $0) }
         return "magnet:?" + parts.joined(separator: "&")
     }

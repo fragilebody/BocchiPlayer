@@ -18,8 +18,10 @@ struct TorrentsView: View {
     @State private var selection: Set<String> = []
     /// Empty keeps the manager's own order: what is downloading first.
     @State private var sortOrder: [KeyPathComparator<Row>] = []
-    /// The torrents waiting for the user to confirm their removal.
-    @State private var removing: [Row] = []
+    /// The torrents the user is asked about: whether to remove them, and with their files or not.
+    @State private var removing: Removal?
+    /// The ones that would lose their files at the next launch, if the user agrees.
+    @State private var unkeeping: [Row] = []
 
     var body: some View {
         Group {
@@ -35,9 +37,23 @@ struct TorrentsView: View {
         .navigationSubtitle(subtitle)
         .toolbar { if !isCovered { toolbar } }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .confirmationDialog(removalTitle, isPresented: Binding(get: { !removing.isEmpty }, set: { if !$0 { removing = [] } })) {
-            Button("Remove and Delete Files", role: .destructive) { remove(deleteFiles: true) }
-            Button("Remove, Keep Files") { remove(deleteFiles: false) }
+        .confirmationDialog(removing?.title ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { removal in
+            if removal.hasFiles {
+                Button(removal.isOne ? "Remove Torrent and Files" : "Remove Torrents and Files", role: .destructive) {
+                    remove(removal, deleteFiles: true)
+                }
+                Button(removal.isOne ? "Remove Torrent Only" : "Remove Torrents Only") { remove(removal, deleteFiles: false) }
+            } else {
+                Button(removal.isOne ? "Remove Torrent" : "Remove Torrents", role: .destructive) { remove(removal, deleteFiles: true) }
+            }
+        } message: { Text($0.message) }
+        .confirmationDialog(unkeeping.count == 1 ? "Stop keeping “\(unkeeping[0].name)” on disk?" : "Stop keeping \(unkeeping.count) torrents on disk?",
+                            isPresented: Binding(get: { !unkeeping.isEmpty }, set: { if !$0 { unkeeping = [] } }),
+                            presenting: unkeeping) { rows in
+            Button("Stop Keeping", role: .destructive) { rows.forEach { manager.setKeep(false, $0.hash) } }
+        } message: { _ in
+            Text("The files are deleted the next time you open BocchiPlayer, because Settings ▸ Torrents is set not to keep streamed files.")
         }
         .onAppear { TorrentManager.shared.start() }
     }
@@ -83,7 +99,7 @@ struct TorrentsView: View {
         } primaryAction: { hashes in
             if let mediaId = rows(hashes).first?.mediaId { BocchiNavigation.shared.show(mediaId: mediaId) }
         }
-        .onDeleteCommand { removing = rows(selection) }
+        .onDeleteCommand { askToRemove(rows(selection)) }
     }
 
     @ToolbarContentBuilder
@@ -103,7 +119,7 @@ struct TorrentsView: View {
                     .help("Pause")
                     .disabled(selected.isEmpty)
             }
-            Button { removing = selected } label: { Label("Remove…", systemImage: "trash") }
+            Button { askToRemove(selected) } label: { Label("Remove…", systemImage: "trash") }
                 .help("Remove…")
                 .disabled(selected.isEmpty)
         }
@@ -114,19 +130,20 @@ struct TorrentsView: View {
         if !rows.isEmpty {
             if rows.contains(where: \.status.isPaused) { Button("Resume") { resume(rows) } }
             if rows.contains(where: { !$0.status.isPaused }) { Button("Pause") { pause(rows) } }
-            Toggle("Keep on Disk", isOn: Binding(get: { rows.allSatisfy(\.keep) },
-                                                 set: { keep in rows.forEach { manager.setKeep(keep, $0.hash) } }))
+            Toggle("Keep on Disk", isOn: Binding(get: { rows.allSatisfy(\.keep) }, set: { setKeep($0, rows) }))
             Divider()
-            if rows.count == 1, let mediaId = rows[0].mediaId {
+            if let mediaId = Self.anime(of: rows) {
                 Button("Show Anime") { BocchiNavigation.shared.show(mediaId: mediaId) }
             }
             Button("Show in Finder") { Self.showInFinder(rows) }
+                // The drive isn't connected, or nothing was downloaded yet.
+                .disabled(rows.allSatisfy { manager.itemsOnDisk(of: $0.hash).isEmpty })
             Button(rows.count == 1 ? "Copy Magnet Link" : "Copy Magnet Links") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(rows.map { "magnet:?xt=urn:btih:\($0.hash)" }.joined(separator: "\n"), forType: .string)
+                NSPasteboard.general.setString(rows.map(Self.magnet).joined(separator: "\n"), forType: .string)
             }
             Divider()
-            Button("Remove…", role: .destructive) { removing = rows }
+            Button("Remove…", role: .destructive) { askToRemove(rows) }
         }
     }
 
@@ -138,21 +155,51 @@ struct TorrentsView: View {
     private func pause(_ rows: [Row]) { rows.forEach { manager.pause($0.hash) } }
     private func resume(_ rows: [Row]) { rows.forEach { manager.resume($0.hash) } }
 
-    private func remove(deleteFiles: Bool) {
-        for row in removing { manager.remove(row.hash, deleteFiles: deleteFiles) }
-        selection.subtract(removing.map(\.hash))
-        removing = []
+    private func askToRemove(_ rows: [Row]) {
+        removing = rows.isEmpty ? nil : Removal(rows: rows, hasFiles: rows.contains { manager.knowsFiles($0.hash) })
     }
 
-    private var removalTitle: String {
-        removing.count == 1 ? "Remove “\(removing[0].name)”?" : "Remove \(removing.count) torrents?"
+    private func remove(_ removal: Removal, deleteFiles: Bool) {
+        for row in removal.rows { manager.remove(row.hash, deleteFiles: deleteFiles) }
+        selection.subtract(removal.rows.map(\.hash))
+    }
+
+    /// What the question before removing says.
+    struct Removal {
+        var rows: [Row]
+        /// Whether any of them knows its files. Without, there is nothing to choose.
+        var hasFiles: Bool
+
+        var isOne: Bool { rows.count == 1 }
+
+        var title: String { isOne ? "Remove “\(rows[0].name)”?" : "Remove \(rows.count) torrents?" }
+
+        var message: String {
+            guard hasFiles else { return "Nothing was downloaded yet." }
+            let bytes = rows.reduce(0) { $0 + $1.status.totalWantedDone }
+            let size = bytes > 0 ? "\(isOne ? "It has" : "They have") \(bytes.formatted(.byteCount(style: .file))) on disk. " : ""
+            return size + (isOne ? "Removing only the torrent stops downloading and sharing it, and leaves its files where they are. "
+                                 : "Removing only the torrents stops downloading and sharing them, and leaves their files where they are. ")
+                + "Deleted files don't go to the Trash."
+        }
+    }
+
+    private func setKeep(_ keep: Bool, _ rows: [Row]) {
+        if !keep, !BocchiSettings.shared.keepFiles { unkeeping = rows } else { rows.forEach { manager.setKeep(keep, $0.hash) } }
+    }
+
+    /// The anime all of `rows` are for.
+    static func anime(of rows: [Row]) -> Int? {
+        Set(rows.map(\.mediaId)).count == 1 ? rows[0].mediaId : nil
+    }
+
+    static func magnet(_ row: Row) -> String {
+        TorrentRanker.magnet(hash: row.hash, name: row.name, trackers: TrackerScraper.defaultTrackers)
     }
 
     static func showInFinder(_ rows: [Row]) {
-        NSWorkspace.shared.activateFileViewerSelecting(rows.map { row in
-            let url = row.savePath.appendingPathComponent(row.name)
-            return FileManager.default.fileExists(atPath: url.path) ? url : row.savePath
-        })
+        let items = rows.flatMap { TorrentManager.shared.itemsOnDisk(of: $0.hash) }
+        if !items.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(items) }
     }
 
     private var subtitle: String {
