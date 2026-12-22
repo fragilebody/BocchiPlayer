@@ -114,6 +114,46 @@ final class SourceResolver {
         return search
     }
 
+    /// The last search made for an episode, for a while: the next episode's is made before it plays.
+    private var kept: (key: String, search: SourceSearch, made: Date)?
+    private static let searchKeptFor: TimeInterval = 600
+
+    private func keep(_ search: SourceSearch, _ key: String) { kept = (key, search, Date()) }
+
+    func keptSearch(mediaId: Int, episode: Int) -> SourceSearch? {
+        guard let kept, kept.key == "\(mediaId):\(episode)", kept.search.best != nil,
+              Date().timeIntervalSince(kept.made) < Self.searchKeptFor else { return nil }
+        return kept.search
+    }
+
+    /// Searches for an episode that will probably play next. The search is kept for when it does.
+    /// - Returns: The torrent to prepare. Nil when a torrent here has the episode, or none is picked automatically.
+    func searchAhead(media: ALMedia, episode: Int) async throws -> TorrentResult? {
+        let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode, needingIDs: true,
+                                                        waitingAtMost: BocchiConstants.Cache.playbackDataWait)
+        let key = "\(media.id):\(episode)"
+        guard overrides[key] == nil, knownTorrent(for: media, episode: episode, zip: zip) == nil else { return nil }
+        let search = try await search(media: media, episode: episode, zip: zip)
+        await search.untilComplete()
+        keep(search, key)
+        nextKey = key
+        return BocchiSettings.sourcePreferences.autoSelect ? search.best : nil
+    }
+
+    /// The episode `kept` was made for ahead of time.
+    private var nextKey: String?
+
+    /// A torrent already chosen for this anime (a batch) that has the episode.
+    private func knownTorrent(for media: ALMedia, episode: Int, zip: AniZipData?) -> (handle: TorrentHandle, file: TorrentFile, title: String)? {
+        for known in torrents(for: media.id) {
+            if let handle = torrents.engine.torrent(infoHash: known.hash), handle.hasMetadata,
+               let file = mapFile(handle, media: media, episode: episode, zip: zip, numbered: true) {
+                return (handle, file, known.title)
+            }
+        }
+        return nil
+    }
+
     // MARK: - Playing
 
     /// For `AnimeServer`, which runs off the main actor.
@@ -131,22 +171,26 @@ final class SourceResolver {
             return try await play(picked, media: media, episode: episode, zip: zip, startSeconds: startSeconds)
         }
 
-        // A torrent already chosen for this anime (a batch) that has the episode.
-        for known in torrents(for: media.id) {
-            if let handle = torrents.engine.torrent(infoHash: known.hash), handle.hasMetadata,
-               let file = mapFile(handle, media: media, episode: episode, zip: zip, numbered: true) {
-                Log.playback.notice("Episode \(episode) from the torrent already chosen: \(known.title, privacy: .public)")
-                let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
-                                                         startSeconds: startSeconds)
-                BufferingStatus.watch(handle, file: file)
-                return source
-            }
+        if let (handle, file, title) = knownTorrent(for: media, episode: episode, zip: zip) {
+            Log.playback.notice("Episode \(episode) from the torrent already chosen: \(title, privacy: .public)")
+            let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
+                                                     startSeconds: startSeconds)
+            BufferingStatus.watch(handle, file: file)
+            return source
         }
 
-        let count = sources().count
-        Log.playback.notice("Searching \(count) sources for \(media.id) episode \(episode)")
-        PlaybackManager.shared.preparationMessage = count == 1 ? "Searching for torrents…" : "Searching \(count) sources…"
-        let search = try await search(media: media, episode: episode, zip: zip)
+        let search: SourceSearch
+        if nextKey == key, let made = keptSearch(mediaId: media.id, episode: episode) {
+            Log.playback.notice("Episode \(episode) was searched for ahead: \(made.results.count) torrents")
+            search = made
+        } else {
+            let count = sources().count
+            Log.playback.notice("Searching \(count) sources for \(media.id) episode \(episode)")
+            PlaybackManager.shared.preparationMessage = count == 1 ? "Searching for torrents…" : "Searching \(count) sources…"
+            search = try await self.search(media: media, episode: episode, zip: zip)
+            keep(search, key)
+        }
+        nextKey = nil
         guard search.best != nil else {
             throw SourceError.nothingFound(search.problems)
         }
@@ -156,6 +200,7 @@ final class SourceResolver {
     }
 
     private func play(_ result: TorrentResult, media: ALMedia, episode: Int, zip: AniZipData?, startSeconds: Double) async throws -> PlaybackSource {
+        TorrentPreparer.shared.take(result)
         let magnet = TorrentRanker.magnet(for: result, trackers: TrackerScraper.defaultTrackers)
         let hash = TorrentRanker.infoHash(fromMagnet: magnet) ?? result.hash
         Log.playback.notice("Opening \(result.title, privacy: .public)")
@@ -176,6 +221,8 @@ final class SourceResolver {
         let listTime = ContinuousClock.now - began
         Log.playback.notice("Got the file list of \(result.title, privacy: .public): \(handle.files.count) files")
         guard let file = mapFile(handle, media: media, episode: episode, zip: zip) else {
+            // Prepared before it was chosen, it would stay with nothing to download.
+            if handle.selectsNothing { torrents.engine.remove(handle, deleteFiles: false) }
             throw SourceError.episodeNotInTorrent
         }
         remember(ChosenTorrent(hash: handle.infoHash, magnet: magnet, title: result.title, isBatch: result.isBatch), for: media.id)

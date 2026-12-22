@@ -43,10 +43,12 @@ final class TorrentPickerPresenter: ObservableObject {
     }
 
     func finish(_ result: TorrentResult?) {
-        let pending = request
+        guard let pending = request else { return }
         request = nil
-        pending?.search.cancel()
-        pending?.completion(result)
+        pending.search.cancel()
+        // One that was chosen goes on where preparing it got to.
+        if result == nil, pending.autoplay { TorrentPreparer.shared.drop() }
+        pending.completion(result)
     }
 
     /// "Choose Torrent…" on an anime's page: search, let the user pick, then play that episode.
@@ -159,7 +161,11 @@ struct TorrentPickerSheet: View {
             }
             if counting, let best = search.best { play(best) }
         }
-        .onChange(of: search.best?.id) { if followsBest { selection = search.best?.id } }
+        .onChange(of: search.best?.id, initial: true) {
+            if followsBest { selection = search.best?.id }
+            // It plays in a few seconds: by then it has peers.
+            if counting, let best = search.best { TorrentPreparer.shared.prepare(best) }
+        }
     }
 
     private var waitsForSources: Bool { !search.allAnswered && patience > 0 }

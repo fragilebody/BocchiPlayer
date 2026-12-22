@@ -25,7 +25,11 @@ nonisolated final class TorrentService: @unchecked Sendable {
     }
 
     let engine: TorrentEngine
-    private let state: OSAllocatedUnfairLock<URL>
+    private struct State {
+        var folder: URL
+        var preparedHash: String?
+    }
+    private let state: OSAllocatedUnfairLock<State>
     private let memoryFile: URL?
     /// Of the last session. Its port is used while Settings leave the port to the system.
     private let last: TorrentSessionMemory
@@ -36,7 +40,7 @@ nonisolated final class TorrentService: @unchecked Sendable {
         self.memoryFile = memoryFile
         last = TorrentSessionMemory(contentsOf: memoryFile)
         engine = TorrentEngine(settings: Self.complete(settings, port: last.port), dhtState: last.dhtState)
-        state = OSAllocatedUnfairLock(initialState: folder)
+        state = OSAllocatedUnfairLock(initialState: State(folder: folder))
     }
 
     private static func complete(_ settings: TorrentSettings, port: UInt16?) -> TorrentSettings {
@@ -63,8 +67,20 @@ nonisolated final class TorrentService: @unchecked Sendable {
 
     /// Where new torrents are saved.
     var downloadFolder: URL {
-        get { state.withLock { $0 } }
-        set { state.withLock { $0 = newValue } }
+        get { state.withLock { $0.folder } }
+        set { state.withLock { $0.folder = newValue } }
+    }
+
+    /// The torrent joined before it is chosen (`TorrentPreparer`).
+    var preparedHash: String? {
+        get { state.withLock { $0.preparedHash } }
+        set { state.withLock { $0.preparedHash = newValue } }
+    }
+
+    /// The user's torrents: all but the one that is only prepared.
+    var torrents: [TorrentHandle] {
+        let prepared = preparedHash
+        return engine.torrents.filter { $0.infoHash != prepared }
     }
 
     /// Adds a torrent (or finds the one already added) and waits for its file list.
@@ -101,7 +117,11 @@ nonisolated final class TorrentService: @unchecked Sendable {
         if file.progress >= 1, FileManager.default.fileExists(atPath: url.path), !Self.forcesStreaming {
             return PlaybackSource(url: url, method: .directPlay, sourceId: sourceId)
         }
-        if downloadOthers {
+        if downloadOthers, handle.selectsNothing {
+            // Prepared before it was chosen, when none of its files were wanted.
+            let count = (handle.files.map(\.index).max() ?? file.index) + 1
+            handle.setPriorities((0..<count).map { $0 == file.index ? .top : .normal })
+        } else if downloadOthers {
             handle.setPriority(.top, forFile: file.index)
         } else {
             handle.selectOnly(fileIndex: file.index)

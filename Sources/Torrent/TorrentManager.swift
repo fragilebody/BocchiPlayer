@@ -142,7 +142,7 @@ final class TorrentManager: ObservableObject {
         }
         let folder = service.downloadFolder.standardizedFileURL
         guard folder == ownFolder.standardizedFileURL else { return }
-        let torrents = service.engine.torrents
+        let torrents = service.torrents
         guard torrents.allSatisfy(\.hasMetadata) else { return }
         let claimed = Self.claimedNames(torrents.map { ($0.infoHash, $0.files.map(\.path)) })
             .union(Self.names(ofFiles: library.leftFiles.keys, in: folder))
@@ -201,6 +201,8 @@ final class TorrentManager: ObservableObject {
             Log.playback.notice("Torrent \(hash, privacy: .public) metadata: \(self.displayName(hash), privacy: .public), \(handle?.files.count ?? 0) files")
             handle?.requestResumeData()
         case .finished(let hash):
+            // "Has all it wants", said of one that wants nothing yet.
+            guard hash != service.preparedHash else { return }
             Log.playback.notice("Torrent \(hash, privacy: .public) finished: \(self.displayName(hash), privacy: .public)")
             service.engine.torrent(infoHash: hash)?.requestResumeData()
             enforceSeedingLimit()
@@ -213,7 +215,7 @@ final class TorrentManager: ObservableObject {
     }
 
     private func tick() {
-        let fresh = service.engine.torrents.map { handle in
+        let fresh = service.torrents.map { handle in
             let entry = library.entries[handle.infoHash]
             let status = handle.status
             return Row(hash: handle.infoHash, name: status.name.isEmpty ? entry?.title ?? handle.infoHash : status.name,
@@ -223,11 +225,14 @@ final class TorrentManager: ObservableObject {
         enforceSeedingLimit()
         // Streaming from a paused torrent starts it for good. Playing its finished file doesn't.
         if let hash = playingStream?.hash { library.setPaused(false, hash) }
-        announceFinishedStream()
+        let isStreaming = announceFinishedStream()
+        let playback = PlaybackManager.shared
+        TorrentPreparer.shared.check(current: playback.currentItem?.id, isPlaying: playback.currentSource != nil)
+        NextEpisodeFinder.shared.check(isComplete: playback.currentSource != nil && !isStreaming)
         logStream(fresh)
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
-            for handle in service.engine.torrents where handle.hasMetadata { handle.requestResumeData() }
+            for handle in service.torrents where handle.hasMetadata { handle.requestResumeData() }
             rememberSession()
         }
     }
@@ -291,12 +296,13 @@ final class TorrentManager: ObservableObject {
 
     /// The episode playing from a torrent stream has all its pieces now: the player's seek-bar
     /// previews can read the file on disk instead of only what it has buffered.
-    private func announceFinishedStream() {
-        let playback = PlaybackManager.shared
-        guard let stream = playingStream,
-              let handle = service.engine.torrent(infoHash: stream.hash),
-              let file = handle.files.first(where: { $0.index == stream.index }), file.progress >= 1 else { return }
-        playback.previewFileReady(handle.url(of: file), sourceId: stream.sourceId)
+    /// - Returns: Whether a stream plays that is still being downloaded.
+    private func announceFinishedStream() -> Bool {
+        guard let stream = playingStream, let handle = service.engine.torrent(infoHash: stream.hash),
+              let file = handle.files.first(where: { $0.index == stream.index }) else { return false }
+        guard file.progress >= 1 else { return true }
+        PlaybackManager.shared.previewFileReady(handle.url(of: file), sourceId: stream.sourceId)
+        return false
     }
 
     /// A torrent's videos by name (none until its file list is known).
@@ -415,7 +421,7 @@ final class TorrentManager: ObservableObject {
         #if DEBUG
         if ProcessInfo.processInfo.environment["BOCCHI_SAMPLE_TORRENTS"] != nil { return SampleTorrents.videos }
         #endif
-        return service.engine.torrents.filter(\.hasMetadata).flatMap { handle in
+        return service.torrents.filter(\.hasMetadata).flatMap { handle in
             let entry = library.entries[handle.infoHash]
             let status = handle.status
             // Asked every second while anything downloads: one that has everything is only read once.
@@ -465,7 +471,7 @@ final class TorrentManager: ObservableObject {
         let countLimit = max(BocchiSettings.shared.seedingLimit, 0)
         let ratioLimit = max(BocchiSettings.shared.seedingRatioLimit, 0)
         let playing = PlaybackManager.shared.currentSource?.sourceId?.split(separator: ":").first.map(String.init)
-        let handles = service.engine.torrents
+        let handles = service.torrents
         let candidates = handles.compactMap { handle -> (hash: String, ratio: Double)? in
             let s = handle.status
             guard (s.state == .seeding || s.state == .finished), !s.isPaused else { return nil }
@@ -516,7 +522,7 @@ final class TorrentManager: ObservableObject {
     }
 
     private func saveResumeData(timeout: Duration) async {
-        let handles = service.engine.torrents.filter { $0.hasMetadata && library.entries[$0.infoHash] != nil }
+        let handles = service.torrents.filter { $0.hasMetadata && library.entries[$0.infoHash] != nil }
         guard !handles.isEmpty else { return }
         // Not a task group (see `SourceSearch`): each torrent's wait, and a timer that
         // ends them all, as plain tasks.
