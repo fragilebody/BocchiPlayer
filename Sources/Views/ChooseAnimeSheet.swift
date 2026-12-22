@@ -92,7 +92,7 @@ struct ChooseAnimeSheet: View {
 
     static func detail(_ media: ALMedia) -> String {
         [AniListMapper.formatLabel(media.format), WatchlistFilters.year(of: media).map(String.init),
-         media.isMovie ? nil : media.episodes.map { "\($0) episodes" }].compactMap { $0 }.joined(separator: " · ")
+         media.isMovie ? nil : media.episodes.map { "\($0) \($0 == 1 ? "episode" : "episodes")" }].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func search() async {

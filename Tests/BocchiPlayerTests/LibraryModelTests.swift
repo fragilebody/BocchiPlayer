@@ -22,6 +22,10 @@ import KitaCore
         var left: [String: TorrentLibrary.LeftFile] = [:]
         var picked: [(title: String, mediaId: Int)] = []
         var hasPick = false
+        var removedTorrents: [String] = []
+        var trashed: [String] = []
+        var trashFails = false
+        var gone: Set<String> = []
         var unfinishedTorrent: Date?
         let history = WatchHistory(url: nil)
         /// Titles AniList was asked for.
@@ -52,7 +56,13 @@ import KitaCore
                     try await asked.ask(title)
                     return await Array(all().values)
                 }, media: { id in try #require(await all()[id]) }, aniZip: { _ in nil }),
-                hasPick: { [unowned self] _, _ in hasPick }, unfinishedTorrent: { [unowned self] _, _ in unfinishedTorrent }))
+                hasPick: { [unowned self] _, _ in hasPick }, removeTorrent: { [unowned self] in removedTorrents.append($0) }, willTrash: { _ in },
+                // Never the user's Trash.
+                trash: { [unowned self] url in
+                    if trashFails { throw CocoaError(.featureUnsupported) }
+                    trashed.append(url.lastPathComponent)
+                    try FileManager.default.removeItem(at: url)
+                }, didTrash: { [unowned self] in gone.formUnion($0) }, unfinishedTorrent: { [unowned self] _, _ in unfinishedTorrent }))
         }
 
         func add(_ id: Int, _ title: String, episodes: Int = 12) {
@@ -78,7 +88,7 @@ import KitaCore
 
         func video(_ path: String, progress: Double, mediaId: Int? = nil, kept: Bool = false, checking: Bool = false) -> TorrentManager.Video {
             TorrentManager.Video(path: path, hash: "abc", index: 0, size: 1000, progress: progress, mediaId: mediaId, isKept: kept,
-                                 isChecking: checking, added: Date())
+                                 isChecking: checking, isTorrentDone: progress >= 1, added: Date())
         }
 
         deinit { try? FileManager.default.removeItem(at: root) }
@@ -244,6 +254,102 @@ import KitaCore
         #expect(await world.asked.titles.isEmpty)
     }
 
+    // MARK: - Deleting
+
+    @Test func onlyDownloadsGoToTheTrash() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let download = try world.file("Mushishi - 01 [1080p].mkv")
+        let own = try world.file("Mushishi - 02 [1080p].mkv", in: world.mine)
+        world.model.add([world.mine])
+        await world.refresh()
+        let files = world.model.anime[0].files
+        #expect(world.model.trashable(files).map(\.path) == [download])
+        #expect(world.model.moveToTrash(files).failed.isEmpty)
+        #expect(world.trashed == ["Mushishi - 01 [1080p].mkv"])
+        #expect(FileManager.default.fileExists(atPath: own))
+        #expect(world.model.anime[0].files.map(\.path) == [own])
+        // Downloaded again, it is listed again.
+        try world.file("Mushishi - 01 [1080p].mkv")
+        await world.refresh()
+        #expect(world.model.anime[0].files.count == 2)
+    }
+
+    @Test func linksOutOfTheDownloadFolderAreRefused() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let own = try world.file("Mushishi - 02 [1080p].mkv", in: world.mine)
+        let inside = try world.file("Mushishi - 01 [1080p].mkv")
+        let manager = FileManager.default
+        try manager.createSymbolicLink(at: world.downloads.appendingPathComponent("linked"), withDestinationURL: world.mine)
+        try manager.createSymbolicLink(at: world.downloads.appendingPathComponent("Mushishi - 05 [1080p].mkv"), withDestinationURL: URL(fileURLWithPath: own))
+        func isInside(_ path: String) -> Bool { LibraryModel.isReallyInside(URL(fileURLWithPath: path), world.downloads) }
+        #expect(isInside(inside))
+        #expect(!isInside(own))
+        #expect(!isInside(world.downloads.path + "/linked/Mushishi - 02 [1080p].mkv"))
+        #expect(!isInside(world.downloads.path + "/Mushishi - 05 [1080p].mkv"))
+        #expect(!isInside(world.downloads.path + "/../Mine/Mushishi - 02 [1080p].mkv"))
+        #expect(!isInside(world.downloads.path) && !isInside(world.mine.path))
+        #expect(!LibraryModel.isReallyInside(URL(fileURLWithPath: own), URL(fileURLWithPath: "/")))
+
+        // Were such a path listed all the same, it would stay.
+        var file = LibraryFile(path: world.downloads.path + "/linked/Mushishi - 02 [1080p].mkv", size: 1, added: .now, isDownload: true,
+                               isConnected: true, isDownloading: false)
+        file.mediaId = 1
+        #expect(world.model.moveToTrash([file]).failed == [file])
+        #expect(manager.fileExists(atPath: own) && world.trashed.isEmpty)
+        await world.refresh()
+        #expect(world.model.anime[0].files.map(\.path) == [inside])
+    }
+
+    @Test func aFinishedTorrentGoesWithItsFileButNotAnUnfinishedOne() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let path = try world.file("Mushishi - 01 [1080p].mkv")
+        var video = world.video(path, progress: 1, mediaId: 1)
+        video.isTorrentDone = false
+        world.torrents = [video]
+        await world.refresh()
+        #expect(world.model.trashable(world.model.anime[0].files).isEmpty)
+        #expect(world.model.moveToTrash(world.model.anime[0].files).failed.isEmpty)
+        #expect(world.removedTorrents.isEmpty && world.trashed.isEmpty)
+        world.torrents = [world.video(path, progress: 1, mediaId: 1)]
+        await world.refresh()
+        #expect(world.model.hasTorrent(world.model.anime[0].files))
+        _ = world.model.moveToTrash(world.model.anime[0].files)
+        #expect(world.removedTorrents == ["abc"] && world.trashed.count == 1)
+    }
+
+    /// On a drive without a Trash nothing is deleted instead.
+    @Test func aFileThatCannotBeMovedStays() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let path = try world.file("Mushishi - 01 [1080p].mkv")
+        await world.refresh()
+        world.trashFails = true
+        let result = world.model.moveToTrash(world.model.anime[0].files)
+        #expect(result.failed.map(\.path) == [path] && result.error != nil)
+        #expect(FileManager.default.fileExists(atPath: path) && world.model.anime.first?.files.count == 1)
+        // Still noted as kept, or the clean-up at launch would delete it.
+        #expect(world.gone.isEmpty)
+        world.trashFails = false
+        _ = world.model.moveToTrash(world.model.anime[0].files)
+        #expect(world.gone == [path])
+    }
+
+    @Test func watchedEpisodesAreTheWatchedOnes() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        world.media[1]?.mediaListEntry = ALListEntry(id: 1, status: .current, progress: 3)
+        for n in 1...6 { try world.file("Mushishi - 0\(n) [1080p].mkv") }
+        try world.file("Mushishi - NCOP1 [1080p].mkv")
+        world.history.setPlayed(true, "al:1:5")
+        // Being watched again.
+        world.history.record("al:1:2", position: 300, duration: 1400)
+        await world.refresh()
+        #expect(world.model.watched(world.model.anime[0].files).map(\.episode) == [1, 3, 5])
+    }
+
     // MARK: - Playing
 
     @Test func theFilePlaysUnlessSomethingWasPicked() async throws {
@@ -353,6 +459,18 @@ import KitaCore
 
     @Test func theFilesPageIsLatestFirstWithExtrasLast() {
         #expect(LibraryFilesView.latestFirst([file(1), file(2), file(nil)]).map(\.episode) == [2, 1, nil])
+    }
+
+    @Test func theQuestionBeforeTheTrash() {
+        let one = LibraryActions.TrashQuestion(files: [file(3)], anime: "Mushishi")
+        #expect(one.title == "Move episode 3 of Mushishi to the Trash?")
+        #expect(one.message.contains("once you empty the Trash") && !one.message.contains("torrents"))
+        var other = file(1)
+        other.mediaId = 2
+        let many = LibraryActions.TrashQuestion(files: [file(1), file(2), other], areWatched: true, hasTorrent: true)
+        #expect(many.title == "Move 3 watched episodes to the Trash?")
+        #expect(many.message.contains("from 2 anime") && many.message.contains("torrents are removed too"))
+        #expect(LibraryActions.TrashQuestion(files: [file(nil, "clip-")]).title == "Move “clip-extra.mkv” to the Trash?")
     }
 
     @Test func aPagesRoute() {

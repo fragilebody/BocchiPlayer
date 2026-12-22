@@ -92,6 +92,10 @@ struct LibraryView: View {
                 .help("Add videos or folders")
             Menu {
                 Button("Library Folders…") { BocchiRouter.shared.isShowingLibraryFolders = true }
+                Divider()
+                let watched = library.watched(library.trashable(library.anime.flatMap(\.files)))
+                Button("Move Watched Episodes to Trash…") { LibraryActions.moveToTrash(watched, areWatched: true) }
+                    .disabled(watched.isEmpty)
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
@@ -189,7 +193,7 @@ struct LibraryAnimeMenu: View {
         if let file = anime.files.first {
             Button("Choose Another Anime…") { BocchiRouter.shared.choosingAnime = file }
         }
-        LibraryRemovalItems(files: anime.files)
+        LibraryRemovalItems(files: anime.files, anime: anime)
     }
 }
 
@@ -214,18 +218,32 @@ struct LibraryFileMenu: View {
         Button("Show in Finder") { LibraryActions.showInFinder([file]) }
             .disabled(!file.isConnected)
         Button(file.mediaId == nil ? "Choose Anime…" : "Choose Another Anime…") { BocchiRouter.shared.choosingAnime = file }
-        LibraryRemovalItems(files: [file])
+        LibraryRemovalItems(files: [file], anime: LibraryModel.shared.anime.first { $0.id == file.mediaId })
     }
 }
 
-/// What can be done to get rid of files: the user's own are only taken off the list.
+/// What can be done to get rid of files: downloads go to the Trash, the user's own are only taken off the list.
 struct LibraryRemovalItems: View {
     let files: [LibraryFile]
+    var anime: LibraryAnime?
 
     var body: some View {
+        let library = LibraryModel.shared
+        let title = anime.map { $0.title(BocchiSettings.titleLanguage) }
+        Divider()
+        if files.contains(where: \.isDownload) {
+            let trashable = library.trashable(files)
+            if files.count > 1 {
+                let watched = library.watched(trashable)
+                Button("Move Watched Episodes to Trash…") { LibraryActions.moveToTrash(watched, of: title, areWatched: true) }
+                    .disabled(watched.isEmpty)
+            }
+            // Not while its torrent is downloading, or the drive isn't there.
+            Button("Move to Trash…", role: .destructive) { LibraryActions.moveToTrash(trashable, of: title) }
+                .disabled(trashable.isEmpty)
+        }
         if files.contains(where: { !$0.isDownload }) {
-            Divider()
-            Button("Remove from Library") { LibraryModel.shared.removeFromLibrary(files) }
+            Button("Remove from Library") { library.removeFromLibrary(files) }
         }
     }
 }

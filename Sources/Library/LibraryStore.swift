@@ -98,6 +98,12 @@ final class LibraryStore {
         save()
     }
 
+    /// The files are gone. Unlike `removeFiles`, one that comes back is listed again.
+    func forget(_ paths: Set<String>) {
+        state.records = state.records.filter { !paths.contains($0.key) }
+        save()
+    }
+
     func setRecords(_ records: [String: LibraryRecord]) {
         guard records != state.records else { return }
         state.records = records

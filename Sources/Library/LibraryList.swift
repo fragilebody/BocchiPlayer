@@ -136,6 +136,52 @@ enum LibraryActions {
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 
+    /// Asks first, always.
+    static func moveToTrash(_ files: [LibraryFile], of anime: String? = nil, areWatched: Bool = false) {
+        let library = LibraryModel.shared
+        let files = library.trashable(files)
+        guard !files.isEmpty else { return }
+        let question = TrashQuestion(files: files, anime: anime, areWatched: areWatched, hasTorrent: library.hasTorrent(files))
+        let alert = NSAlert()
+        alert.messageText = question.title
+        alert.informativeText = question.message
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let (failed, error) = library.moveToTrash(files)
+        guard let first = failed.first else { return }
+        AppState.shared.errorMessage = (failed.count == 1 ? "“\(first.name)” couldn't be moved to the Trash" : "\(failed.count) files couldn't be moved to the Trash")
+            + (error.map { ": \($0.localizedDescription)" } ?? ".")
+    }
+
+    /// What is asked before files go to the Trash.
+    struct TrashQuestion {
+        var files: [LibraryFile]
+        /// The anime they are all of.
+        var anime: String?
+        var areWatched = false
+        var hasTorrent = false
+
+        var title: String {
+            if files.count == 1, let file = files.first {
+                guard let anime, let episode = file.episode else { return "Move “\(file.name)” to the Trash?" }
+                return "Move episode \(episode) of \(anime) to the Trash?"
+            }
+            let what = "\(files.count.formatted()) \(areWatched ? "watched episodes" : "files")"
+            return "Move \(what)\(anime.map { " of \($0)" } ?? "") to the Trash?"
+        }
+
+        var message: String {
+            let size = files.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file))
+            var parts: [String] = []
+            let shows = Set(files.compactMap(\.mediaId)).count
+            if anime == nil, shows > 1 { parts.append("They are from \(shows) anime.") }
+            parts.append("The space (\(size)) comes back once you empty the Trash.")
+            if hasTorrent { parts.append("Their torrents are removed too, and stop sharing.") }
+            return parts.joined(separator: " ")
+        }
+    }
+
     /// File ▸ Add to Library…: videos and folders, added where they are.
     static func add() {
         let panel = NSOpenPanel()

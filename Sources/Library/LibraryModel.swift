@@ -8,6 +8,7 @@
 
 import AppKit
 import Combine
+import Darwin
 import Foundation
 import Observation
 import os
@@ -89,6 +90,13 @@ final class LibraryModel {
         var identifier: FileIdentifier
         /// A torrent or stream was picked for the next play of the episode.
         var hasPick: (_ mediaId: Int, _ episode: Int) -> Bool
+        /// Removes a torrent and leaves its files.
+        var removeTorrent: (_ hash: String) -> Void
+        /// Files are about to go: the player lets go of them.
+        var willTrash: (_ paths: Set<String>) -> Void
+        var trash: (URL) throws -> Void
+        /// They are gone. Those that couldn't be moved aren't among them: they are still to be kept.
+        var didTrash: (_ paths: Set<String>) -> Void
         /// When the torrent was added that Play would go on downloading the episode from.
         var unfinishedTorrent: (_ mediaId: Int, _ episode: Int) -> Date?
     }
@@ -104,6 +112,8 @@ final class LibraryModel {
     @ObservationIgnored private var asked: (episodeId: String, path: String)?
     /// Path → "hash:index", what the player knows a torrent's file by.
     @ObservationIgnored private var torrentIDs: [String: String] = [:]
+    /// The files of torrents that aren't done.
+    @ObservationIgnored private var downloadingTorrents: Set<String> = []
 
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var needsScan = false
@@ -176,7 +186,7 @@ final class LibraryModel {
     private func torrentsChanged(_ rows: [TorrentManager.Row]) {
         let videos = around.torrents()
         updateProgress(videos)
-        let state = videos.map { "\($0.hash):\($0.index):\($0.progress >= 1):\($0.isKept):\($0.isChecking)" }
+        let state = videos.map { "\($0.hash):\($0.index):\($0.progress >= 1):\($0.isKept):\($0.isChecking):\($0.isTorrentDone)" }
         guard state != torrentState else { return }
         torrentState = state
         scanSoon()
@@ -193,6 +203,7 @@ final class LibraryModel {
         let left = around.leftFiles()
         let downloads = around.downloadFolder().path
         torrentIDs = Dictionary(videos.map { ($0.path, "\($0.hash):\($0.index)") }, uniquingKeysWith: { a, _ in a })
+        downloadingTorrents = Set(videos.filter { !$0.isTorrentDone }.map(\.path))
         // A torrent says what is finished: its files are full size, or nearly, long before.
         var skipped = store.removed
         for video in videos where video.progress < 1 && !(video.isChecking && store.records[video.path] != nil) { skipped.insert(video.path) }
@@ -401,6 +412,74 @@ final class LibraryModel {
         scanSoon()
     }
 
+    // MARK: - Deleting
+
+    /// Those of `files` that can go to the Trash: only what is in the app's download folder, and not
+    /// while its torrent is still downloading.
+    func trashable(_ files: [LibraryFile]) -> [LibraryFile] {
+        files.filter { $0.isDownload && $0.isConnected && !$0.isDownloading && !downloadingTorrents.contains($0.path) }
+    }
+
+    /// Those that were watched. One started again since is still wanted.
+    func watched(_ files: [LibraryFile]) -> [LibraryFile] {
+        let history = around.history()
+        let progress = WatchProgress(lists: [:], history: history)
+        return files.filter { file in
+            guard let mediaId = file.mediaId, let episode = file.episode, let media = around.media(mediaId) ?? loaded[mediaId],
+                  progress.hasWatched(media, episode: episode) else { return false }
+            return history.entry(AnimeID.episode(mediaId, episode).string).map { $0.resumeSeconds < WatchHistory.viewingThreshold } ?? true
+        }
+    }
+
+    /// Whether a torrent shares any of `files`, and goes with them.
+    func hasTorrent(_ files: [LibraryFile]) -> Bool { files.contains { torrentIDs[$0.path] != nil } }
+
+    /// Moves downloads to the Trash. A torrent that has one of them is removed first, and its other
+    /// files stay: it would download the missing one again.
+    /// - Returns: The files that couldn't be moved, and why the first couldn't.
+    func moveToTrash(_ files: [LibraryFile]) -> (failed: [LibraryFile], error: Error?) {
+        let folder = around.downloadFolder()
+        let files = trashable(files)
+        let safe = files.filter { Self.isReallyInside($0.url, folder) }
+        var failed = files.filter { !safe.contains($0) }
+        var firstError: Error? = failed.isEmpty ? nil : CocoaError(.fileWriteNoPermission)
+        let hashes = Set(safe.compactMap { torrentIDs[$0.path]?.split(separator: ":").first.map(String.init) })
+        for hash in hashes.sorted() { around.removeTorrent(hash) }
+        around.willTrash(Set(safe.map(\.path)))
+        var gone: Set<String> = []
+        for file in safe {
+            do {
+                try around.trash(file.url)
+                gone.insert(file.path)
+            } catch CocoaError.fileNoSuchFile {
+                gone.insert(file.path)
+            } catch {
+                failed.append(file)
+                firstError = firstError ?? error
+            }
+        }
+        Log.playback.notice("The Library moved \(gone.count) files to the Trash; \(failed.count) failed")
+        around.didTrash(gone)
+        for path in gone { torrentIDs[path] = nil }
+        store.forget(gone)
+        rebuild()
+        scanSoon()
+        return (failed, firstError)
+    }
+
+    /// Whether `file` is a plain file in `folder` once links and ".." are followed. Nothing else is deleted.
+    nonisolated static func isReallyInside(_ file: URL, _ folder: URL) -> Bool {
+        guard (try? FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType) == .typeRegular,
+              let real = realPath(file), let base = realPath(folder), base != "/" else { return false }
+        return LibraryStore.isInside(real, base)
+    }
+
+    nonisolated private static func realPath(_ url: URL) -> String? {
+        guard let path = realpath(url.path, nil) else { return nil }
+        defer { free(path) }
+        return String(cString: path)
+    }
+
     // MARK: - The list
 
     func rebuild() {
@@ -527,6 +606,12 @@ extension LibraryModel.Surroundings {
              history: { WatchHistory.shared.snapshot },
              identifier: .live(.shared),
              hasPick: { SourceResolver.shared.hasPick(mediaId: $0, episode: $1) || StreamResolver.shared.hasPick(mediaId: $0, episode: $1) },
+             removeTorrent: { TorrentManager.shared.remove($0, deleteFiles: false) },
+             willTrash: { paths in
+                if let url = PlaybackManager.shared.currentSource?.url, paths.contains(url.path) { PlaybackManager.shared.stopPlayback() }
+             },
+             trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+             didTrash: { TorrentLibrary.shared.forgetLeftFiles($0) },
              unfinishedTorrent: { mediaId, episode in
                 guard let media = AnimeCatalog.shared.cached(mediaId) else { return nil }
                 let zip = AnimeCatalog.shared.aniZip.kept(anilistId: mediaId)
