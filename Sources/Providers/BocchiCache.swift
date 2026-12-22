@@ -22,6 +22,7 @@ nonisolated enum BocchiCache {
         AnimeCatalog.shared.clearCache()
         AniZipClient.shared.clearCache()
         TMDBClient.shared.clearCache()
+        TMDBMetadata.forget()
         HomeBannerPictures.forget()
         URLCache.shared.removeAllCachedResponses()
         ImageStore.shared.removeAll(keepingPinned: true)

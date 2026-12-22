@@ -148,6 +148,8 @@ struct BocchiPlayerApp: App {
         // `BOCCHI_PLAY_EPISODE=al:<anilist id>:<episode>` plays that episode through the sources.
         // `BOCCHI_SCROLL_BENCH=1` scrolls the page and logs frame times (`ScrollBenchmark`).
         if ProcessInfo.processInfo.environment["BOCCHI_SCROLL_BENCH"] != nil { ScrollBenchmark.shared.start() }
+        // `BOCCHI_PAGE_BENCH=<ids>` opens anime pages and logs how smoothly they slid (`PageBenchmark`).
+        if let pages = ProcessInfo.processInfo.environment["BOCCHI_PAGE_BENCH"] { PageBenchmark.shared.start(pages) }
         // `BOCCHI_SECTION=schedule` (or a list: `planning`) opens that sidebar page.
         if let name = ProcessInfo.processInfo.environment["BOCCHI_SECTION"],
            let section = BocchiSection(name: name) {

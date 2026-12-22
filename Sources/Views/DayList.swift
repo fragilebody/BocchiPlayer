@@ -108,7 +108,10 @@ struct DayCard<MenuItems: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { isOver in
+            isHovered = isOver
+            PagePreloader.shared.pointer(isOver: isOver, .media(media.id))
+        }
         .contextMenu { menu() }
         .accessibilityLabel([title, detail, status?.label].compactMap { $0 }.joined(separator: ", "))
     }

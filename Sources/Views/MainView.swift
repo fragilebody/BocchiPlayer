@@ -20,7 +20,7 @@ struct MainView: View {
                                                 max: AppConstants.Layout.sidebarMaxWidth)
         } detail: {
             NavigationStack {
-                PageStack(path: appState.detailPath) {
+                PageStack(path: appState.detailPath, slide: appState.pageSlide) {
                     switch navigation.section {
                     case .home: AnimeHomeView()
                     case .search: AnimeSearchView()

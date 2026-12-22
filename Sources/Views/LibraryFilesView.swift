@@ -14,7 +14,6 @@ struct LibraryFilesView: View {
     let mediaId: Int
     @ObservedObject private var appState = AppState.shared
     @Environment(\.isPageCovered) private var isCovered
-    @Environment(\.pageLeadingSafeArea) private var leadingSafeArea
     @Environment(\.titleLanguage) private var titleLanguage
     @State private var details = LibraryDetails()
     private let library = LibraryModel.shared
@@ -38,12 +37,14 @@ struct LibraryFilesView: View {
                 .loadsDetails(of: anime, into: $details)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor).padding(.leading, -leadingSafeArea).ignoresSafeArea())
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .navigationTitle(anime?.title(titleLanguage) ?? "Library")
         // The header has it.
         .toolbar(removing: .title)
         // As on the anime's page: coming back from there, the bar would flash over its artwork.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // Everything it lists is in memory.
+        .onAppear { appState.pageSlide.ready() }
         // Its last file is gone, or belongs to another anime now.
         .onChange(of: anime == nil) { _, isGone in if isGone, !isCovered { appState.closeDetail() } }
     }

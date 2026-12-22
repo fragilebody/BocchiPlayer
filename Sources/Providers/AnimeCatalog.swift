@@ -85,9 +85,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     }
 
     static var defaultFolder: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
-            .appendingPathComponent("AniList", isDirectory: true)
+        AppConstants.Offline.cacheFolder.appendingPathComponent("AniList", isDirectory: true)
     }
 
     // MARK: - Account
@@ -127,9 +125,12 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         known.withLock({ $0[id]?.media }) ?? keptPage(id)?.media
     }
 
+    /// What is in memory about `id`, for a page being opened: `cached` may read a file.
+    func inMemory(_ id: Int) -> ALMedia? { known.withLock { $0[id]?.media } }
+
     /// The full entry (relations, schedule, recommendations). Kept for `maxAge`, and no longer once
     /// its next episode has aired.
-    func media(_ id: Int, maxAge: TimeInterval = BocchiConstants.Cache.media, policy: CachePolicy = .fresh) async throws -> ALMedia {
+    @concurrent func media(_ id: Int, maxAge: TimeInterval = BocchiConstants.Cache.media, policy: CachePolicy = .fresh) async throws -> ALMedia {
         if policy == .fresh, let page = knownPage(id) ?? keptPage(id),
            isFresh(page.media, fetched: page.fetched, maxAge: maxAge), !isGoneFromLists(page) {
             return page.media

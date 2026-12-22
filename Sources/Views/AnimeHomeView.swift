@@ -242,7 +242,10 @@ struct AnimeHomeView: View {
         .onChange(of: isPageCovered) { _, covered in
             // Back from an anime's page, which has just fetched its episodes' titles and pictures.
             guard !covered else { return }
-            Task { await feed.reloadEpisodeRows(server: appState.server) }
+            Task {
+                await appState.pageSlide.untilSettled()
+                await feed.reloadEpisodeRows(server: appState.server)
+            }
         }
     }
 
@@ -256,6 +259,7 @@ struct AnimeHomeView: View {
                         MediaResumeCard(item: item) { PlaybackManager.shared.startPlayback(item: item) }
                             onSelect: { appState.showDetail(for: item) }
                             onRemove: { appState.clearResumePoint(of: item) }
+                            .preloadsPage(AnimeID(item.id))
                     }
                 }
             }
@@ -265,6 +269,7 @@ struct AnimeHomeView: View {
                     ForEach(feed.nextUp) { item in
                         MediaResumeCard(item: item) { PlaybackManager.shared.startPlayback(item: item) }
                             onSelect: { appState.showDetail(for: item) }
+                            .preloadsPage(AnimeID(item.id))
                     }
                 }
             }
@@ -438,45 +443,6 @@ struct HomeBanner: View {
                 index = (index + 1) % media.count
             }
         }
-    }
-}
-
-/// A picture filling its frame, cropped, that fades to the next one in Core Animation: the render
-/// server runs the fade, so it costs the main thread nothing per frame. Not clickable.
-private struct CrossfadeImage: NSViewRepresentable {
-    let image: CGImage?
-
-    func makeNSView(context: Context) -> LayerView { LayerView() }
-
-    func updateNSView(_ view: LayerView, context: Context) { view.show(image) }
-
-    final class LayerView: NSView {
-        private var shown: CGImage?
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            layer?.contentsGravity = .resizeAspectFill
-            layer?.masksToBounds = true
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-        func show(_ image: CGImage?) {
-            guard image !== shown, let layer else { return }
-            if image != nil {
-                // Picture to picture, or in from the banner's color for the first one.
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = shown == nil ? 0.3 : 0.6
-                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                layer.add(fade, forKey: "crossfade")
-            }
-            layer.contents = image
-            shown = image
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

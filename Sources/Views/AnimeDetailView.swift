@@ -19,11 +19,13 @@ struct AnimeDetailView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @State private var seenRefresh = BocchiNavigation.shared.refreshToken
     @Environment(\.isPageCovered) private var isCovered
-    @Environment(\.pageLeadingSafeArea) private var leadingSafeArea
     /// The hero's height, from the page's. Kept here rather than read through a GeometryReader around
     /// the page: that redrew the whole page on every frame of a window resize, though the clamped
     /// height often doesn't change.
     @State private var heroHeight = AppConstants.Layout.detailHeroMinHeight
+    /// The cast, details and related anime, below what is seen first: added once the page has slid in, as
+    /// building them held that up. There at once on a page that doesn't slide (after the player).
+    @State private var showsRest = AppState.shared.pageSlide.isSettled
 
     init(route: DetailRoute) {
         _model = StateObject(wrappedValue: ItemDetailModel(route: route, marking: ListEdits.shared.markingHooks))
@@ -35,7 +37,7 @@ struct AnimeDetailView: View {
             if model.item != nil {
                 QuietScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 30) {
-                        DetailHeroView(model: model, height: heroHeight)
+                        DetailHeroView(model: model, height: heroHeight, tint: Color(hex: anime.media?.coverImage?.color) ?? .gray)
 
                         if let media = anime.media {
                             AnimeActionBar(media: media, model: model)
@@ -49,11 +51,11 @@ struct AnimeDetailView: View {
                                 .padding(.horizontal, AppConstants.Layout.detailPadding)
                         }
 
-                        if let people = model.item?.people, !people.isEmpty {
+                        if showsRest, let people = model.item?.people, !people.isEmpty {
                             CastRow(people: people)
                         }
 
-                        if let media = anime.media {
+                        if showsRest, let media = anime.media {
                             AnimeInfoSection(media: media)
                                 .padding(.horizontal, AppConstants.Layout.detailPadding)
                             if !anime.relations.isEmpty {
@@ -93,13 +95,20 @@ struct AnimeDetailView: View {
         } action: { height in
             heroHeight = height
         }
-        .background(DetailStyle.background.padding(.leading, -leadingSafeArea).ignoresSafeArea())
+        .background(DetailStyle.background.ignoresSafeArea())
         .environment(\.offersDownloads, false)
         .environment(\.offersEpisodeFavorites, false)
         .navigationTitle(model.item?.title ?? "")
         // The artwork shows the title.
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .onChange(of: model.isFilled, initial: true) { _, isFilled in
+            if isFilled, !isCovered { appState.pageSlide.ready() }
+        }
+        .task {
+            await appState.pageSlide.untilSettled()
+            showsRest = true
+        }
         .task(id: "\(reachability.isOffline)-\(navigation.refreshToken)") {
             if navigation.refreshToken != seenRefresh {
                 // View ▸ Refresh: AniList first, so the episodes below are built from its answer.
@@ -154,7 +163,7 @@ final class AnimePageModel: ObservableObject {
 
     init(mediaId: Int?) {
         self.mediaId = mediaId
-        media = mediaId.flatMap { AnimeCatalog.shared.cached($0) }
+        media = mediaId.flatMap { AnimeCatalog.shared.inMemory($0) }
         derive()
     }
 
@@ -169,7 +178,9 @@ final class AnimePageModel: ObservableObject {
 
     func load(policy: CachePolicy = .fresh) async {
         guard let mediaId else { return }
-        if let fresh = try? await AnimeCatalog.shared.media(mediaId, policy: policy), !Task.isCancelled { media = fresh }
+        guard let fresh = try? await AnimeCatalog.shared.media(mediaId, policy: policy) else { return }
+        await AppState.shared.pageSlide.untilStill()
+        if !Task.isCancelled, fresh != media { media = fresh }
     }
 
     func refreshFromCatalog() {

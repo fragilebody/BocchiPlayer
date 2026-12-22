@@ -37,6 +37,8 @@ enum BocchiConstants {
         static let aniZipUnlinked: TimeInterval = 3600
         /// How long the home rows wait for ani.zip's episode pictures and titles not kept yet.
         static let homeEpisodeDataWait: Duration = .seconds(3)
+        /// How long a page fetched ahead (`PagePreloader`) waits for ani.zip and TMDB before it goes on to the pictures.
+        static let preloadWait: Duration = .seconds(10)
         /// How soon ani.zip or TMDB are asked again for an episode their kept answer has nothing
         /// for (it came out since): often enough to pick it up, without asking on every visit for
         /// a show the sources haven't caught up on.

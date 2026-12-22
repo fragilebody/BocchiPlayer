@@ -191,6 +191,9 @@ nonisolated final class AniZipClient: Sendable {
         (cache.withLock({ $0[anilistId] }) ?? readKept(anilistId))?.data
     }
 
+    /// The copy in memory, for a page being opened: `kept` may read a file.
+    func inMemory(anilistId: Int) -> AniZipData? { cache.withLock { $0[anilistId]?.data } }
+
     private func readKept(_ anilistId: Int) -> (data: AniZipData, fetched: Date)? {
         guard let url = folder?.appendingPathComponent("\(anilistId).json"), let raw = try? Data(contentsOf: url),
               let kept = try? JSONDecoder().decode(Kept.self, from: raw) else { return nil }

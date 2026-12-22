@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import os
 import KitaCore
 
 /// What TMDB has for one AniList entry: its series and season, or its film.
@@ -48,6 +49,15 @@ nonisolated struct TMDBDetails: Sendable {
 }
 
 nonisolated enum TMDBMetadata {
+    /// The last answer with episodes for each entry, also "nothing": finding it again takes looking
+    /// through the anime id list, and a page being opened can't wait.
+    private static let found = OSAllocatedUnfairLock(initialState: [Int: TMDBDetails?]())
+
+    /// The last answer for an entry, from memory; nil when it hasn't been asked for.
+    static func inMemory(_ mediaId: Int) -> TMDBDetails?? { found.withLock { $0[mediaId] } }
+
+    static func forget() { found.withLock { $0.removeAll() } }
+
     /// `media`'s TMDB data, or nil when TMDB is off or has nothing for it.
     /// - Parameters:
     ///   - mappings: ani.zip's ids, for a film the anime id list doesn't place.
@@ -60,6 +70,14 @@ nonisolated enum TMDBMetadata {
                         client: TMDBClient = .shared, ids: AnimeIDMap = .shared,
                         preferKept: Bool = true, needing episode: Int? = nil) async -> TMDBDetails? {
         guard client.isEnabled else { return nil }
+        let details = await look(up: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client, ids: ids,
+                                 preferKept: preferKept, needing: episode)
+        if includesEpisodes, client === TMDBClient.shared { found.withLock { $0[media.id] = .some(details) } }
+        return details
+    }
+
+    private static func look(up media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool, client: TMDBClient,
+                             ids: AnimeIDMap, preferKept: Bool, needing episode: Int?) async -> TMDBDetails? {
         let placement = await ids.tmdbPlacement(aniList: media.id)
         var details = TMDBDetails()
         if media.isMovie {

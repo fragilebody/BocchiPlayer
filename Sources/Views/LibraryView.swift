@@ -171,7 +171,10 @@ private struct LibraryPosterCard: View {
             .opacity(anime.isConnected ? 1 : 0.45)
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { isOver in
+            isHovered = isOver
+            PagePreloader.shared.pointer(isOver: isOver, .media(anime.id))
+        }
         .contextMenu { LibraryAnimeMenu(anime: anime) }
         .accessibilityLabel([title, anime.longSummary, anime.unwatched > 0 ? "\(anime.unwatched) not watched" : nil].compactMap { $0 }.joined(separator: ", "))
     }
@@ -294,6 +297,7 @@ private struct LibraryListGroup: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .opacity(anime.isConnected ? 1 : 0.45)
+        .preloadsPage(.media(anime.id))
         .contextMenu { LibraryAnimeMenu(anime: anime) }
         .loadsDetails(of: anime, into: $details)
     }

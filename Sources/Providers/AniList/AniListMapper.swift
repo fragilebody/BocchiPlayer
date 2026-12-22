@@ -124,6 +124,10 @@ nonisolated enum AniListMapper {
         let airing = Dictionary((m.airingSchedule?.nodes ?? []).map { ($0.episode, $0.airingAt) }, uniquingKeysWith: { a, _ in a })
         var providers: [String: String] = ["anilist": String(m.id)]
         if let mal = m.idMal { providers["mal"] = String(mal) }
+        // By episode, read once: looked through for each episode, a long show took a second.
+        let streams = Dictionary((m.streamingEpisodes ?? []).compactMap { stream in
+            episodeNumber(inStreamingTitle: stream.title).map { ($0, stream) }
+        }, uniquingKeysWith: { first, _ in first })
         return (1...count).map { number in
             let id = AnimeID.episode(m.id, number).string
             let z = zip?.episode(number)
@@ -135,7 +139,7 @@ nonisolated enum AniListMapper {
                 episodeProviders[SegmentLookupKey.tvdbSeason] = String(season)
                 episodeProviders[SegmentLookupKey.tvdbEpisode] = String(tvNumber)
             }
-            let streaming = m.streamingEpisodes?.first { Self.episodeNumber(inStreamingTitle: $0.title) == number }
+            let streaming = streams[number]
             var artwork: [ArtworkKind: String] = [:]
             let backdrop = tmdb?.backdropToken ?? m.bannerImage
             if let image = TMDBImage.token(t?.still_path, .still) ?? z?.image ?? streaming?.thumbnail { artwork[.thumb] = image }

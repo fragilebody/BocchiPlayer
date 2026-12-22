@@ -58,7 +58,10 @@ struct AnimePosterCard: View {
             }
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { isOver in
+            isHovered = isOver
+            PagePreloader.shared.pointer(isOver: isOver, .media(media.id))
+        }
         .contextMenu { AnimeContextMenu(media: media) }
         .accessibilityLabel(caption.spokenLabel(status: media.mediaListEntry?.status, airing: nextAiringLabel))
     }

@@ -12,7 +12,7 @@ import os
 import KitaCore
 import TorrentKit
 
-nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unchecked Sendable {
+nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaServerKnownPages, @unchecked Sendable {
     let kind: ServerKind = .anilist
 
     private let catalog: AnimeCatalog
@@ -175,11 +175,11 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
                     let tmdbWork = Task.detached(priority: .userInitiated) {
                         await TMDBMetadata.details(for: media, mappings: kept?.mappings, needing: number)
                     }
-                    async let tmdbAnswer = Self.result(of: tmdbWork, within: BocchiConstants.TMDB.wait)
+                    async let tmdbAnswer = withTimeLimit(BocchiConstants.TMDB.wait) { await tmdbWork.value }
                     // A kept copy with the episode is used at once (`zipWork` refreshes it when old).
                     let zipAnswer: AniZipData?? = kept?.episode(number)?.bestTitle != nil
                         ? .some(kept)
-                        : await Self.result(of: zipWork, within: BocchiConstants.Cache.homeEpisodeDataWait)
+                        : await withTimeLimit(BocchiConstants.Cache.homeEpisodeDataWait) { await zipWork.value }
                     let tmdb = await tmdbAnswer
                     let item = build(zipAnswer ?? kept, tmdb ?? nil)
                     if let item, zipAnswer == nil || tmdb == nil {
@@ -198,20 +198,6 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
         }
     }
 
-    /// `work`'s answer if it comes within `limit`, else nil. The work goes on either way.
-    private static func result<T: Sendable>(of work: Task<T, Never>, within limit: Duration) async -> T? {
-        await withTaskGroup(of: T?.self) { group in
-            group.addTask { await work.value }
-            group.addTask {
-                try? await Task.sleep(for: limit)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-    }
-
     /// What is airing now, most talked about first.
     func latest(limit: Int) async throws -> [MediaItem] {
         var search = ALSearch(sort: ["TRENDING_DESC"], statuses: ["RELEASING"])
@@ -223,7 +209,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
     /// AniList has no seasons: each season is an entry of its own, linked as sequel and prequel.
     func seasons(seriesId: String) async throws -> [MediaItem] { [] }
 
-    func episodes(seriesId: String, seasonId: String?) async throws -> [MediaItem] {
+    @concurrent func episodes(seriesId: String, seasonId: String?) async throws -> [MediaItem] {
         guard let id = AnimeID(seriesId)?.mediaId else { throw AnimeServerError.notFound }
         let media = try await catalog.media(id)
         // The newest episode out: ani.zip and TMDB are asked again sooner while they have nothing for it.
@@ -234,7 +220,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
         return AniListMapper.episodes(media, zip: await zip, tmdb: await tmdb, language: language, history: history.snapshot)
     }
 
-    func item(id: String) async throws -> MediaItem {
+    @concurrent func item(id: String) async throws -> MediaItem {
         if let direct = DirectTorrentID(id) { return direct.item }
         if let file = LocalFileID(id) { return file.item }
         guard let parsed = AnimeID(id) else { throw AnimeServerError.notFound }
@@ -251,6 +237,28 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
             guard let episode = episodes.first(where: { $0.id == id }) else { throw AnimeServerError.notFound }
             return episode
         }
+    }
+
+    /// AniList knows nothing of files.
+    var hasFileDetails: Bool { false }
+
+    /// An anime's page from what Home, the lists and `PagePreloader` have fetched, as `item(id:)` and
+    /// `episodes(seriesId:seasonId:)` would answer. Without TMDB's or ani.zip's part it has no pictures: the
+    /// ones AniList has would only be replaced a moment later.
+    func knownPage(id: String) -> KnownPage? {
+        guard case .media(let mediaId) = AnimeID(id), let media = catalog.inMemory(mediaId) else { return nil }
+        let zip = catalog.aniZip.inMemory(anilistId: mediaId)
+        let tmdb = TMDBMetadata.inMemory(mediaId)
+        let isComplete = (tmdb != nil || !TMDBClient.shared.isEnabled) && (zip != nil || media.playableEpisodeCount == 0)
+        let snapshot = history.snapshot
+        var item = AniListMapper.item(media, language: language, history: snapshot, mappings: zip?.mappings, tmdb: tmdb ?? nil)
+        var episodes = media.isMovie ? [] : AniListMapper.episodes(media, zip: zip, tmdb: tmdb ?? nil, language: language, history: snapshot)
+        if !isComplete {
+            item.artwork[.backdrop] = nil
+            item.artwork[.thumb] = nil
+            for index in episodes.indices { episodes[index].artwork = [:] }
+        }
+        return KnownPage(item: item, episodes: episodes, isComplete: isComplete)
     }
 
     func setPlayed(_ played: Bool, itemId: String) async throws {
