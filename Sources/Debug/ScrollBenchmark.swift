@@ -7,6 +7,10 @@
 //  without anyone moving the mouse. `BOCCHI_SCROLL_ROW=1` swipes the page's first sideways row
 //  instead (2 the second, and so on), right and back left.
 //
+//  `BOCCHI_SCROLL_REPLAY=<file>` sends recorded trackpad swipes instead, bounces at the ends included, and
+//  writes where the page was on every frame to `<file>.track` (time, offset). A line of the file is an event:
+//  time, time, phase, momentum phase, sideways and up/down distance.
+//
 
 #if DEBUG
 import AppKit
@@ -66,6 +70,7 @@ final class ScrollBenchmark: NSObject {
         direction = 1
         passes = 0
         cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        if let file = Self.replay { return replay(file, in: window) }
         if Self.usesTimer {
             let timer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue(label: "scroll-bench", qos: .userInteractive))
             timer.schedule(deadline: .now(), repeating: 1.0 / 120, leeway: .nanoseconds(0))
@@ -78,6 +83,40 @@ final class ScrollBenchmark: NSObject {
             self.link = link
         }
         Log.ui.error("Scroll bench: started, document \(Int(target.documentView?.frame.width ?? 0)) × \(Int(target.documentView?.frame.height ?? 0)), \(String(describing: type(of: target)), privacy: .public)")
+    }
+
+    private static let replay = ProcessInfo.processInfo.environment["BOCCHI_SCROLL_REPLAY"]
+    private var track: [String] = []
+
+    private func replay(_ file: String, in window: NSWindow) {
+        let events = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n")
+            .map { $0.split(separator: " ").compactMap { Double($0) } }.filter { $0.count == 6 }
+        guard let first = events.first?[1] else { return Log.ui.error("Scroll bench: nothing to replay") }
+        track = []
+        let link = window.displayLink(target: self, selector: #selector(note(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        let start = CACurrentMediaTime() + 0.2
+        Thread.detachNewThread {
+            for event in events {
+                Thread.sleep(forTimeInterval: max(0, start + event[1] - first - CACurrentMediaTime()))
+                DispatchQueue.main.async {
+                    ScrollBenchmark.shared.send(Int32(event[5]), phase: Int64(event[2]), momentum: Int64(event[3]))
+                }
+            }
+            Thread.sleep(forTimeInterval: 1)
+            DispatchQueue.main.async {
+                ScrollBenchmark.shared.link?.invalidate()
+                ScrollBenchmark.shared.link = nil
+                try? ScrollBenchmark.shared.track.joined(separator: "\n").write(toFile: file + ".track", atomically: true, encoding: .utf8)
+                Log.ui.error("Scroll bench: replayed \(events.count) events")
+            }
+        }
+    }
+
+    @objc private func note(_ link: CADisplayLink) {
+        guard let clip = scrollView?.contentView else { return }
+        track.append("\(CACurrentMediaTime()) \(clip.bounds.origin.y)")
     }
 
     /// Wider content than fits, and nothing to scroll up or down.
@@ -128,11 +167,13 @@ final class ScrollBenchmark: NSObject {
         passes += 1
     }
 
-    private func send(_ pixels: Int32, phase: Int64) {
+    private func send(_ pixels: Int32, phase: Int64, momentum: Int64 = 0) {
         guard let scrollView,
               let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                   wheel1: Self.row == nil ? pixels : 0, wheel2: Self.row == nil ? 0 : pixels, wheel3: 0) else { return }
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         if let window = scrollView.window {
             let center = scrollView.convert(NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil)

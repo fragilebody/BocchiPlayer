@@ -22,6 +22,7 @@ struct BocchiPlayerApp: App {
         ServerRegistry.register(.anilist) { AnimeServer() }
         // First, so the engine's lines from launch on reach its log file.
         BocchiDiagnostics.install()
+        FullRateScrolling.install()
         #if DEBUG
         // `KITA_CACHE=<folder>` (`AppConstants.Offline`) also for macOS's cache, which Clear Cache empties.
         if ProcessInfo.processInfo.environment["KITA_CACHE"]?.isEmpty == false {

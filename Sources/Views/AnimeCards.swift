@@ -2,66 +2,16 @@
 //  AnimeCards.swift
 //  BocchiPlayer
 //
-//  A poster card for an AniList entry, in the style of KitaCore's `MediaPosterCard`, with what an
-//  anime card needs: format and episodes, the next episode's airing, and the user's list status.
+//  Posters of AniList entries in rows and grids, in the style of KitaCore's `MediaPosterCard`, with what
+//  an anime card needs: format and episodes, the next episode's airing, and the user's list status.
 //
 
 import AppKit
 import SwiftUI
 import KitaCore
 
-/// Grids and rows build these while they scroll, dozens a second, so it is made of few views: the
-/// caption is one drawing, the badge a ready-made picture, and tooltips are there only under the pointer.
-struct AnimePosterCard: View {
-    let media: ALMedia
-    var width: CGFloat = AppConstants.Layout.posterSize.width
-    @Environment(\.titleLanguage) private var titleLanguage
-    @Environment(\.isBrowsingAsGuest) private var isGuest
-    @Environment(\.scoreFormat) private var scoreFormat
-    @State private var isHovered = false
-
-    private var height: CGFloat { width * 1.5 }
-
-    var body: some View {
-        let title = media.title.display(titleLanguage)
-        let caption = AnimeCardCaption(title: title, subtitle: Self.subtitle(media), score: userScore, format: scoreFormat, width: width)
-        Button { BocchiNavigation.shared.show(media) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                AnimeCover(media: media)
-                    .frame(width: width, height: height)
-                    .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
-                    .overlay(alignment: .topTrailing) {
-                        if let status = media.mediaListEntry?.status, let badge = ListStatusBadge.image(status) {
-                            Image(decorative: badge, scale: ListStatusBadge.scale)
-                                .padding(6)
-                                .overlay { if isHovered { Color.clear.contentShape(Rectangle()).help(status.label) } }
-                        }
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        if let airing = nextAiringLabel {
-                            AiringBadge(label: airing)
-                        }
-                    }
-                    .hoverPop(isHovered)
-                caption
-                    .overlay(alignment: .bottomTrailing) {
-                        if isHovered, userScore != nil {
-                            Color.clear.frame(width: 32, height: 14).contentShape(Rectangle()).help("Your rating")
-                        }
-                    }
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { isOver in
-            isHovered = isOver
-            PagePreloader.shared.pointer(isOver: isOver, .media(media.id))
-        }
-        .contextMenu { AnimeContextMenu(media: media) }
-        .accessibilityLabel(caption.spokenLabel(status: media.mediaListEntry?.status, airing: nextAiringLabel))
-    }
-
-    private var userScore: Double? { Self.userScore(media, isGuest: isGuest) }
-
+/// What a poster says about its anime.
+enum AnimePosterCard {
     static func userScore(_ media: ALMedia, isGuest: Bool) -> Double? {
         guard !isGuest, let score = media.mediaListEntry?.score, score > 0 else { return nil }
         return score
@@ -81,10 +31,6 @@ struct AnimePosterCard: View {
         return parts.joined(separator: " · ")
     }
 
-    private var nextAiringLabel: String? {
-        Self.airingLabel(media.nextAiringEpisode, now: Date())
-    }
-
     /// From when it airs: the time left in AniList's answer is from when that was fetched, hours ago maybe.
     static func airingLabel(_ next: ALNextAiring?, now: Date) -> String? {
         guard let next, let airingAt = next.airingAt else { return nil }
@@ -99,14 +45,44 @@ struct AnimePosterCard: View {
     }
 }
 
-/// Anime posters in a sideways row: `AnimePosterCard`s drawn into a `CardRow`.
+/// Anime posters in a sideways row.
 struct AnimePosterRow: View {
     let media: [ALMedia]
     @Environment(\.titleLanguage) private var titleLanguage
     @Environment(\.isBrowsingAsGuest) private var isGuest
     @Environment(\.scoreFormat) private var scoreFormat
 
-    private static let metrics: CardRowMetrics = {
+    var body: some View {
+        let posters = DrawnPosters(titleLanguage: titleLanguage, isGuest: isGuest, scoreFormat: scoreFormat)
+        CardRow(cards: media.map(posters.card), metrics: DrawnPosters.metrics,
+                onSelect: { posters.open($0, in: media) }, menu: { posters.menu($0, in: media) }, onHover: DrawnPosters.preload)
+    }
+}
+
+/// A grid of anime posters, inside a page that scrolls.
+struct AnimeGrid: View {
+    let media: [ALMedia]
+    var onReachEnd: (() -> Void)? = nil
+    @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.scoreFormat) private var scoreFormat
+
+    var body: some View {
+        let posters = DrawnPosters(titleLanguage: titleLanguage, isGuest: isGuest, scoreFormat: scoreFormat)
+        CardGrid(ids: media.map { String($0.id) }, metrics: DrawnPosters.metrics, card: { posters.card(media[$0]) },
+                 onSelect: { posters.open($0, in: media) }, menu: { posters.menu($0, in: media) }, onHover: DrawnPosters.preload,
+                 onReachEnd: onReachEnd)
+    }
+}
+
+/// `AnimePosterCard`s for a `CardRow` or `CardGrid`, which draw them once.
+@MainActor
+private struct DrawnPosters {
+    let titleLanguage: TitleLanguage
+    let isGuest: Bool
+    let scoreFormat: ALScoreFormat
+
+    static let metrics: CardRowMetrics = {
         let size = AppConstants.Layout.posterSize
         return CardRowMetrics(card: CGSize(width: size.width, height: size.height + 8 + AnimeCardCaption.height),
                               picture: CGRect(origin: .zero, size: size),
@@ -114,16 +90,19 @@ struct AnimePosterRow: View {
                               sideInset: AppConstants.Layout.contentPadding)
     }()
 
-    var body: some View {
-        CardRow(cards: media.map(card), metrics: Self.metrics,
-                onSelect: { id in if let media = media(id) { BocchiNavigation.shared.show(media) } },
-                menu: { id in media(id).map { NSHostingMenu(rootView: AnimeContextMenu(media: $0).environment(\.isBrowsingAsGuest, isGuest)) } },
-                onHover: { id, isOver in if let id = Int(id) { PagePreloader.shared.pointer(isOver: isOver, .media(id)) } })
+    static func preload(_ id: String, isOver: Bool) {
+        if let id = Int(id) { PagePreloader.shared.pointer(isOver: isOver, .media(id)) }
     }
 
-    private func media(_ id: String) -> ALMedia? { media.first { String($0.id) == id } }
+    func open(_ id: String, in media: [ALMedia]) {
+        if let media = media.first(where: { String($0.id) == id }) { BocchiNavigation.shared.show(media) }
+    }
 
-    private func card(_ media: ALMedia) -> RowCard {
+    func menu(_ id: String, in media: [ALMedia]) -> NSMenu? {
+        media.first { String($0.id) == id }.map { NSHostingMenu(rootView: AnimeContextMenu(media: $0).environment(\.isBrowsingAsGuest, isGuest)) }
+    }
+
+    func card(_ media: ALMedia) -> RowCard {
         let size = AppConstants.Layout.posterSize, status = media.mediaListEntry?.status
         let score = AnimePosterCard.userScore(media, isGuest: isGuest), airing = AnimePosterCard.airingLabel(media.nextAiringEpisode, now: Date())
         let caption = AnimeCardCaption(title: media.title.display(titleLanguage), subtitle: AnimePosterCard.subtitle(media),
@@ -395,23 +374,6 @@ extension Color {
         guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
         self.init(red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255,
                   blue: Double(value & 0xff) / 255)
-    }
-}
-
-/// A grid of poster cards.
-struct AnimeGrid: View {
-    let media: [ALMedia]
-    var onReachEnd: (() -> Void)? = nil
-
-    var body: some View {
-        LazyVGrid(columns: MediaGrid.columns, alignment: .leading, spacing: 24) {
-            ForEach(Array(media.enumerated()), id: \.element.id) { index, item in
-                AnimePosterCard(media: item)
-                    .onAppear {
-                        if index >= media.count - AppConstants.API.prefetchThreshold { onReachEnd?() }
-                    }
-            }
-        }
     }
 }
 
