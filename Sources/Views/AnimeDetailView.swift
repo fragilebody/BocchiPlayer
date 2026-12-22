@@ -614,11 +614,21 @@ private struct SummaryRow: View {
     let entries: [Entry]
     @Environment(\.titleLanguage) private var titleLanguage
 
+    private static let cover = CGSize(width: 130, height: 195)
+    /// Between the cover and the text, and between the lines of the text.
+    private static let gap: CGFloat = 6
+
+    /// Every card is as tall as the one with the longest title.
     private var metrics: CardRowMetrics {
-        let titles = RowText.height(entries.map(name), .caption1, weight: .medium, width: 130, lines: 2)
-        let text = (entries.contains { $0.caption != nil } ? 13 + 6 : 0) + titles + 6 + 13
-        return CardRowMetrics(card: CGSize(width: 130, height: 195 + 6 + text), picture: CGRect(x: 0, y: 0, width: 130, height: 195),
-                              caption: CGRect(x: 0, y: 195 + 6, width: 130, height: text), sideInset: AppConstants.Layout.detailPadding)
+        let cover = Self.cover, gap = Self.gap
+        let smallLine = RowText.height(["A"], .caption2, width: cover.width, lines: 1)
+        let title = RowText.height(entries.map(name), .caption1, weight: .medium, width: cover.width, lines: 2)
+        let hasCaption = entries.contains { $0.caption != nil }
+        let text = (hasCaption ? smallLine + gap : 0) + title + gap + smallLine
+        return CardRowMetrics(card: CGSize(width: cover.width, height: cover.height + gap + text),
+                              picture: CGRect(origin: .zero, size: cover),
+                              caption: CGRect(x: 0, y: cover.height + gap, width: cover.width, height: text),
+                              sideInset: AppConstants.Layout.detailPadding)
     }
 
     var body: some View {
@@ -638,7 +648,7 @@ private struct SummaryRow: View {
         return RowCard(id: String(summary.id), picture: AnimeArtwork.request(id: summary.id, kind: "cover", url: summary.coverImage?.best),
                        symbol: "", fill: Color(hex: summary.coverImage?.color).map { NSColor($0) }, title: name,
                        caption: CardPart("summary \(caption ?? "")\n\(name)\n\(detail)") {
-                           VStack(alignment: .leading, spacing: 6) {
+                           VStack(alignment: .leading, spacing: Self.gap) {
                                if let caption { Text(caption).font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor) }
                                Text(name).font(.caption.weight(.medium)).lineLimit(2)
                                Text(detail).font(.caption2).foregroundStyle(.secondary)
