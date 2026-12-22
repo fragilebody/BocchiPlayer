@@ -121,13 +121,16 @@ final class ExtensionRuntime: NSObject {
 
     /// Loads the enabled sources a few seconds after launch, as Shiru does, so the first search
     /// doesn't wait for the page, the modules and each source's reachability check (about a second).
-    /// A source that fails here is tried again by the search.
+    /// A source that fails here is tried again by the search. For Seanime's providers only the page is made.
     func warmUp(after delay: Duration = .seconds(3)) {
         Task {
             try? await Task.sleep(for: delay)
             for source in ExtensionStore.shared.enabledSources {
                 Task { try? await self.ensureLoaded(source) }
             }
+            // Seanime's providers run on the same page. Started by a search instead, WebKit would come up while
+            // a video plays: with Xcode's debugger attached, that stops the sound for a moment.
+            if StreamProviderStore.shared.providers.contains(where: \.enabled) { _ = try? await SeanimeRuntime.shared.page() }
         }
     }
 
