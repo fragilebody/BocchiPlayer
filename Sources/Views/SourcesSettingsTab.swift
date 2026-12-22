@@ -112,6 +112,10 @@ struct SourcesSettingsTab: View {
                     Toggle("Play the best match automatically", isOn: $settings.autoSelectTorrent)
                 }
                 GridRow {
+                    RowLabel()
+                    Note("Best goes by audio, seeders, quality and release group, then by the order of your sources. Drag a source up to prefer it. Streaming providers are tried from the top.")
+                }
+                GridRow {
                     RowLabel("Quality")
                     Picker("Quality", selection: $settings.preferredResolution) {
                         Text("Any").tag("")
@@ -156,32 +160,61 @@ struct SourcesSettingsTab: View {
     private var sourceList: some View {
         List(selection: Binding(get: { selectedTag }, set: { selection = $0 })) {
             Section("Torrent sources") {
-            // Identified by their tags: a Shiru source and a Seanime provider can share an id
-            // (both AnimeTosho ones are "animetosho-new"), and the same id twice in a list draws one row twice.
-            ForEach(store.sources, id: \.listTag) { source in
-                HStack(spacing: 8) {
-                    Toggle("", isOn: Binding(get: { source.enabled }, set: { store.setEnabled($0, source.id) }))
-                        .labelsHidden()
-                        .toggleStyle(.checkbox)
-                        .help(source.enabled ? "Searched" : "Not searched")
-                    SourceIcon(icon: source.config.icon, size: 20)
-                    Text(source.config.name).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if store.problems[source.id] != nil {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                ForEach(torrentRows) { row in
+                    switch row {
+                    case .shiru(let source): sourceRow(source)
+                    case .seanime(let provider): providerRow(provider, help: provider.enabled ? "Searched" : "Not searched", format: "Seanime")
                     }
                 }
-                .tag(source.listTag)
-            }
-            ForEach(streams.torrentProviders, id: \.listTag) { providerRow($0, help: $0.enabled ? "Searched" : "Not searched", format: "Seanime") }
+                .onMove { offsets, target in
+                    var rows = torrentRows
+                    rows.move(fromOffsets: offsets, toOffset: target)
+                    settings.torrentSourceOrder = rows.map(\.id)
+                }
             }
             Section("Streaming providers") {
                 ForEach(streams.streamingProviders, id: \.listTag) { providerRow($0, help: $0.enabled ? "Used" : "Not used") }
+                    .onMove { streams.moveStreamingProviders(from: $0, to: $1) }
             }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .frame(width: Self.listWidth)
+    }
+
+    /// A torrent source of either format. Identified by what its results carry: a Shiru source and a Seanime
+    /// provider can share an id (both AnimeTosho ones are "animetosho-new"), and the same id twice in a list
+    /// draws one row twice.
+    private enum TorrentRow: Identifiable {
+        case shiru(InstalledSource), seanime(InstalledStreamProvider)
+
+        @MainActor var id: String {
+            switch self {
+            case .shiru(let source): ShiruTorrentSource(source: source).id
+            case .seanime(let provider): SeanimeTorrentSource(provider: provider).id
+            }
+        }
+    }
+
+    private var torrentRows: [TorrentRow] {
+        TorrentSources.sorted(store.sources.map(TorrentRow.shiru) + streams.torrentProviders.map(TorrentRow.seanime),
+                              by: settings.torrentSourceOrder) { $0.id }
+    }
+
+    private func sourceRow(_ source: InstalledSource) -> some View {
+        HStack(spacing: 8) {
+            Toggle("", isOn: Binding(get: { source.enabled }, set: { store.setEnabled($0, source.id) }))
+                .labelsHidden()
+                .toggleStyle(.checkbox)
+                .help(source.enabled ? "Searched" : "Not searched")
+            SourceIcon(icon: source.config.icon, size: 20)
+            Text(source.config.name).lineLimit(1)
+            Spacer(minLength: 0)
+            if store.problems[source.id] != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+        .tag(source.listTag)
     }
 
     /// A Seanime provider of either kind.

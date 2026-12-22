@@ -76,9 +76,17 @@ struct ShiruTorrentSource: TorrentSearchSource {
 /// Every enabled source of either format, for searching and naming results.
 @MainActor
 enum TorrentSources {
+    /// In the user's order.
     static var enabled: [any TorrentSearchSource] {
-        ExtensionStore.shared.enabledSources.map(ShiruTorrentSource.init)
+        let sources: [any TorrentSearchSource] = ExtensionStore.shared.enabledSources.map(ShiruTorrentSource.init)
             + StreamProviderStore.shared.enabledTorrentProviders.map(SeanimeTorrentSource.init)
+        return sorted(sources, by: BocchiSettings.shared.torrentSourceOrder) { $0.id }
+    }
+
+    /// `sources` in the user's order; those it doesn't name keep theirs, at the end.
+    static func sorted<Source>(_ sources: [Source], by order: [String], id: (Source) -> String) -> [Source] {
+        let named = order.compactMap { wanted in sources.first { id($0) == wanted } }
+        return named + sources.filter { !order.contains(id($0)) }
     }
 
     /// The name of the source a result came from (also for one since disabled), else its id.

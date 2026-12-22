@@ -83,7 +83,7 @@ final class TorrentPickerPresenter: ObservableObject {
 
 struct TorrentPickerSheet: View {
     let request: TorrentPickerPresenter.Request
-    @State private var sort: TorrentSort = .seeders
+    @ObservedObject private var settings = BocchiSettings.shared
     @State private var filter = ""
     @State private var selection: TorrentResult.ID?
     @State private var countdown = 5
@@ -98,7 +98,7 @@ struct TorrentPickerSheet: View {
     }
 
     private var rows: [TorrentResult] {
-        var list = TorrentRanker.sorted(request.search.results, by: sort)
+        var list = TorrentRanker.sorted(request.search.results, by: settings.torrentSort)
         if showHidden { list += request.search.results.filter { $0.seeders == 0 } }
         if !filter.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(filter) } }
         return list
@@ -112,7 +112,7 @@ struct TorrentPickerSheet: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
                 Menu {
-                    Picker("Sort By", selection: $sort) {
+                    Picker("Sort By", selection: $settings.torrentSort) {
                         ForEach(TorrentSort.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.inline)

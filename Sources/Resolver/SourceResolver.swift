@@ -33,6 +33,7 @@ nonisolated enum SourceError: LocalizedError, Equatable {
 
 /// What a search found.
 struct SourceSearch: Sendable {
+    /// The best first.
     var results: [TorrentResult]
     var best: TorrentResult?
     /// Sources that failed, with why.
@@ -123,7 +124,8 @@ final class SourceResolver {
             Log.playback.notice("Trackers counted \(counts.count) of \(hashes.count) torrents in \((ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))), privacy: .public)")
             results = TorrentRanker.applyScrape(results, counts.mapValues { ($0.seeders, $0.leechers, $0.downloads) })
         }
-        return SourceSearch(results: results, best: TorrentRanker.best(results, preferences: preferences), problems: problems)
+        results = TorrentRanker.ranked(results, preferences: preferences, sources: sources.map(\.id))
+        return SourceSearch(results: results, best: results.first { $0.seeders > 0 }, problems: problems)
     }
 
     /// Every source's results, and why the failed ones failed. Every source starts at once and is

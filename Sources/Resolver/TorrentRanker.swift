@@ -2,15 +2,14 @@
 //  TorrentRanker.swift
 //  BocchiPlayer
 //
-//  Merging and ordering what the sources found, as Shiru does (handler.js `dedupe`,
-//  TorrentResults.svelte `getBest` and `sortResults`).
+//  Merging what the sources found, as Shiru does (handler.js `dedupe`), and ordering it.
 //
 
 import Foundation
 import Anitomy
 
 nonisolated enum TorrentSort: String, CaseIterable, Identifiable, Sendable {
-    case seeders, best, batch, smallest, newest, oldest
+    case best, seeders, batch, smallest, newest, oldest
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -27,7 +26,8 @@ nonisolated enum TorrentSort: String, CaseIterable, Identifiable, Sendable {
 nonisolated enum TorrentRanker {
     private static let accuracy = ["high": 2, "medium": 1, "low": 0]
 
-    /// One result per info-hash, the more accurate source's when two found it. Seeder counts of
+    /// One result per info-hash, the more accurate source's when two found it, under the name of the source that
+    /// comes first (`results` are in the sources' order). Seeder counts of
     /// 30,000 or more are fake and become 0.
     static func dedupe(_ results: [TorrentResult]) -> [TorrentResult] {
         var byHash: [String: TorrentResult] = [:]
@@ -40,13 +40,16 @@ nonisolated enum TorrentRanker {
             if r.leechers >= 30_000 { r.leechers = 0 }
             if var kept = byHash[r.hash] {
                 let better = (accuracy[r.accuracy ?? ""] ?? -1) > (accuracy[kept.accuracy ?? ""] ?? -1)
+                let first = kept.sourceId, isBest = max(kept.mark, r.mark) == 2
                 if better { swap(&kept, &r) }
+                kept.sourceId = first
                 kept.seeders = max(kept.seeders, r.seeders)
                 kept.leechers = max(kept.leechers, r.leechers)
                 kept.downloads = max(kept.downloads, r.downloads)
                 if kept.size == 0 { kept.size = r.size }
                 if kept.date == nil { kept.date = r.date }
                 if kept.type == nil { kept.type = r.type }
+                kept.isBestBatch = isBest && kept.isBatch
                 byHash[kept.hash] = kept
             } else {
                 byHash[r.hash] = r
@@ -68,51 +71,50 @@ nonisolated enum TorrentRanker {
         }
     }
 
+    /// - Parameter results: The best first (`ranked`), which is also what decides between equals.
     static func sorted(_ results: [TorrentResult], by sort: TorrentSort) -> [TorrentResult] {
         let visible = results.filter { $0.seeders > 0 }
-        return visible.sorted { a, b in
-            switch sort {
-            case .smallest: return a.size < b.size
-            case .best:
-                let ra = a.type == "best" ? 2 : a.type == "alt" ? 1 : 0, rb = b.type == "best" ? 2 : b.type == "alt" ? 1 : 0
-                return ra != rb ? ra > rb : a.seeders > b.seeders
-            case .batch:
-                return a.isBatch != b.isBatch ? a.isBatch : a.seeders > b.seeders
-            case .newest: return (a.date ?? .distantPast) > (b.date ?? .distantPast)
-            case .oldest: return (a.date ?? .distantFuture) < (b.date ?? .distantFuture)
-            case .seeders: return a.seeders > b.seeders
-            }
+        return switch sort {
+        case .best: visible
+        case .seeders: visible.sorted { $0.seeders > $1.seeders }
+        case .batch: visible.filter(\.isBatch) + visible.filter { !$0.isBatch }
+        case .smallest: visible.sorted { $0.size < $1.size }
+        case .newest: visible.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        case .oldest: visible.sorted { ($0.date ?? .distantFuture) < ($1.date ?? .distantFuture) }
         }
     }
 
-    /// The one to play: the preferred audio language with enough seeders, then dual audio, then
-    /// what the sources marked best; among those a preferred release group wins.
-    static func best(_ results: [TorrentResult], preferences: SourcePreferences) -> TorrentResult? {
-        let ordered = sorted(results, by: .seeders)
-        guard !ordered.isEmpty else { return nil }
+    /// The best first, the order Best shows and automatic play picks from. What counts, in turn: the preferred
+    /// audio language (else dual audio), enough seeders to play well, the preferred quality, the preferred release
+    /// groups, the user's order of the sources, what the source marks as best, and the seeders.
+    /// - Parameter sources: The sources' ids, the preferred first.
+    static func ranked(_ results: [TorrentResult], preferences: SourcePreferences, sources: [String] = []) -> [TorrentResult] {
         let language = languageName(preferences.audioLanguage).lowercased()
-        func says(_ r: TorrentResult, _ word: String) -> Bool { r.title.lowercased().contains(word) }
-        var candidates: [TorrentResult] = []
-        func add(_ list: [TorrentResult]) { for r in list where !candidates.contains(r) { candidates.append(r) } }
-        if preferences.audioLanguage != "jpn" {
-            add(ordered.filter { says($0, language) && $0.seeders > 9 })
-            add(ordered.filter { says($0, language) && $0.seeders > 1 })
-            add(ordered.filter { says($0, "dual") && $0.seeders > 9 })
-            add(ordered.filter { says($0, "dual") && $0.seeders > 1 })
+        let groups = preferences.releaseGroups.map { $0.lowercased() }
+        /// Smaller is better, the first difference decides.
+        func key(_ r: TorrentResult) -> [Int] {
+            let title = r.title.lowercased()
+            var audio = 0
+            if preferences.audioLanguage != "jpn", r.seeders > 1 {
+                audio = title.contains(language) ? -2 : title.contains("dual") ? -1 : 0
+            }
+            let group = groups.isEmpty ? nil : Anitomy.parse(r.title).releaseGroup?.lowercased()
+            return [audio,
+                    r.seeders > 9 ? 0 : r.seeders > 1 ? 1 : r.seeders > 0 ? 2 : 3,
+                    isOtherResolution(title, than: preferences.resolution) ? 1 : 0,
+                    group.flatMap { group in groups.firstIndex { group.contains($0) } } ?? groups.count,
+                    sources.firstIndex(of: r.sourceId) ?? sources.count,
+                    -r.mark,
+                    -r.seeders]
         }
-        add(ordered.filter { ($0.type == "best" || $0.type == "alt") && $0.seeders > 9 })
-        if !preferences.resolution.isEmpty {
-            add(ordered.filter { says($0, preferences.resolution + "p") && $0.seeders > 9 })
-        }
-        let considered = candidates.isEmpty ? ordered : candidates
-        if !preferences.releaseGroups.isEmpty {
-            let groups = preferences.releaseGroups.map { $0.lowercased() }
-            if let preferred = considered.first(where: { r in
-                guard let group = Anitomy.parse(r.title).releaseGroup?.lowercased() else { return false }
-                return groups.contains { group.contains($0) }
-            }) { return preferred }
-        }
-        return considered.first
+        return results.map { ($0, key($0)) }.sorted { $0.1.lexicographicallyPrecedes($1.1) }.map(\.0)
+    }
+
+    /// Whether a title (lowercased) names a quality, and not the one asked for. Many batches name none.
+    private static func isOtherResolution(_ title: String, than wanted: String) -> Bool {
+        guard !wanted.isEmpty else { return false }
+        let named = title.matches(of: /(?:\b|x)(2160|1080|720|576|540|480)(?:p|i)?\b|\b(4k)\b/).map { $0.1.map(String.init) ?? "2160" }
+        return !named.isEmpty && !named.contains(wanted)
     }
 
     static func languageName(_ code: String) -> String {

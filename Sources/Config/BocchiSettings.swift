@@ -93,6 +93,10 @@ final class BocchiSettings: ObservableObject {
     @Published var preferredAudio: String { didSet { save(preferredAudio, .preferredAudio) } }
     /// Release groups to prefer, comma-separated.
     @Published var preferredGroups: String { didSet { save(preferredGroups, .preferredGroups) } }
+    /// The torrent sources' ids (`TorrentSearchSource.id`), the preferred first. One not in it comes after those that are.
+    @Published var torrentSourceOrder: [String] { didSet { save(torrentSourceOrder, .torrentSourceOrder) } }
+    /// How the torrent picker sorts, as last chosen there.
+    @Published var torrentSort: TorrentSort { didSet { save(torrentSort.rawValue, .torrentSort) } }
 
     // Updates
     /// Automatically check GitHub Releases for newer versions on launch and once a day.
@@ -122,7 +126,7 @@ final class BocchiSettings: ObservableObject {
         case titleLanguage, scoreFormat, showAdult, hideSpoilerTags, homeSections
         case downloadFolder, keepFiles, streamedDownload, downloadLimit, uploadLimit, maxConnections, seedingLimit, seedingRatioLimit
         case listenPort, enableDHT, enablePEX, enableUTP, extraTrackers
-        case autoSelect, resolution, preferredAudio, preferredGroups, episodeSource
+        case autoSelect, resolution, preferredAudio, preferredGroups, episodeSource, torrentSourceOrder, torrentSort
         case notifyNewEpisodes, notifyDubs, notifyPlanning, rssFeeds
         case autoCheckForUpdates, skippedUpdateVersion, lastUpdateCheck
         case didApplyPlayerDefaults
@@ -155,6 +159,8 @@ final class BocchiSettings: ObservableObject {
         preferredResolution = value(.resolution, "1080")
         preferredAudio = value(.preferredAudio, "jpn")
         preferredGroups = value(.preferredGroups, "")
+        torrentSourceOrder = value(.torrentSourceOrder, [String]())
+        torrentSort = TorrentSort(rawValue: value(.torrentSort, "")) ?? .best
         notifyNewEpisodes = value(.notifyNewEpisodes, true)
         notifyDubs = value(.notifyDubs, false)
         notifyPlanning = value(.notifyPlanning, false)

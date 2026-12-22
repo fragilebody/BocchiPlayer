@@ -139,7 +139,11 @@ nonisolated struct TorrentResult: Codable, Hashable, Sendable, Identifiable {
     var type: String?
     /// The extension that found it.
     var sourceId: String = ""
+    /// A batch its source marks as the best release (`type` only says one of the two).
+    var isBestBatch = false
 
+    /// How its source marks it: 2 for the best release, 1 for an alternative to that.
+    var mark: Int { type == "best" || isBestBatch ? 2 : type == "alt" ? 1 : 0 }
     var id: String { hash.lowercased() }
     var isBatch: Bool { type == "batch" }
 

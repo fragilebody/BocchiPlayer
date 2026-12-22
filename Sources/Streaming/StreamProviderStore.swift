@@ -10,7 +10,7 @@
 //  again every launch.
 //
 
-import Foundation
+import SwiftUI
 import Combine
 import os
 import KitaCore
@@ -162,6 +162,14 @@ final class StreamProviderStore: ObservableObject {
     func setEnabled(_ enabled: Bool, _ id: String) {
         guard let index = providers.firstIndex(where: { $0.id == id }) else { return }
         providers[index].enabled = enabled
+        save()
+    }
+
+    /// Puts the streaming providers in another order: the first is tried first.
+    func moveStreamingProviders(from offsets: IndexSet, to target: Int) {
+        var streaming = streamingProviders
+        streaming.move(fromOffsets: offsets, toOffset: target)
+        providers = streaming + torrentProviders
         save()
     }
 

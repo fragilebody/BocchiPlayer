@@ -21,7 +21,10 @@ enum KeepOnDisk {
                 let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needingIDs: true,
                                                                 waitingAtMost: BocchiConstants.Cache.playbackDataWait)
                 var search = try await SourceResolver.shared.search(media: media, episode: 1, zip: zip)
-                if !media.isMovie { search.best = TorrentRanker.sorted(search.results, by: .batch).first { $0.isBatch } ?? search.best }
+                if !media.isMovie {
+                    search.results = search.results.filter(\.isBatch) + search.results.filter { !$0.isBatch }
+                    search.best = search.results.first { $0.seeders > 0 }
+                }
                 let picked = try await presenter.pick(media: media, episode: 1, search: search, autoplay: false)
                 let magnet = TorrentRanker.magnet(for: picked, trackers: TrackerScraper.defaultTrackers)
                 let handle = try TorrentService.shared.engine.add(.magnet(magnet), savePath: TorrentService.shared.downloadFolder)

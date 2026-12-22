@@ -53,10 +53,10 @@ private let japanese = SourcePreferences(resolution: "1080", audioLanguage: "jpn
             result("[Marked] Show - 05 (1080p)", hash: "2", seeders: 50, type: "best"),
             result("[SubsPlease] Show - 05 (1080p)", hash: "3", seeders: 20, type: "alt"),
         ]
-        #expect(TorrentRanker.best(results, preferences: japanese)?.hash == "2")
+        #expect(TorrentRanker.ranked(results, preferences: japanese).first?.hash == "2")
         var groups = japanese
         groups.releaseGroups = ["subsplease"]
-        #expect(TorrentRanker.best(results, preferences: groups)?.hash == "3")
+        #expect(TorrentRanker.ranked(results, preferences: groups).first?.hash == "3")
     }
 
     @Test func dubbedAudioIsPreferredWhenAskedFor() {
@@ -67,7 +67,52 @@ private let japanese = SourcePreferences(resolution: "1080", audioLanguage: "jpn
         ]
         var english = japanese
         english.audioLanguage = "eng"
-        #expect(TorrentRanker.best(results, preferences: english)?.hash == "3")
+        #expect(TorrentRanker.ranked(results, preferences: english).first?.hash == "3")
+    }
+
+    @Test func theOrderOfTheSourcesDecidesBetweenGoodTorrents() {
+        func found(_ title: String, _ hash: String, _ seeders: Int, _ source: String) -> TorrentResult {
+            TorrentResult(title: title, link: "", hash: hash, seeders: seeders, sourceId: source)
+        }
+        let results = [
+            found("[A] Show - 05 (1080p)", "many", 900, "nyaa"),
+            found("[B] Show (BD 1920x1080)", "sea", 20, "seadex"),
+            found("[C] Show", "unnamed", 15, "seadex"),
+            found("[D] Show - 05 (720p)", "small", 400, "seadex"),
+            found("[E] Show - 05 (1080p)", "weak", 3, "seadex"),
+            found("[F] Show - 05 (1080p)", "dead", 0, "seadex"),
+        ]
+        func order(_ sources: [String]) -> [String] {
+            TorrentRanker.sorted(TorrentRanker.ranked(results, preferences: japanese, sources: sources), by: .best).map(\.hash)
+        }
+        #expect(order(["seadex", "nyaa"]) == ["sea", "unnamed", "many", "small", "weak"])
+        #expect(order(["nyaa", "seadex"]) == ["many", "sea", "unnamed", "small", "weak"])
+    }
+
+    @Test func aBatchKeepsItsMarkAsTheBest() {
+        var batch = result("[A] Show (1080p)", hash: "aa", seeders: 20, type: "batch")
+        batch.isBestBatch = true
+        let merged = TorrentRanker.dedupe([result("[A] Show (1080p)", hash: "aa", seeders: 5, type: "batch", accuracy: "high"), batch,
+                                           result("[B] Show (1080p)", hash: "bb", seeders: 90)])
+        #expect(merged.first?.isBatch == true && merged.first?.mark == 2)
+        #expect(TorrentRanker.ranked(merged, preferences: japanese).first?.hash == "aa")
+    }
+
+    @MainActor @Test func sourcesFollowTheUsersOrder() {
+        #expect(TorrentSources.sorted(["a", "b", "c", "new"], by: ["c", "gone", "a"]) { $0 } == ["c", "a", "b", "new"])
+    }
+
+    @MainActor @Test func thePickersSortAndTheSourcesOrderAreRemembered() throws {
+        let defaults = try #require(UserDefaults(suiteName: "com.fragilebody.BocchiPlayer.tests.sources"))
+        let keys = ["torrentSort", "torrentSourceOrder"]
+        keys.forEach(defaults.removeObject)
+        defer { keys.forEach(defaults.removeObject) }
+        let first = BocchiSettings(defaults: defaults)
+        #expect(first.torrentSort == .best && first.torrentSourceOrder.isEmpty)
+        first.torrentSort = .smallest
+        first.torrentSourceOrder = ["seanime:seadex", "nyaa"]
+        let second = BocchiSettings(defaults: defaults)
+        #expect(second.torrentSort == .smallest && second.torrentSourceOrder == ["seanime:seadex", "nyaa"])
     }
 
     @Test func sortingHidesDeadTorrents() {

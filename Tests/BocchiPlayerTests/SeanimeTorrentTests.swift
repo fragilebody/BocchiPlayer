@@ -65,6 +65,11 @@ import Testing
 
         let reread = StreamProviderStore(folder: folder)
         #expect(Set(reread.providers.map(\.id)) == ["tosho", "stream"])
+        try Data(("[" + Self.manifest(id: "second", type: "onlinestream-provider") + "]").utf8).write(to: list)
+        try await reread.add(list.path)
+        reread.moveStreamingProviders(from: [1], to: 0)
+        #expect(StreamProviderStore(folder: folder).streamingProviders.map(\.id) == ["second", "stream"])
+        #expect(reread.torrentProviders.map(\.id) == ["tosho"])
         #expect(reread.code(for: try #require(reread.provider("tosho"))) == "class Provider {}")
 
         reread.remove("tosho")
@@ -335,7 +340,8 @@ import Testing
         #expect(problems == ["Broken: the site is down"])
         let merged = TorrentRanker.dedupe(found)
         #expect(merged.map(\.hash) == [Self.hashA, Self.hashB])
-        #expect(merged.first?.seeders == 9 && merged.first?.sourceId == "seanime:tosho") // the more accurate copy
+        #expect(merged.first?.title == "A again" && merged.first?.seeders == 9) // the more accurate copy
+        #expect(merged.first?.sourceId == "nyaa") // the source that comes first
     }
 }
 

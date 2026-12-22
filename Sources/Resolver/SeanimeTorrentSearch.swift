@@ -187,10 +187,12 @@ nonisolated enum SeanimeTorrentSearch {
         let magnet = torrent.magnetLink.hasPrefix("magnet:") ? torrent.magnetLink : ""
         let hash = torrent.infoHash.isEmpty ? (TorrentRanker.infoHash(fromMagnet: magnet) ?? "") : torrent.infoHash
         let type: String? = isBatch(torrent, request) ? "batch" : torrent.isBestRelease ? "best" : nil
-        return TorrentResult(title: torrent.name, link: magnet.isEmpty ? torrent.link : magnet, hash: hash,
+        var result = TorrentResult(title: torrent.name, link: magnet.isEmpty ? torrent.link : magnet, hash: hash,
                              seeders: torrent.seeders, leechers: torrent.leechers, downloads: torrent.downloadCount,
                              size: torrent.size, date: torrent.date.isEmpty ? nil : ISO8601DateFormatter.flexible(torrent.date),
                              accuracy: torrent.confirmed ? "high" : "medium", type: type, sourceId: sourceId)
+        result.isBestBatch = result.isBatch && torrent.isBestRelease
+        return result
     }
 
     /// Whether a result still needs its hash looked up.
