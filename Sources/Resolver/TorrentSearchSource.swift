@@ -32,6 +32,20 @@ struct TorrentSearchRequest: Sendable {
     }
 }
 
+/// How long torrent sources are given. AnimeTosho takes half a minute over a search nobody made lately, and
+/// waiting is cheap: what other sources found is shown meanwhile (`SourceSearch`).
+nonisolated enum TorrentSourceTimeout {
+    static let request: TimeInterval = 45
+    /// A whole search, which may be several requests.
+    static let search: Duration = .seconds(100)
+    /// No more lookups of missing hashes are started after this.
+    static let hashLookups: Duration = .seconds(30)
+
+    /// The limit for a request that asks for `asked` seconds. One willing to wait long gets longer; a short
+    /// limit is there to try the next mirror, and stays.
+    static func request(asking asked: TimeInterval) -> TimeInterval { asked >= 20 ? max(asked, request) : asked }
+}
+
 @MainActor
 protocol TorrentSearchSource {
     /// What its results carry as `TorrentResult.sourceId`.

@@ -24,8 +24,9 @@ final class SourceSearch: ObservableObject {
     @Published private(set) var problems: [String] = []
     /// Every source is done.
     @Published private(set) var isComplete = false
-    /// Every source has answered once (with the episode, usually; batches take longer) or failed. Automatic
-    /// play waits for this, or the quickest source would always win from the preferred one.
+    /// Every source has found something or is done. Automatic play waits for this, or the quickest source
+    /// would always win from the preferred one. (A part without results says nothing: a source that doesn't
+    /// do batches answers that at once, while it still looks for the episode.)
     @Published private(set) var allAnswered = false
     /// Puts batches before single episodes.
     var batchesFirst = false { didSet { rank() } }
@@ -80,12 +81,11 @@ final class SourceSearch: ObservableObject {
         do {
             try await source.search(request) { results in
                 Log.playback.notice("\(source.name, privacy: .public): \(results.count) results")
-                if !results.isEmpty, !self.isCancelled {
-                    let counted = await self.count(TorrentRanker.dedupe(results))
-                    guard !self.isCancelled else { return }
-                    self.found[index] += counted
-                    self.rank()
-                }
+                guard !results.isEmpty, !self.isCancelled else { return }
+                let counted = await self.count(TorrentRanker.dedupe(results))
+                guard !self.isCancelled else { return }
+                self.found[index] += counted
+                self.rank()
                 self.answered(index)
             }
         } catch {

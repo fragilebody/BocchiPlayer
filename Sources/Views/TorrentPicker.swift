@@ -89,6 +89,8 @@ struct TorrentPickerSheet: View {
     @ObservedObject private var settings = BocchiSettings.shared
     @State private var filter = ""
     @State private var selection: TorrentResult.ID?
+    /// Until the user picks a row, the selection goes along when a better torrent comes in.
+    @State private var followsBest = true
     @State private var countdown = 5
     /// How many more seconds the countdown waits for sources that haven't answered.
     @State private var patience = 15
@@ -157,9 +159,7 @@ struct TorrentPickerSheet: View {
             }
             if counting, let best = search.best { play(best) }
         }
-        // The countdown goes on with a better one that came in; a choice the user made stays.
-        .onChange(of: search.best?.id) { if counting { selection = search.best?.id } }
-        .onChange(of: selection) { if selection != search.best?.id { counting = false } }
+        .onChange(of: search.best?.id) { if followsBest { selection = search.best?.id } }
     }
 
     private var waitsForSources: Bool { !search.allAnswered && patience > 0 }
@@ -177,7 +177,12 @@ struct TorrentPickerSheet: View {
     }
 
     private var table: some View {
-        Table(rows, selection: $selection) {
+        Table(rows, selection: Binding { selection } set: { picked in
+            guard picked != selection else { return }
+            selection = picked
+            followsBest = false
+            counting = false
+        }) {
             TableColumn("Release") { r in
                 HStack(spacing: 6) {
                     if r.id == search.best?.id {

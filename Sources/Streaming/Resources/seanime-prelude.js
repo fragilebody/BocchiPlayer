@@ -147,6 +147,7 @@
       const pending = post('bocchiSeanimeFetch', {
         ext, url, method, headers, body,
         timeout: Number(opts.timeout) > 0 ? Number(opts.timeout) : 35,
+        ext,
         redirect: String(opts.redirect || 'follow'),
       });
       const a = signal

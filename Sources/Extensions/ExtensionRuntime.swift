@@ -154,7 +154,7 @@ final class ExtensionRuntime: NSObject {
     enum QueryKind: String { case single, batch, movie }
 
     /// What one source finds. Answers are kept for 90 seconds, as Shiru does.
-    func query(_ source: InstalledSource, kind: QueryKind, _ query: TorrentQuery, timeout: Duration = .seconds(30)) async throws -> [TorrentResult] {
+    func query(_ source: InstalledSource, kind: QueryKind, _ query: TorrentQuery, timeout: Duration = TorrentSourceTimeout.search) async throws -> [TorrentResult] {
         try await ensureLoaded(source)
         Log.playback.notice("Asking \(source.config.name, privacy: .public) (\(kind.rawValue, privacy: .public))")
         guard let view = webView else { return [] }
@@ -324,7 +324,7 @@ private final class BridgeHandler: NSObject, WKScriptMessageHandlerWithReply {
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return ["error": "Only http and https can be fetched."]
         }
-        var request = URLRequest(url: url, timeoutInterval: 25)
+        var request = URLRequest(url: url, timeoutInterval: TorrentSourceTimeout.request)
         request.httpMethod = body["method"] as? String ?? "GET"
         for (key, value) in body["headers"] as? [String: String] ?? [:] { request.setValue(value, forHTTPHeaderField: key) }
         if request.value(forHTTPHeaderField: "User-Agent") == nil {

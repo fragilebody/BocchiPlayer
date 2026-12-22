@@ -26,7 +26,8 @@ final class SeanimeBridgeHandler: NSObject, WKScriptMessageHandlerWithReply {
         let body = message.body as? [String: Any] ?? [:]
         switch message.name {
         case "bocchiSeanimeFetch":
-            return (await SeanimeFetch.perform(body), nil)
+            let isTorrentSource = SeanimeRuntime.shared.isTorrentSource(body["ext"] as? String ?? "")
+            return (await SeanimeFetch.perform(body, forTorrents: isTorrentSource), nil)
         case "bocchiLog":
             let ext = body["ext"] as? String ?? "?"
             let text = body["text"] as? String ?? ""
@@ -60,13 +61,13 @@ nonisolated enum SeanimeFetch {
     }()
 
     /// `body`: url, method, headers, body (base64), timeout (seconds), redirect (follow, manual, error).
-    nonisolated static func perform(_ body: [String: Any]) async -> [String: Any] {
+    nonisolated static func perform(_ body: [String: Any], forTorrents: Bool = false) async -> [String: Any] {
         guard let string = body["url"] as? String, let url = URL(string: string),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return ["error": "Only http and https can be fetched: \(body["url"] as? String ?? "")"]
         }
         let timeout = (body["timeout"] as? Double).map { max(1, min($0, 120)) } ?? 35
-        var request = URLRequest(url: url, timeoutInterval: timeout)
+        var request = URLRequest(url: url, timeoutInterval: forTorrents ? TorrentSourceTimeout.request(asking: timeout) : timeout)
         request.httpMethod = (body["method"] as? String ?? "GET").uppercased()
         for (key, value) in body["headers"] as? [String: String] ?? [:] { request.setValue(value, forHTTPHeaderField: key) }
         if request.value(forHTTPHeaderField: "User-Agent") == nil { request.setValue(safariUserAgent, forHTTPHeaderField: "User-Agent") }

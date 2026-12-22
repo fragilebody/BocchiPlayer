@@ -218,14 +218,14 @@ struct SeanimeTorrentSource: TorrentSearchSource {
         let runtime = SeanimeRuntime.shared
         let settings = try await runtime.torrentSettings(for: provider)
         guard settings.canSmartSearch else {
-            await found(results(try await runtime.torrentSearch(provider, SeanimeTorrentSearch.simpleSearch(request)), request))
+            await handOver(try await runtime.torrentSearch(provider, SeanimeTorrentSearch.simpleSearch(request)), request, found)
             return
         }
         // Started together, awaited in turn (see `SourceSearch` on task groups).
         let tasks = SeanimeTorrentSearch.smartSearches(request, settings: settings).map { options in
             Task { @MainActor in
                 let torrents = try await runtime.torrentSmartSearch(provider, options)
-                await found(results(torrents, request))
+                await handOver(torrents, request, found)
                 return !torrents.isEmpty
             }
         }
@@ -242,38 +242,38 @@ struct SeanimeTorrentSource: TorrentSearchSource {
         if let failure, !foundAny { throw failure }
     }
 
-    /// Those of `torrents` that have the episode, ready to play.
-    private func results(_ torrents: [AnimeTorrent], _ request: TorrentSearchRequest) async -> [TorrentResult] {
+    /// Hands over those of `torrents` that have the episode: first the ones that can be played as they are, then
+    /// those that came without a hash, as their magnet (else info hash) is looked up. That is done a few at a time
+    /// and for at most `hashLookupLimit` of them; the rest can't be played and are left out.
+    private func handOver(_ torrents: [AnimeTorrent], _ request: TorrentSearchRequest, _ found: ([TorrentResult]) async -> Void) async {
         let kept = torrents.filter { SeanimeTorrentSearch.matches($0, request) }
         Log.playback.notice("\(self.name, privacy: .public): \(torrents.count) torrents, \(kept.count) for episode \(request.episode)")
-        return await withHashes(kept).map { SeanimeTorrentSearch.result($0, sourceId: id, request: request) }
-    }
-
-    /// Looks up the magnet (else the info hash) of results that came without either, a few at a
-    /// time and at most `hashLookupLimit` of them; the rest can't be played and are dropped later.
-    private func withHashes(_ torrents: [AnimeTorrent]) async -> [AnimeTorrent] {
-        var torrents = torrents
-        let missing = Array(torrents.indices.filter { SeanimeTorrentSearch.needsHash(torrents[$0]) }
-            .prefix(SeanimeTorrentSearch.hashLookupLimit))
+        func results(_ torrents: [AnimeTorrent]) -> [TorrentResult] {
+            torrents.map { SeanimeTorrentSearch.result($0, sourceId: id, request: request) }
+        }
+        await found(results(kept.filter { !SeanimeTorrentSearch.needsHash($0) }))
+        let missing = Array(kept.filter(SeanimeTorrentSearch.needsHash).prefix(SeanimeTorrentSearch.hashLookupLimit))
         let runtime = SeanimeRuntime.shared
+        let clock = ContinuousClock()
+        let end = clock.now + TorrentSourceTimeout.hashLookups
         var start = 0
-        while start < missing.count {
-            let batch = missing[start..<min(start + SeanimeTorrentSearch.hashLookupsAtOnce, missing.count)]
-            let tasks = batch.map { index in
-                let torrent = torrents[index]
-                return (index, Task { @MainActor () -> (magnet: String, hash: String) in
+        while start < missing.count, clock.now < end {
+            let tasks = missing[start..<min(start + SeanimeTorrentSearch.hashLookupsAtOnce, missing.count)].map { torrent in
+                Task { @MainActor () -> AnimeTorrent in
+                    var torrent = torrent
                     let magnet = (try? await runtime.torrentMagnetLink(provider, torrent)) ?? ""
-                    if TorrentRanker.infoHash(fromMagnet: magnet) != nil { return (magnet, "") }
-                    return ("", (try? await runtime.torrentInfoHash(provider, torrent)) ?? "")
-                })
+                    if TorrentRanker.infoHash(fromMagnet: magnet) != nil {
+                        torrent.magnetLink = magnet
+                    } else {
+                        torrent.infoHash = ((try? await runtime.torrentInfoHash(provider, torrent)) ?? "").lowercased()
+                    }
+                    return torrent
+                }
             }
-            for (index, task) in tasks {
-                let found = await task.value
-                if !found.magnet.isEmpty { torrents[index].magnetLink = found.magnet }
-                if !found.hash.isEmpty { torrents[index].infoHash = found.hash.lowercased() }
-            }
+            var completed: [AnimeTorrent] = []
+            for task in tasks { completed.append(await task.value) }
+            await found(results(completed.filter { !SeanimeTorrentSearch.needsHash($0) }))
             start += SeanimeTorrentSearch.hashLookupsAtOnce
         }
-        return torrents
     }
 }

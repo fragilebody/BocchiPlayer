@@ -76,6 +76,8 @@ final class SeanimeRuntime {
     private var loaded: [String: Task<Data, Error>] = [:]
     /// How many calls each provider is answering. Its browsers live no longer than its calls.
     private var calls: [String: Int] = [:]
+    /// The providers made so far that find torrents.
+    private var torrentSources: Set<String> = []
     /// Setting values already given to the log scrubber.
     private var hiddenValues: Set<String> = []
     /// Where a provider's code comes from (tests give their own).
@@ -118,6 +120,8 @@ final class SeanimeRuntime {
         loaded = [:]
     }
 
+    func isTorrentSource(_ id: String) -> Bool { torrentSources.contains(id) }
+
     /// Whether `id` is answering a call now.
     func isAnswering(_ id: String) -> Bool { calls[id] != nil }
 
@@ -157,6 +161,7 @@ final class SeanimeRuntime {
     private func load(_ provider: InstalledStreamProvider) async throws -> Data {
         let view = try await page()
         if let task = loaded[provider.id] { return try await task.value }
+        if provider.isTorrentProvider { torrentSources.insert(provider.id) } else { torrentSources.remove(provider.id) }
         let task = Task { @MainActor () throws -> Data in
             guard let code = self.codeLoader(provider) else { throw SeanimeError.noCode(provider.manifest.name) }
             self.hideValues(of: provider)
@@ -217,13 +222,13 @@ final class SeanimeRuntime {
     // MARK: - Anime-torrent provider calls
 
     func torrentSmartSearch(_ provider: InstalledStreamProvider, _ options: TorrentSmartSearchOptions) async throws -> [AnimeTorrent] {
-        let json = try await call(provider, "smartSearch", arguments: [Self.json(options)], timeout: Self.searchTimeout,
+        let json = try await call(provider, "smartSearch", arguments: [Self.json(options)], timeout: TorrentSourceTimeout.search,
                                   what: "Searching \(provider.manifest.name)")
         return (try? JSONDecoder().decode([LossyElement<AnimeTorrent>].self, from: json))?.compactMap(\.value) ?? []
     }
 
     func torrentSearch(_ provider: InstalledStreamProvider, _ options: TorrentSimpleSearchOptions) async throws -> [AnimeTorrent] {
-        let json = try await call(provider, "search", arguments: [Self.json(options)], timeout: Self.searchTimeout,
+        let json = try await call(provider, "search", arguments: [Self.json(options)], timeout: TorrentSourceTimeout.search,
                                   what: "Searching \(provider.manifest.name)")
         return (try? JSONDecoder().decode([LossyElement<AnimeTorrent>].self, from: json))?.compactMap(\.value) ?? []
     }

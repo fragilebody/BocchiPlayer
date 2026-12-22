@@ -363,11 +363,11 @@ import Testing
         ]
         let search = SourceSearch(sources, try Self.request()) { $0 }
         await search.untilReady()
-        // "Slow" has said it has no such episode; only its batches are to come.
-        #expect(search.allAnswered && !search.isComplete && search.results.map(\.title) == ["03"])
+        // One part of "Slow" came back empty, which says nothing about the rest.
+        #expect(!search.allAnswered && !search.isComplete && search.results.map(\.title) == ["03"])
         open.finish()
         await search.untilComplete()
-        #expect(search.isComplete && search.results.map(\.title) == ["01-12", "03"])
+        #expect(search.isComplete && search.allAnswered && search.results.map(\.title) == ["01-12", "03"])
 
         // Nothing changes once a torrent was picked.
         let (gate2, open2) = AsyncStream.makeStream(of: Void.self)
@@ -399,6 +399,13 @@ import Testing
         open.finish()
         await search.untilComplete()
         #expect(search.allAnswered && search.problems == ["Silent: the site is down"])
+    }
+
+    /// AnimeTosho asks for 20 seconds and needs more; a short limit is there to try the next mirror.
+    @Test func onlyLongLimitsAreExtended() {
+        #expect(TorrentSourceTimeout.request(asking: 20) == 45)
+        #expect(TorrentSourceTimeout.request(asking: 60) == 60)
+        #expect(TorrentSourceTimeout.request(asking: 5) == 5)
     }
 
     @Test func aSearchWithoutResultsEnds() async throws {
@@ -456,6 +463,7 @@ extension SeanimeTests {
 
         let settings = try await runtime.torrentSettings(for: provider)
         #expect(settings.canSmartSearch && settings.supports("batch"))
+        #expect(runtime.isTorrentSource(provider.id) && !runtime.isTorrentSource("another"))
 
         let search = SourceSearch([SeanimeTorrentSource(provider: provider)], try SeanimeTorrentTests.request()) { $0 }
         await search.untilComplete()
