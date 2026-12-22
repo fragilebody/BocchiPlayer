@@ -37,17 +37,6 @@ nonisolated enum ListProgress {
         return change
     }
 
-    /// Whether an episode played here at `date` was played after the show was finished: later than the
-    /// day it was completed, or than the entry's last change (which a new rating also moves).
-    static func isRewatch(startedAt date: Date, of media: ALMedia, calendar: Calendar = .current) -> Bool {
-        guard let entry = media.mediaListEntry, entry.status == .completed || entry.status == .repeating else { return false }
-        if let changed = entry.updatedAt, date.timeIntervalSince1970 > TimeInterval(changed) { return true }
-        guard let done = entry.completedAt, let year = done.year, let month = done.month, let day = done.day,
-              let completed = calendar.date(from: DateComponents(year: year, month: month, day: day)),
-              let dayAfter = calendar.date(byAdding: .day, value: 1, to: completed) else { return false }
-        return date >= dayAfter
-    }
-
     /// The change after `episode` was marked unwatched: progress goes back to the episode before it.
     static func afterUnwatching(episode: Int, of media: ALMedia) -> AniListClient.EntryChange? {
         guard let entry = media.mediaListEntry else { return nil }

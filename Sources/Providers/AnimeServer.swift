@@ -114,19 +114,16 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         return ItemPage(items: page, totalCount: all.count)
     }
 
-    /// Episodes started here and not finished, newest first. Watched ones are left out, except those
-    /// started again since the show was finished (`ListProgress.isRewatch`).
+    /// Episodes left partway here, newest first: whatever their page offers to resume, also when the episode
+    /// or the whole show is marked watched.
     func continueWatching(limit: Int) async throws -> [MediaItem] {
         var candidates: [(ALMedia, Int)] = []
-        var rewatched: Set<String> = []
-        for (id, entry) in history.inProgress(limit: limit * 2) {
+        for (id, _) in history.inProgress(limit: limit * 2) {
             guard let parsed = AnimeID(id), let episode = parsed.episode else { continue }
             guard let media = await knownMedia(parsed.mediaId) else { continue }
-            if ListProgress.isRewatch(startedAt: entry.updatedAt, of: media) { rewatched.insert(id) }
             candidates.append((media, episode))
         }
-        let items = await episodeItems(candidates)
-        return Array(items.compactMap { $0 }.filter { !$0.isPlayed || rewatched.contains($0.id) }.prefix(limit))
+        return Array(await episodeItems(candidates).compactMap { $0 }.prefix(limit))
     }
 
     /// The next episode of each show being watched: from the AniList list when signed in, else from
@@ -288,7 +285,12 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             historyId = isMovie ? AnimeID.episode(parsed.mediaId, 1).string : nil
         }
         if played {
-            if let historyId { history.setPlayed(true, historyId) }
+            if let historyId {
+                history.setPlayed(true, historyId)
+            } else {
+                // The whole show: none of its episodes is left partway.
+                history.entries(of: parsed.mediaId).keys.forEach(history.clearPosition)
+            }
             if parsed.episode != nil { Task { @MainActor in ReleaseWatcher.shared.watched(itemId) } }
         }
         guard !isGuest else {

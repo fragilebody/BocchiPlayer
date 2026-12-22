@@ -213,6 +213,27 @@ private func watching(_ progress: Int, score: Double = 0) -> ALListEntry {
 
 /// Shares `StubAniList` with the catalog's tests, so it runs inside their serialized suite.
 extension CatalogCacheTests {
+    /// Home offers what the page does: also a watched episode of a show that is done, or still being watched.
+    @MainActor @Test(arguments: [ALListStatus.completed, .current])
+    func watchedEpisodesLeftPartwayAreInContinueWatching(status: ALListStatus) async throws {
+        let setup = Setup(ALListEntry(id: 70, status: status, progress: 3, updatedAt: Int(Date().timeIntervalSince1970) + 60))
+        setup.history.setPlayed(true, "al:7:1")
+        setup.history.record("al:7:1", position: 600, duration: 1400)
+        setup.history.record("al:7:2", position: 1390, duration: 1400)
+        let items = try await setup.server.continueWatching(limit: 5)
+        #expect(items.map(\.id) == ["al:7:1"])
+        #expect(items.first?.isPlayed == true && items.first?.resumePositionSeconds == 600)
+    }
+
+    @MainActor @Test func markingTheWholeShowWatchedLeavesNothingToResume() async throws {
+        let setup = Setup(watching(2))
+        _ = try await setup.catalog.media(7)
+        setup.history.record("al:7:3", position: 600, duration: 1400)
+        setup.history.record("al:8:1", position: 600, duration: 1400)
+        try await setup.server.setPlayed(true, itemId: "al:7")
+        #expect(setup.history.inProgress(limit: 5).map(\.id) == ["al:8:1"])
+    }
+
     @MainActor @Test func undoPutsTheEntryAndResumePointBack() async throws {
         var completed = watching(12, score: 10)
         completed.status = .completed

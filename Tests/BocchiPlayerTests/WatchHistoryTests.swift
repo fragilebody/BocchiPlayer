@@ -69,26 +69,6 @@ import Testing
         #expect(history.entry("al:1:5")?.resumeSeconds == 0)
     }
 
-    @Test func onlyWhatWasStartedAfterFinishingIsARewatch() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        func at(_ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 12))! }
-        func isRewatch(_ day: Int, _ status: ALListStatus, changed: Int, completed: Int?) -> Bool {
-            var media = ALMedia(id: 1, title: ALTitle(romaji: "Bocchi"))
-            media.mediaListEntry = ALListEntry(id: 2, status: status, updatedAt: Int(at(changed).timeIntervalSince1970),
-                                               completedAt: completed.map { ALFuzzyDate(year: 2026, month: 12, day: $0) })
-            return ListProgress.isRewatch(startedAt: at(day), of: media, calendar: calendar)
-        }
-        #expect(isRewatch(20, .completed, changed: 17, completed: 17))
-        #expect(!isRewatch(16, .completed, changed: 17, completed: 17))
-        // Rated again after the rewatch began.
-        #expect(isRewatch(20, .completed, changed: 21, completed: 17))
-        #expect(!isRewatch(17, .completed, changed: 21, completed: 17))
-        #expect(!isRewatch(20, .completed, changed: 21, completed: nil))
-        #expect(isRewatch(20, .repeating, changed: 21, completed: 17))
-        #expect(!isRewatch(20, .current, changed: 17, completed: nil))
-    }
-
     @Test func clearingTheResumePointKeepsWhatIsWatched() {
         let history = WatchHistory(url: nil)
         history.setPlayed(true, "al:1:1")
@@ -249,13 +229,10 @@ import Testing
         let started = row(1, at(12, 21, 5), position: 720, played: false)
         #expect(started.detail.hasSuffix("12m left"))
         #expect(started.progress == 0.5)
-        // Finished, then opened again for a moment.
-        let reopened = row(1, at(12, 21, 5), position: 58)
-        #expect(reopened.detail.hasSuffix("Watched"))
-        #expect(reopened.progress == nil && reopened.canResume)
-        // Being rewatched.
-        var rewatch = reopened
-        rewatch.media.mediaListEntry = ALListEntry(id: 1, status: .completed, updatedAt: Int(at(12, 1, 5).timeIntervalSince1970))
-        #expect(rewatch.detail.hasSuffix("23m left"))
+        // Watched, then started over.
+        let again = row(1, at(12, 21, 5), position: 720)
+        #expect(again.detail.hasSuffix("12m left") && again.progress == 0.5)
+        let watched = row(1, at(12, 21, 5))
+        #expect(watched.detail.hasSuffix("Watched") && watched.progress == nil)
     }
 }

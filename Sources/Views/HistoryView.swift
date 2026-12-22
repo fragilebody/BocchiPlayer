@@ -88,17 +88,14 @@ struct HistoryRow: Identifiable, Equatable {
     var entry: WatchHistory.Entry
     var date: Date
 
-    /// Playing it goes on from where it was left.
+    /// Playing it goes on from where it was left, also when it is marked watched (as on Home).
     var canResume: Bool { entry.resumeSeconds >= WatchHistory.viewingThreshold && entry.durationSeconds > 0 }
-    /// Started and not finished. A watched one only counts when it is being rewatched, as on Home:
-    /// opened again for a moment, it stays watched.
-    var isInProgress: Bool { canResume && (!entry.isPlayed || ListProgress.isRewatch(startedAt: entry.updatedAt, of: media)) }
-    var progress: Double? { isInProgress ? entry.resumeSeconds / entry.durationSeconds : nil }
+    var progress: Double? { canResume ? entry.resumeSeconds / entry.durationSeconds : nil }
 
     /// "Ep 11 of 12 · 12:33 AM · 12m left"
     var detail: String {
         var parts = [media.episodeLabel(episode), date.formatted(date: .omitted, time: .shortened)].compactMap { $0 }
-        if isInProgress {
+        if canResume {
             parts.append("\(max(1, Int(((entry.durationSeconds - entry.resumeSeconds) / 60).rounded())))m left")
         } else if entry.isPlayed {
             parts.append("Watched")
