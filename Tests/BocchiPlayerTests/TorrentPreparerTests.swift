@@ -2,7 +2,8 @@
 //  TorrentPreparerTests.swift
 //  BocchiPlayerTests
 //
-//  Joining a torrent before it is chosen. The sessions talk to nobody but each other.
+//  Joining a torrent before it is chosen, and what makes room for the one that streams. The sessions talk
+//  to nobody but each other.
 //
 
 import Foundation
@@ -147,6 +148,20 @@ import KitaCore
         let late = try #require(source.input?.lateFonts)
         #expect(await !late.isAvailable())
         #expect(await late.fonts().isEmpty)
+    }
+
+    @Test func otherDownloadsMakeRoomForTheStream() throws {
+        let session = try Session()
+        defer { session.end() }
+        for hash in [Self.a, Self.b] { _ = try session.service.engine.add(.magnet("magnet:?xt=urn:btih:\(hash)"), savePath: session.downloads) }
+        let paused = String(repeating: "c", count: 40)
+        try session.service.engine.add(.magnet("magnet:?xt=urn:btih:\(paused)"), savePath: session.downloads).pause()
+        session.manager.holdOthers(than: Self.a)
+        #expect(session.manager.held == [Self.b])
+        session.manager.holdOthers(than: Self.b)
+        #expect(session.manager.held == [Self.a])
+        session.manager.holdOthers(than: nil)
+        #expect(session.manager.held.isEmpty)
     }
 
     @Test func theNextEpisodeIsLookedForInTheLastMinutes() {

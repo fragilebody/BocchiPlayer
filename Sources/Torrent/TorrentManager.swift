@@ -83,6 +83,8 @@ final class TorrentManager: ObservableObject {
                 // Where the files were saved, not today's folder: Settings may have moved new downloads elsewhere.
                 let savePath = Self.savePath(inResumeData: data) ?? service.downloadFolder
                 let handle = try service.engine.add(.resumeData(data), savePath: savePath)
+                // Its resume data may be from while another torrent streamed.
+                Self.hold(handle, false)
                 if !entry.keep && !keepFiles {
                     // Streamed last time and not to be kept: its files go now.
                     removeStreamed(handle)
@@ -226,6 +228,7 @@ final class TorrentManager: ObservableObject {
         // Streaming from a paused torrent starts it for good. Playing its finished file doesn't.
         if let hash = playingStream?.hash { library.setPaused(false, hash) }
         let isStreaming = announceFinishedStream()
+        holdOthers(than: isStreaming ? playingStream?.hash : nil)
         let playback = PlaybackManager.shared
         TorrentPreparer.shared.check(current: playback.currentItem?.id, isPlaying: playback.currentSource != nil)
         NextEpisodeFinder.shared.check(isComplete: playback.currentSource != nil && !isStreaming)
@@ -303,6 +306,36 @@ final class TorrentManager: ObservableObject {
         guard file.progress >= 1 else { return true }
         PlaybackManager.shared.previewFileReady(handle.url(of: file), sourceId: stream.sourceId)
         return false
+    }
+
+    // MARK: - Other downloads while one streams
+
+    /// The torrents held back for the one that streams.
+    private(set) var held: Set<String> = []
+    /// What each of them may still take: they go on, but leave the line and the connections to the stream.
+    nonisolated static let heldRate = 1 << 20, heldConnections = 30
+
+    /// Holds back every other torrent that downloads, until `streaming` is nil: the episode is all there, or
+    /// playback ended.
+    func holdOthers(than streaming: String?) {
+        var hold: Set<String> = []
+        if let streaming {
+            for handle in service.torrents where handle.infoHash != streaming {
+                let status = handle.status
+                if !status.isPaused, status.state == .downloading || status.state == .downloadingMetadata { hold.insert(handle.infoHash) }
+            }
+        }
+        guard hold != held else { return }
+        for handle in service.torrents where hold.contains(handle.infoHash) != held.contains(handle.infoHash) {
+            Self.hold(handle, hold.contains(handle.infoHash))
+        }
+        if held.isEmpty { Log.playback.notice("Holding back \(hold.count) other downloads while an episode streams") }
+        held = hold
+    }
+
+    private static func hold(_ handle: TorrentHandle, _ on: Bool) {
+        handle.setDownloadLimit(on ? heldRate : 0)
+        handle.setMaxConnections(on ? heldConnections : 0)
     }
 
     /// A torrent's videos by name (none until its file list is known).
