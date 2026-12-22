@@ -32,11 +32,31 @@ import KitaCore
         let asked = Asked()
         var model: LibraryModel!
 
+        /// Done while AniList is being asked.
+        var whileAsking: (() -> Void)?
+        /// Entries AniList refuses.
+        var deleted: Set<Int> = []
+        /// Entries ani.zip fails on.
+        var aniZipFails: Set<Int> = []
+        /// Torrents can't be removed: what they leave couldn't be written down.
+        var torrentsStay = false
+
         actor Asked {
             var titles: [String] = []
             var fails = false
             func ask(_ title: String) throws { titles.append(title); if fails { throw URLError(.notConnectedToInternet) } }
             func setFails(_ fails: Bool) { self.fails = fails }
+        }
+
+        private func interrupt() {
+            let action = whileAsking
+            whileAsking = nil
+            action?()
+        }
+
+        private func entry(_ id: Int) throws -> ALMedia {
+            if deleted.contains(id) { throw AniListError.http(status: 404, message: "Not Found.") }
+            return try #require(media[id])
         }
 
         init() throws {
@@ -52,11 +72,19 @@ import KitaCore
                 downloadFolder: { [unowned self] in downloads }, torrents: { [unowned self] in torrents }, leftFiles: { [unowned self] in left },
                 pickedTitles: { [unowned self] in picked }, lists: { [] }, media: { all()[$0] }, loadMedia: { _ in [] },
                 history: { [unowned self] in history.snapshot },
-                identifier: FileIdentifier(search: { title in
+                identifier: FileIdentifier(search: { [unowned self] title in
                     try await asked.ask(title)
+                    await self.interrupt()
                     return await Array(all().values)
-                }, media: { id in try #require(await all()[id]) }, aniZip: { _ in nil }),
-                hasPick: { [unowned self] _, _ in hasPick }, removeTorrent: { [unowned self] in removedTorrents.append($0) }, willTrash: { _ in },
+                }, media: { [unowned self] id in try await self.entry(id) }, aniZip: { [unowned self] media in
+                    if await self.aniZipFails.contains(media.id) { throw AniZipClient.Unavailable(underlying: URLError(.badServerResponse)) }
+                    return nil
+                }),
+                hasPick: { [unowned self] _, _ in hasPick }, removeTorrent: { [unowned self] in
+                    if torrentsStay { return false }
+                    removedTorrents.append($0)
+                    return true
+                }, willTrash: { _ in },
                 // Never the user's Trash.
                 trash: { [unowned self] url in
                     if trashFails { throw CocoaError(.featureUnsupported) }
@@ -180,7 +208,13 @@ import KitaCore
         world.torrents = [world.video(streamed, progress: 0.5, mediaId: 1), world.video(kept, progress: 0.4, mediaId: 1, kept: true)]
         world.left = [abandoned: .init(mediaId: 1, isComplete: false)]
         await world.refresh()
-        #expect(world.model.anime.first?.files.map(\.path) == [kept])
+        // What a removed torrent left unfinished can't be played, but it can be deleted.
+        #expect(world.model.anime.first?.files.map(\.path) == [kept, abandoned])
+        #expect(world.model.anime.first?.files.map(\.isDownloading) == [true, false])
+        #expect(world.model.anime.first?.files.map(\.isIncomplete) == [false, true])
+        #expect(world.model.anime.first?.nextFile([:])?.path == kept)
+        #expect(world.model.source(for: "al:1:3", isOffline: true) == nil)
+        #expect(world.model.trashable(world.model.anime[0].files).map(\.path) == [abandoned])
         #expect(world.model.progress == [kept: 0.4])
         #expect(world.model.source(for: "al:1:2", isOffline: true) == nil)
 
@@ -231,6 +265,73 @@ import KitaCore
         #expect(world.model.anime.isEmpty && world.model.unidentified.count == 3)
     }
 
+    /// Titles are looked up seconds apart, and the user doesn't wait for that.
+    @Test func aChoiceMadeMeanwhileWins() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        world.add(2, "Something Else Entirely")
+        let path = try world.file("Mushishi - 01 [1080p].mkv")
+        await world.model.scan()
+        world.whileAsking = { world.model.choose(2, for: world.model.unidentified[0]) }
+        await world.model.identify()
+        #expect(world.model.anime.map(\.id) == [2])
+
+        // Also over a lookup that finds nothing, and "none of these" over one that does.
+        try world.file("Unheard Of - 01 [1080p].mkv")
+        await world.model.scan()
+        world.whileAsking = { world.model.choose(1, for: world.model.unidentified[0]) }
+        await world.model.identify()
+        #expect(world.model.anime.map(\.id) == [1, 2])
+        world.model.choose(nil, for: world.model.anime[1].files[0])
+        #expect(world.model.unidentified.map(\.path) == [path])
+        await world.refresh()
+        #expect(world.model.unidentified.map(\.path) == [path])
+    }
+
+    @Test func aChoiceMadeDuringAScanStays() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        world.add(2, "Something Else Entirely")
+        for n in 1...300 { try world.file("Mushishi - \(n) [1080p].mkv", size: 1) }
+        await world.refresh()
+        #expect(world.model.anime.map(\.id) == [1])
+        let scan = Task { await world.model.scan() }
+        await Task.yield()
+        world.model.choose(2, for: world.model.anime[0].files[0])
+        #expect(world.model.anime.isEmpty)
+        await scan.value
+        #expect(world.model.anime.isEmpty)
+        await world.model.identify()
+        #expect(world.model.anime.map(\.id) == [2])
+    }
+
+    /// An entry AniList deleted holds up nothing else.
+    @Test func aRefusedEntryIsPassedOver() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let gone = try world.file("Gone Show - 01 [1080p].mkv")
+        try world.file("Mushishi - 01 [1080p].mkv")
+        world.torrents = [world.video(gone, progress: 1, mediaId: 99)]
+        world.deleted = [99]
+        await world.refresh()
+        #expect(world.model.anime.map(\.id) == [1])
+        #expect(world.model.unidentified.map(\.path) == [gone])
+    }
+
+    /// ani.zip may fail for one anime only.
+    @Test func anAnimeAniZipFailsOnHoldsUpNoOther() async throws {
+        let world = try World()
+        for (id, title) in [(1, "Alpha Show"), (2, "Mushishi"), (3, "Other Show")] { world.add(id, title) }
+        for title in ["Alpha Show", "Mushishi", "Other Show"] { try world.file("\(title) - 01 [1080p].mkv") }
+        world.aniZipFails = [1]
+        await world.refresh()
+        #expect(world.model.anime.map(\.id) == [2, 3])
+        // Not taken for "not found", so the next round asks again.
+        world.aniZipFails = []
+        await world.model.identify()
+        #expect(world.model.anime.map(\.id) == [1, 2, 3])
+    }
+
     @Test func offlineItIsTriedAgainLater() async throws {
         let world = try World()
         world.add(1, "Mushishi", episodes: 26)
@@ -254,7 +355,47 @@ import KitaCore
         #expect(await world.asked.titles.isEmpty)
     }
 
+    /// What a torrent has, or left, outside the download folder: it was moved in Settings since.
+    @Test func removingAFileElsewhereIsRemembered() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let old = world.root.appendingPathComponent("Old Downloads")
+        let shared = try world.file("Mushishi - 01 [1080p].mkv", in: old), left = try world.file("Mushishi - 02 [1080p].mkv", in: old)
+        world.torrents = [world.video(shared, progress: 1, mediaId: 1)]
+        world.left = [left: .init(mediaId: 1, isComplete: true)]
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.path) == [shared, left])
+        world.model.removeFromLibrary(world.model.anime[0].files)
+        await world.refresh()
+        #expect(world.model.anime.isEmpty)
+        world.model.add([URL(fileURLWithPath: left)])
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.path) == [left])
+        world.model.removeFromLibrary(world.model.anime[0].files)
+        await world.refresh()
+        #expect(world.model.anime.isEmpty)
+    }
+
     // MARK: - Deleting
+
+    /// The download folder can be one the user keeps videos in.
+    @Test func whatTheUserAddedIsNeverTrashed() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let download = try world.file("Mushishi - 01 [1080p].mkv"), own = try world.file("Mine/Mushishi - 02 [1080p].mkv")
+        let single = try world.file("Mushishi - 03 [1080p].mkv")
+        // The download folder itself, or one around it, says nothing about what the user added.
+        world.model.add([world.downloads.appendingPathComponent("Mine"), URL(fileURLWithPath: single), world.downloads, world.root])
+        await world.refresh()
+        let files = world.model.anime[0].files
+        #expect(Set(files.map(\.path)) == [download, own, single])
+        #expect(world.model.trashable(files).map(\.path) == [download])
+        _ = world.model.moveToTrash(files)
+        #expect(world.trashed == ["Mushishi - 01 [1080p].mkv"])
+        world.model.removeFromLibrary(world.model.anime[0].files)
+        await world.refresh()
+        #expect(world.model.anime.isEmpty && FileManager.default.fileExists(atPath: own) && FileManager.default.fileExists(atPath: single))
+    }
 
     @Test func onlyDownloadsGoToTheTrash() async throws {
         let world = try World()
@@ -316,6 +457,11 @@ import KitaCore
         world.torrents = [world.video(path, progress: 1, mediaId: 1)]
         await world.refresh()
         #expect(world.model.hasTorrent(world.model.anime[0].files))
+        // It would download the file again.
+        world.torrentsStay = true
+        #expect(world.model.moveToTrash(world.model.anime[0].files).failed.map(\.path) == [path])
+        #expect(world.trashed.isEmpty && FileManager.default.fileExists(atPath: path))
+        world.torrentsStay = false
         _ = world.model.moveToTrash(world.model.anime[0].files)
         #expect(world.removedTorrents == ["abc"] && world.trashed.count == 1)
     }
@@ -455,6 +601,15 @@ import KitaCore
         #expect(LibraryAnime.window(of: files, around: files[27], count: 12).map(\.episode) == Array(17...28))
         #expect(LibraryAnime.window(of: files, around: nil, count: 12).map(\.episode) == Array(1...12))
         #expect(LibraryAnime.window(of: Array(files.prefix(12)), around: files[9], count: 12).count == 12)
+    }
+
+    /// On disk before AniList says it aired.
+    @Test func anUnknownEpisodeGoesOnWhereItWasLeft() {
+        let history = WatchHistory(url: nil)
+        history.record("al:1:9", position: 300, duration: 1400)
+        let item = LibraryActions.standIn(for: 9, of: ALMedia(id: 1, title: ALTitle(romaji: "A")), history: history.snapshot)
+        #expect(item.id == "al:1:9" && item.resumePositionSeconds == 300 && item.durationSeconds == 1400 && !item.isPlayed)
+        #expect(item.timeLeft == "18m left")
     }
 
     @Test func whatPlayIsCalled() {

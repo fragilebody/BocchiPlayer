@@ -34,6 +34,15 @@ nonisolated enum AniListError: LocalizedError, Equatable, ServerRefusing, Server
         }
     }
 
+    /// Refused for what was asked, as an entry that was deleted; asking for another may well work.
+    var isAboutOneEntry: Bool {
+        switch self {
+        case .http(let status, _): return status == 400 || status == 404
+        case .graphQL, .decoding: return true
+        case .unauthorized: return false
+        }
+    }
+
     var isServerUnavailable: Bool {
         if case .http(let status, _) = self { return status >= 500 }
         return false

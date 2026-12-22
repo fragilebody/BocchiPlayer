@@ -40,14 +40,30 @@ final class TorrentLibrary: ObservableObject {
     /// By path. The clean-up at launch leaves these alone.
     @Published private(set) var leftFiles: [String: LeftFile] = [:]
     private let folder: URL?
+    /// What was remembered couldn't be read, now or at an earlier launch: files may be here that nothing
+    /// accounts for anymore, so none may be deleted for that.
+    private(set) var hasLostTrack = false
 
     init(folder: URL? = TorrentLibrary.defaultFolder) {
         self.folder = folder
-        if let folder, let data = try? Data(contentsOf: folder.appendingPathComponent("library.json")) {
-            entries = (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
-        }
-        if let folder, let data = try? Data(contentsOf: folder.appendingPathComponent(Self.leftFilesName)) {
-            leftFiles = (try? JSONDecoder().decode([String: LeftFile].self, from: data)) ?? [:]
+        entries = read("library.json") ?? [:]
+        leftFiles = read(Self.leftFilesName) ?? [:]
+    }
+
+    /// One that can't be read is set aside, as the next change writes a new one.
+    private func read<Value: Decodable>(_ name: String) -> Value? {
+        guard let file = folder?.appendingPathComponent(name) else { return nil }
+        let aside = file.appendingPathExtension("unreadable")
+        if FileManager.default.fileExists(atPath: aside.path) { hasLostTrack = true }
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        do {
+            return try JSONDecoder().decode(Value.self, from: Data(contentsOf: file))
+        } catch {
+            Log.playback.error("Could not read \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            hasLostTrack = true
+            try? FileManager.default.removeItem(at: aside)
+            try? FileManager.default.moveItem(at: file, to: aside)
+            return nil
         }
     }
 
@@ -84,11 +100,17 @@ final class TorrentLibrary: ObservableObject {
         save()
     }
 
-    /// Notes the files a removed torrent left on disk.
-    func leave(_ files: [String: LeftFile]) {
-        guard !files.isEmpty else { return }
+    /// Notes the files a removed torrent leaves on disk.
+    /// - Returns: False when that couldn't be written down: the clean-up at launch would delete them.
+    func leave(_ files: [String: LeftFile]) -> Bool {
+        guard !files.isEmpty else { return true }
+        let before = leftFiles
         leftFiles.merge(files) { _, new in new }
-        saveLeftFiles()
+        guard saveLeftFiles() else {
+            leftFiles = before
+            return false
+        }
+        return true
     }
 
     /// The files at `paths` are gone.
@@ -107,15 +129,20 @@ final class TorrentLibrary: ObservableObject {
 
     private static let leftFilesName = "left-files.json"
 
-    private func saveLeftFiles() {
-        guard let folder else { return }
-        let data = try? JSONEncoder().encode(leftFiles)
-        try? data?.write(to: folder.appendingPathComponent(Self.leftFilesName), options: .atomic)
-    }
+    @discardableResult
+    private func saveLeftFiles() -> Bool { write(leftFiles, Self.leftFilesName) }
 
-    private func save() {
-        guard let folder else { return }
-        let data = try? JSONEncoder().encode(entries)
-        try? data?.write(to: folder.appendingPathComponent("library.json"), options: .atomic)
+    private func save() { write(entries, "library.json") }
+
+    @discardableResult
+    private func write(_ value: some Encodable, _ name: String) -> Bool {
+        guard let folder else { return true }
+        do {
+            try JSONEncoder().encode(value).write(to: folder.appendingPathComponent(name), options: .atomic)
+            return true
+        } catch {
+            Log.playback.error("Could not write \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
+        }
     }
 }

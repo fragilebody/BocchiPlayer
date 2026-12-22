@@ -86,7 +86,7 @@ extension LibraryAnime {
 
     /// What Play plays: the episode last left in the middle, else the first on disk not watched, else the first.
     func nextFile(_ episodes: [Int: MediaItem]) -> LibraryFile? {
-        let playable = files.filter { $0.isConnected && $0.episode != nil }
+        let playable = files.filter { $0.isConnected && !$0.isIncomplete && $0.episode != nil }
         func item(_ file: LibraryFile) -> MediaItem? { file.episode.flatMap { episodes[$0] } }
         let started = playable.filter { (item($0)?.resumePositionSeconds ?? 0) > WatchHistory.viewingThreshold && item($0)?.isPlayed == false }
         return started.max { (item($0)?.lastPlayedDate ?? .distantPast) < (item($1)?.lastPlayedDate ?? .distantPast) }
@@ -121,33 +121,51 @@ struct LibraryDetails {
 @MainActor
 enum LibraryActions {
     /// Offline, as last known.
-    static func details(of media: ALMedia) async -> LibraryDetails {
-        let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal)
+    /// - Parameter limit: How long to wait for ani.zip, when something is held up by it.
+    static func details(of media: ALMedia, waitingAtMost limit: Duration? = nil) async -> LibraryDetails {
+        let aniZip = AnimeCatalog.shared.aniZip
+        let zip = if let limit { await aniZip.data(anilistId: media.id, malId: media.idMal, waitingAtMost: limit) }
+            else { await aniZip.data(anilistId: media.id, malId: media.idMal) }
         let tmdb = await TMDBMetadata.details(for: media, mappings: zip?.mappings, waitingAtMost: BocchiConstants.TMDB.wait)
         let current = AnimeCatalog.shared.cached(media.id) ?? media
-        let items = AniListMapper.episodes(current, zip: zip, tmdb: tmdb, language: BocchiSettings.titleLanguage, history: WatchHistory.shared.snapshot)
-        return LibraryDetails(overview: tmdb?.overview ?? current.plainDescription,
-                              episodes: Dictionary(items.compactMap { item in AnimeID(item.id)?.episode.map { ($0, item) } }, uniquingKeysWith: { a, _ in a }))
+        let history = WatchHistory.shared.snapshot
+        let items = AniListMapper.episodes(current, zip: zip, tmdb: tmdb, language: BocchiSettings.titleLanguage, history: history)
+        var episodes = Dictionary(items.compactMap { item in AnimeID(item.id)?.episode.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+        // On disk before AniList says it aired.
+        for case let episode? in LibraryModel.shared.anime.first(where: { $0.id == media.id })?.files.map(\.episode) ?? [] where episodes[episode] == nil {
+            episodes[episode] = standIn(for: episode, of: current, history: history)
+        }
+        return LibraryDetails(overview: tmdb?.overview ?? current.plainDescription, episodes: episodes)
+    }
+
+    /// An episode AniList has nothing about yet, with how far it was watched.
+    static func standIn(for episode: Int, of media: ALMedia, history: WatchHistory.Snapshot) -> MediaItem {
+        let id = AnimeID.episode(media.id, episode).string
+        let watched = history.entry(id)
+        return MediaItem(id: id, title: "Episode \(episode)", kind: .episode, durationSeconds: watched?.durationSeconds ?? Double((media.duration ?? 0) * 60),
+                         resumePositionSeconds: watched?.resumeSeconds ?? 0,
+                         isPlayed: watched?.isPlayed == true || episode <= (media.mediaListEntry?.progress ?? 0),
+                         lastPlayedDate: watched?.updatedAt, seriesName: media.title.display(BocchiSettings.titleLanguage),
+                         seriesId: AnimeID.media(media.id).string, episodeNumber: episode)
     }
 
     /// Plays a file as its episode, with the anime's others queued, so progress and the next episode
     /// work; by itself when it is none.
     static func play(_ file: LibraryFile, media: ALMedia? = nil) {
         guard let mediaId = file.mediaId, let episode = file.episode else {
-            // The player logs what it plays; the name of a private video stays out of bug reports.
-            LogScrubber.register(file.path)
-            LogScrubber.register(file.name)
+            // Nothing else could play in its place.
+            guard !file.isIncomplete else { return }
+            LibraryModel.shared.keepOutOfLogs(file.path)
             PlaybackManager.shared.startPlayback(item: LocalFileID(path: file.path).item)
             return
         }
         Task {
             let media = media ?? ALMedia(id: mediaId, title: ALTitle())
-            let episodes = await details(of: media).episodes
-            let item = episodes[episode] ?? MediaItem(id: AnimeID.episode(mediaId, episode).string, title: "Episode \(episode)", kind: .episode,
-                                                      seriesName: media.title.display(BocchiSettings.titleLanguage),
-                                                      seriesId: AnimeID.media(mediaId).string, episodeNumber: episode)
+            // The file is here: a slow ani.zip isn't worth waiting for.
+            let episodes = await details(of: media, waitingAtMost: BocchiConstants.TMDB.wait).episodes
+            let item = episodes[episode] ?? standIn(for: episode, of: media, history: WatchHistory.shared.snapshot)
             // Of several files of an episode, the one asked for.
-            if !file.isDownloading { LibraryModel.shared.playNext(file) }
+            if !file.isDownloading, !file.isIncomplete { LibraryModel.shared.playNext(file) }
             PlaybackManager.shared.startPlayback(item: item, queue: episodes.sorted { $0.key < $1.key }.map(\.value))
         }
     }

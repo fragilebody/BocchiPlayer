@@ -85,6 +85,7 @@ private struct LibraryFilesHeader: View {
 private struct LibraryFilesActions: View {
     let anime: LibraryAnime
     let episodes: [Int: MediaItem]
+    @Environment(\.isPageCovered) private var isCovered
 
     var body: some View {
         HStack(spacing: 10) {
@@ -93,7 +94,8 @@ private struct LibraryFilesActions: View {
                     Label(anime.playTitle(next, episodes), systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+                // Under the anime's page, Return is that page's.
+                .keyboardShortcut(isCovered ? nil : .defaultAction)
             }
             Button("Show Anime") { BocchiNavigation.shared.show(mediaId: anime.id) }
             Menu {
@@ -190,6 +192,8 @@ struct LibraryFileFacts: View {
         HStack(spacing: 14) {
             if file.isDownloading {
                 Text("Downloading \(Int((LibraryModel.shared.progress[file.path] ?? 0) * 100))%")
+            } else if file.isIncomplete {
+                Text("Incomplete").help("Its torrent was removed before it had all of it")
             } else if let left = episode?.timeLeft {
                 Text(left)
             } else if episode?.isPlayed == true {

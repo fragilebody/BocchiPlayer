@@ -75,6 +75,8 @@ struct ChooseAnimeSheet: View {
             }
         }
         .onAppear { text = Self.searchText(for: file.path) }
+        // Return in the meantime mustn't choose what the last title found.
+        .onChange(of: text) { selection = nil }
         .task(id: text) { await search() }
     }
 
@@ -97,7 +99,7 @@ struct ChooseAnimeSheet: View {
 
     private func search() async {
         let title = text.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { results = []; return }
+        guard !title.isEmpty else { results = []; selection = nil; error = nil; return }
         isSearching = true
         defer { isSearching = false }
         // While typing.
@@ -113,6 +115,7 @@ struct ChooseAnimeSheet: View {
         } catch {
             guard !Task.isCancelled else { return }
             results = []
+            selection = nil
             self.error = error.localizedDescription
         }
     }

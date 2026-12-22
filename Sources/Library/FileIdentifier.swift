@@ -14,7 +14,8 @@ nonisolated struct FileIdentifier: Sendable {
     var search: @Sendable (String) async throws -> [ALMedia]
     /// An entry with its related ones.
     var media: @Sendable (Int) async throws -> ALMedia
-    var aniZip: @Sendable (ALMedia) async -> AniZipData?
+    /// Nil when ani.zip has nothing about it. Not reaching it is an error: without its numbers a match could be wrong, and it is kept.
+    var aniZip: @Sendable (ALMedia) async throws -> AniZipData?
 
     struct Match: Codable, Hashable, Sendable {
         var mediaId: Int
@@ -28,7 +29,7 @@ nonisolated struct FileIdentifier: Sendable {
             if !BocchiSettings.showAdult { search.isAdult = false }
             if catalog.cachedSearch(search, perPage: 15) == nil { try await pace.wait() }
             return try await catalog.search(search, perPage: 15).media
-        }, media: { try await catalog.media($0) }, aniZip: { await catalog.aniZip.data(anilistId: $0.id, malId: $0.idMal) })
+        }, media: { try await catalog.media($0) }, aniZip: { try await catalog.aniZip.answer(anilistId: $0.id, malId: $0.idMal) })
     }
 
     /// AniList allows 30 requests a minute. A large folder has more shows than that, and the pages the
@@ -51,19 +52,23 @@ nonisolated struct FileIdentifier: Sendable {
     /// Where the files of one show (`FileName.show`) belong.
     /// - Parameters:
     ///   - mediaId: The anime, when it is known: the torrent was for it, or the user chose it.
+    ///   - isChosen: The user chose it. A torrent's anime is only a hint: a batch can hold other seasons.
     ///   - followed: The user's lists.
     /// - Returns: Nothing for files whose anime is in doubt.
-    func matches(_ names: Set<FileName>, mediaId: Int?, followed: FollowedTitles) async throws -> [FileName: Match] {
-        guard let first = names.first else { return [:] }
+    func matches(_ names: Set<FileName>, mediaId: Int?, isChosen: Bool = false, followed: FollowedTitles) async throws -> [FileName: Match] {
+        // One stands for the show: always the same, and one that may be looked up if there is any.
+        guard let first = names.min(by: { ($0.isRelease ? 0 : 1, $0.title ?? "", $0.episode ?? .max) < ($1.isRelease ? 0 : 1, $1.title ?? "", $1.episode ?? .max) })
+        else { return [:] }
         var base: ALMedia
-        var namesSeason = false
+        // Its numbers are the entry's own, whatever the TV databases count.
+        var namesSeason = isChosen
         if let mediaId {
             base = try await media(mediaId)
         } else {
             guard let found = try await anime(of: first, hasNumbers: names.contains { $0.episode != nil }, followed: followed) else { return [:] }
             (base, namesSeason) = found
         }
-        let start = Entry(media: base, zip: await aniZip(base))
+        let start = Entry(media: base, zip: try await aniZip(base))
         var chain: [Entry]?
         // Known to be this anime's, but counted from the show's first episode: a low number is then an
         // earlier season's, not this one's.
@@ -76,24 +81,35 @@ nonisolated struct FileIdentifier: Sendable {
                 out[name] = Match(mediaId: base.id)
                 continue
             }
-            // An OVA's numbers are its own.
-            let season = name.kind == .special ? nil : name.season
+            if name.kind == .special, !Self.isSpecial(base.format) {
+                // No episode of a series, whatever its number.
+                if isChosen { out[name] = Match(mediaId: base.id) }
+                continue
+            }
+            if mediaId != nil, !isChosen, let part = name.part, part > 1, start.isFollowed(byPart: part) { continue }
+            // An OVA's numbers are its own, but for the TV databases' "season 0".
+            let season = name.kind == .special && name.season != 0 ? nil : name.season
             if runsOn, season == nil, name.kind == .episode, let number = name.episode, start.lowestAbsolute ?? 0 > number {
                 continue
             }
-            if let match = Self.place(name.episode, season: season, in: [start], namesSeason: namesSeason) {
+            // The rest of that season is another entry, though its files share the choice.
+            if isChosen, name.part == nil, let season, let number = name.episode, let first = start.first(ofSeason: season), number < first {
+                out[name] = Match(mediaId: base.id)
+                continue
+            }
+            if let match = Self.place(name.episode, season: season, in: [start], namesSeason: namesSeason, isTitled: mediaId == nil) {
                 out[name] = match
                 continue
             }
             if name.episode != nil, name.kind == .episode {
-                if chain == nil { chain = [start] + (try await sequels(of: base)) }
-                if let match = Self.place(name.episode, season: season, in: chain!, namesSeason: namesSeason) {
+                if chain == nil { chain = try await seasons(from: start) }
+                if let match = Self.place(name.episode, season: season, in: chain!, namesSeason: namesSeason, isTitled: mediaId == nil) {
                     out[name] = match
                     continue
                 }
             }
-            // It is known to be this anime's, whatever its number means.
-            if mediaId != nil { out[name] = Match(mediaId: base.id) }
+            // It is known to be this anime's, whatever its number means; not if it names a season this isn't.
+            if mediaId != nil, isChosen || season == nil { out[name] = Match(mediaId: base.id) }
         }
         return out
     }
@@ -113,27 +129,42 @@ nonisolated struct FileIdentifier: Sendable {
         }
     }
 
-    /// - Returns: The entry, and whether its own title has the season the file names (its numbers then
-    ///   start at 1).
+    /// - Returns: The entry, and whether its own title has the season or part the file names (its
+    ///   numbers then start at 1).
     private func anime(of name: FileName, hasNumbers: Bool, followed: FollowedTitles) async throws -> (ALMedia, Bool)? {
         guard let title = name.title else { return nil }
-        let wanted = Wanted(title: title, year: name.year, hasNumbers: hasNumbers)
-        let seasonal = name.season.map { $0 > 1 ? Self.seasonTitles(title, $0).map { Wanted(title: $0, year: name.year, hasNumbers: hasNumbers) } : [] } ?? []
-        for wanted in seasonal {
-            if let match = Self.exact(followed.byTitle[wanted.key] ?? [], wanted) { return (match, true) }
+        func wanted(_ title: String) -> Wanted { Wanted(title: title, year: name.year, hasNumbers: hasNumbers) }
+        // A series' special is an entry of its own, never an episode of the series.
+        func fits(_ media: [ALMedia]) -> [ALMedia] { name.kind == .special ? media.filter { Self.isSpecial($0.format) } : media }
+        let plain = wanted(title)
+        var named = name.season.map { $0 > 1 ? Self.seasonTitles(title, $0) : [] } ?? []
+        // A later part has to be named: without it the title is the first part's.
+        let needsName = (name.part ?? 1) > 1
+        if let part = name.part {
+            let parts = (named.isEmpty ? [title] : named).flatMap { Self.partTitles($0, part) }
+            named = needsName ? parts : parts + named
         }
-        if name.kind != .special, let match = Self.exact(followed.byTitle[wanted.key] ?? [], wanted) { return (match, false) }
+        // Anitomy leaves the word in the title, AniList mostly doesn't have it.
+        if name.kind == .special {
+            let bare = title.replacing(/(?i)[\s._-]+(OVA|OAD|SP|Specials?)$/, with: "")
+            if bare != title { named.append(bare) }
+        }
+        for title in named {
+            if let match = Self.exact(fits(followed.byTitle[wanted(title).key] ?? []), wanted(title)) { return (match, true) }
+        }
+        if !needsName, let match = Self.exact(fits(followed.byTitle[plain.key] ?? []), plain) { return (match, false) }
         guard name.isRelease else { return nil }
-        let found = try await search(title)
-        for wanted in seasonal {
-            if let match = Self.exact(found, wanted) { return (match, true) }
+        let found = fits(try await search(needsName ? "\(title) Part \(name.part ?? 2)" : title))
+        for title in named {
+            if let match = Self.exact(found, wanted(title)) { return (match, true) }
         }
+        guard !needsName else { return nil }
         // A tie AniList can't settle, the user's lists may.
-        let known = Set((followed.byTitle[wanted.key] ?? []).map(\.id))
-        if let match = Self.exact(found, wanted) ?? Self.exact(found.filter { known.contains($0.id) }, wanted) { return (match, false) }
+        let known = Set((followed.byTitle[plain.key] ?? []).map(\.id))
+        if let match = Self.exact(found, plain) ?? Self.exact(found.filter { known.contains($0.id) }, plain) { return (match, false) }
         // Its season is in doubt too when the title is.
         guard name.kind != .special else { return nil }
-        return Self.close(found, wanted).map { ($0, false) }
+        return Self.close(found, plain).map { ($0, false) }
     }
 
     struct Wanted {
@@ -146,6 +177,12 @@ nonisolated struct FileIdentifier: Sendable {
     static func seasonTitles(_ title: String, _ season: Int) -> [String] {
         let ordinal = season == 2 ? "2nd" : season == 3 ? "3rd" : "\(season)th"
         return ["\(title) Season \(season)", "\(title) \(ordinal) Season", "\(title) \(season)"]
+    }
+
+    static func partTitles(_ title: String, _ part: Int) -> [String] {
+        let roman = part <= 5 ? ["I", "II", "III", "IV", "V"][max(part, 1) - 1] : "\(part)"
+        let ordinal = part == 1 ? "1st" : part == 2 ? "2nd" : part == 3 ? "3rd" : "\(part)th"
+        return ["\(title) Part \(part)", "\(title) Cour \(part)", "\(title) Part \(roman)", "\(title) \(ordinal) Cour"]
     }
 
     /// The one entry with just this title. Several (a remake, a film named like its show) are told
@@ -199,7 +236,7 @@ nonisolated struct FileIdentifier: Sendable {
         return media.filter { seen.insert($0.id).inserted }
     }
 
-    private static func words(_ title: String) -> Set<String> {
+    static func words(_ title: String) -> Set<String> {
         Set(StreamMatcher.normalized(title).split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }
 
@@ -217,20 +254,59 @@ nonisolated struct FileIdentifier: Sendable {
         /// Files count an episode 0 that AniList has as 1.
         var offset: Int { zip?.hasZeroEpisode == true ? 1 : 0 }
 
-        func number(where matches: (AniZipEpisode) -> Bool) -> Int? {
-            zip?.episodes?.compactMap { key, episode in Int(key).flatMap { matches(episode) ? $0 + offset : nil } }.min()
+        /// The regular episodes, by AniList's number.
+        private var episodes: [(number: Int, episode: AniZipEpisode)] {
+            (zip?.episodes ?? [:]).compactMap { key, episode in Int(key).map { ($0 + offset, episode) } }
         }
 
-        var lowestAbsolute: Int? { zip?.episodes?.compactMap { Int($0.key) == nil ? nil : $0.value.absoluteEpisodeNumber }.min() }
+        func number(where matches: (AniZipEpisode) -> Bool) -> Int? { episodes.filter { matches($0.episode) }.map(\.number).min() }
 
-        var hasSeasonNumbers: Bool { zip?.episodes?.contains { Int($0.key) != nil && $0.value.seasonNumber != nil } ?? false }
+        var lowestAbsolute: Int? { episodes.compactMap(\.episode.absoluteEpisodeNumber).min() }
 
-        func has(_ number: Int) -> Bool { number >= 1 && media.episodes.map { number <= $0 } ?? true }
+        var hasSeasonNumbers: Bool { episodes.contains { $0.episode.seasonNumber != nil } }
+
+        /// The last episode ani.zip has of a TV season, by AniList's number and the TV season's.
+        func last(ofSeason season: Int) -> (number: Int, inSeason: Int)? {
+            episodes.compactMap { item in item.episode.seasonNumber == season ? item.episode.episodeNumber.map { (item.number, $0) } : nil }
+                .max { $0.1 < $1.1 }
+        }
+
+        /// The first number it has in a TV season.
+        func first(ofSeason season: Int) -> Int? {
+            episodes.compactMap { $0.episode.seasonNumber == season ? $0.episode.episodeNumber : nil }.min()
+        }
+
+        /// While AniList doesn't say how many there will be: what has aired or is announced, and a
+        /// little more, as either can be a few hours behind.
+        func has(_ number: Int) -> Bool {
+            guard number >= 1 else { return false }
+            if let count = media.episodes { return number <= count }
+            guard let known = [media.airedEpisodes, episodes.map(\.number).max()].compactMap({ $0 }).max() else { return true }
+            return number <= known + 2
+        }
+
+        /// Whether nothing comes before it. Nil while its relations aren't known.
+        var isFirstSeason: Bool? {
+            (media.relations?.edges).map { edges in !edges.contains { $0.relationType == "PREQUEL" && FileIdentifier.isSeries($0.node.format ?? "TV") } }
+        }
+
+        /// Whether its title is only a part of a season's.
+        var isPart: Bool {
+            media.title.all.contains { title in FileIdentifier.words(title).contains { $0 == "part" || $0 == "cour" } }
+        }
+
+        func isFollowed(byPart part: Int) -> Bool {
+            let endings = FileIdentifier.partTitles("", part).map(FileName.normalized)
+            return (media.relations?.edges ?? []).contains { edge in
+                edge.relationType == "SEQUEL" && (edge.node.title?.all ?? []).contains { title in endings.contains { FileName.normalized(title).hasSuffix($0) } }
+            }
+        }
     }
 
     /// The entry and episode a file's number means. `entries` are a show's, in order; the first is
     /// the one the title gave.
-    static func place(_ number: Int?, season: Int?, in entries: [Entry], namesSeason: Bool) -> Match? {
+    /// - Parameter isTitled: The file has the first entry's own title, so its numbers are likely that entry's.
+    static func place(_ number: Int?, season: Int?, in entries: [Entry], namesSeason: Bool, isTitled: Bool = false) -> Match? {
         guard let first = entries.first else { return nil }
         guard let number else {
             return first.media.isMovie || first.media.episodes == 1 ? Match(mediaId: first.media.id, episode: 1) : nil
@@ -241,20 +317,39 @@ nonisolated struct FileIdentifier: Sendable {
                     return Match(mediaId: entry.media.id, episode: episode)
                 }
             }
-            if season > 1, !namesSeason {
-                // Without TV numbers, the entries stand for the seasons.
-                guard entries.count >= season, !entries.contains(where: \.hasSeasonNumbers) else { return nil }
-                let entry = entries[season - 1]
-                return entry.has(number + entry.offset) ? Match(mediaId: entry.media.id, episode: number + entry.offset) : nil
+            // An episode ani.zip doesn't have yet goes on from the last it has.
+            if season > 0, let entry = entries.last(where: { $0.last(ofSeason: season) != nil }), let last = entry.last(ofSeason: season),
+               number > last.inSeason, entry.has(last.number + number - last.inSeason) {
+                return Match(mediaId: entry.media.id, episode: last.number + number - last.inSeason)
+            }
+            if !namesSeason {
+                // The TV databases' own order of specials, which only they know.
+                if season == 0 { return nil }
+                // Any other season isn't one of these entries.
+                if entries.contains(where: \.hasSeasonNumbers) { return nil }
+                if season > 1 {
+                    // Without TV numbers, the entries stand for the seasons: from the first one, and none split in parts.
+                    guard first.isFirstSeason == true, entries.count >= season, !entries.prefix(season).contains(where: \.isPart) else { return nil }
+                    let entry = entries[season - 1]
+                    return entry.has(number + entry.offset) ? Match(mediaId: entry.media.id, episode: number + entry.offset) : nil
+                }
+                if first.isFirstSeason == false { return nil }
             }
         }
+        // With no count to go by, "15" may as well go on from the season before.
+        if season == nil, first.media.episodes == nil, !(isTitled && number <= first.media.airedEpisodes ?? 0), let episode = first.number(where: { $0.absoluteEpisodeNumber == number }) {
+            return Match(mediaId: first.media.id, episode: episode)
+        }
         if first.has(number + first.offset) { return Match(mediaId: first.media.id, episode: number + first.offset) }
-        // It goes on counting from an earlier season.
+        // It goes on counting from an earlier season, unless it says which it is of.
+        // Nor from a film: what follows one counts from 1.
+        guard (season ?? 1) == 1, !first.media.isMovie else { return nil }
         for entry in entries {
             if let episode = entry.number(where: { $0.absoluteEpisodeNumber == number }), entry.has(episode) {
                 return Match(mediaId: entry.media.id, episode: episode)
             }
         }
+        guard first.isFirstSeason == true else { return nil }
         var before = 0
         for entry in entries {
             if entry.has(number - before) { return Match(mediaId: entry.media.id, episode: number - before) }
@@ -264,20 +359,25 @@ nonisolated struct FileIdentifier: Sendable {
         return nil
     }
 
-    /// The seasons after `media`, following AniList's sequels. Films between them are passed over.
-    private func sequels(of media: ALMedia) async throws -> [Entry] {
-        var current = media.relations == nil ? try await self.media(media.id) : media
-        var seen: Set<Int> = [media.id]
-        var out: [Entry] = []
+    /// An entry and the seasons after it, following AniList's sequels. Films between them are passed over.
+    private func seasons(from start: Entry) async throws -> [Entry] {
+        var first = start
+        if first.media.relations == nil { first.media = try await media(start.media.id) }
+        var current = first.media
+        var seen: Set<Int> = [current.id]
+        var out = [first]
         for _ in 0..<15 {
             let next = (current.relations?.edges ?? []).filter { $0.relationType == "SEQUEL" && !seen.contains($0.node.id) }.map(\.node)
             guard let node = next.first(where: { Self.isSeries($0.format) }) ?? next.first else { break }
             seen.insert(node.id)
             current = try await self.media(node.id)
-            if Self.isSeries(current.format) { out.append(Entry(media: current, zip: await aniZip(current))) }
+            if Self.isSeries(current.format) { out.append(Entry(media: current, zip: try await aniZip(current))) }
         }
         return out
     }
 
-    private static func isSeries(_ format: String?) -> Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
+    /// Not ONA: many series are only shown online.
+    private static func isSpecial(_ format: String?) -> Bool { ["OVA", "SPECIAL"].contains(format ?? "") }
+
+    static func isSeries(_ format: String?) -> Bool { ["TV", "TV_SHORT", "ONA"].contains(format ?? "") }
 }

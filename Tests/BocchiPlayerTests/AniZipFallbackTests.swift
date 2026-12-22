@@ -28,7 +28,8 @@ final class StubAniZip: URLProtocol {
     override func startLoading() {
         let query = request.url?.query ?? ""
         Self.asked.withLock { $0.append(query) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let status = query.contains("_id=40404") ? 404 : query.contains("_id=50300") ? 503 : 200
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(Self.body(for: query).utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -63,6 +64,26 @@ final class StubAniZip: URLProtocol {
         #expect(asked() == first)
         _ = await zip.data(anilistId: 206814, malId: 63367, needing: 8)
         #expect(asked() > first)
+    }
+
+    /// What a file is matched to is kept, so an outage mustn't look like "has nothing".
+    @Test func anOutageIsToldFromHavingNone() async throws {
+        let zip = client(aniDB: nil)
+        #expect(try await zip.answer(anilistId: 40404, malId: 40404) == nil)
+        await #expect(throws: AniZipClient.Unavailable.self) { try await zip.answer(anilistId: 50300, malId: 40404) }
+        #expect(await zip.data(anilistId: 50300, malId: nil) == nil)
+        #expect(await zip.data(anilistId: 206814, malId: 63367, waitingAtMost: .seconds(5)) != nil)
+    }
+
+    @Test func aTimeLimitEndsTheWait() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let late = await withTimeLimit(.milliseconds(100)) {
+            // Not one that ends early when it is cancelled.
+            await withCheckedContinuation { done in DispatchQueue.global().asyncAfter(deadline: .now() + 3) { done.resume(returning: 1) } }
+        }
+        #expect(late == nil && clock.now - start < .seconds(2))
+        #expect(await withTimeLimit(.seconds(5)) { 2 } == 2)
     }
 
     @Test func freshnessGoesByTheNeededEpisode() {

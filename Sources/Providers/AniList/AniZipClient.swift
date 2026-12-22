@@ -112,9 +112,30 @@ nonisolated final class AniZipClient: Sendable {
     /// - Parameter episode: An episode the caller needs: a kept copy without its title is asked
     ///   again sooner (`isFresh`).
     func data(anilistId: Int, malId: Int?, needing episode: Int? = nil) async -> AniZipData? {
+        (try? await answer(anilistId: anilistId, malId: malId, needing: episode)) ?? nil
+    }
+
+    /// `data`, waiting no longer than `limit`; then the kept copy, however old. The answer still
+    /// comes in for the next time.
+    func data(anilistId: Int, malId: Int?, waitingAtMost limit: Duration) async -> AniZipData? {
+        await withTimeLimit(limit) { await self.data(anilistId: anilistId, malId: malId) } ?? kept(anilistId: anilistId)
+    }
+
+    /// ani.zip didn't answer, or not in a way that says anything about the anime.
+    struct Unavailable: LocalizedError {
+        var underlying: Error
+        var errorDescription: String? { "ani.zip: \(underlying.localizedDescription)" }
+    }
+
+    /// `data`, telling "it has none" (nil) from "it couldn't be reached" (an error).
+    func answer(anilistId: Int, malId: Int?, needing episode: Int? = nil) async throws -> AniZipData? {
         let kept = cache.withLock({ $0[anilistId] }) ?? readKept(anilistId)
         if let kept, Self.isFresh(kept.data, fetched: kept.fetched, now: now(), needing: episode) {
             return kept.data
+        }
+        var failure: Error?
+        func fetch(_ query: String) async -> AniZipData? {
+            do { return try await self.fetch(query) } catch { failure = error; return nil }
         }
         var result = await fetch("anilist_id=\(anilistId)")
         if result == nil, let malId { result = await fetch("mal_id=\(malId)") }
@@ -127,7 +148,11 @@ nonisolated final class AniZipClient: Sendable {
             if full.mappings?.mal_id == nil { full.mappings?.mal_id = malId ?? result?.mappings?.mal_id }
             result = full
         }
-        guard let result else { return kept?.data }
+        guard let result else {
+            if let kept { return kept.data }
+            if let failure { throw Unavailable(underlying: failure) }
+            return nil
+        }
         let fetched = now()
         cache.withLock { $0[anilistId] = (result, fetched) }
         if let url = folder?.appendingPathComponent("\(anilistId).json"),
@@ -173,15 +198,21 @@ nonisolated final class AniZipClient: Sendable {
         return (kept.data, kept.fetched)
     }
 
-    private func fetch(_ query: String) async -> AniZipData? {
+    /// - Returns: Nil when ani.zip has nothing for `query`, or nothing that can be read.
+    private func fetch(_ query: String) async throws -> AniZipData? {
         guard let url = URL(string: "https://api.ani.zip/v1/episodes?\(query)") else { return nil }
         do {
             let (data, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                if status == 404 || status == 400 { return nil }
+                throw URLError(.badServerResponse)
+            }
             return try JSONDecoder().decode(AniZipData.self, from: data)
         } catch {
             Log.network.error("ani.zip \(query, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return nil
+            if error is DecodingError { return nil }
+            throw error
         }
     }
 }

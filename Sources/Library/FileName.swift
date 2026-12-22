@@ -19,7 +19,10 @@ nonisolated struct FileName: Hashable, Sendable {
     }
 
     var title: String?
+    /// 0 for TV databases' specials.
     var season: Int?
+    /// "Part 2" or "Cour 2" of a season. AniList has those as entries of their own.
+    var part: Int?
     var episode: Int?
     var year: Int?
     /// "1080p"
@@ -37,6 +40,7 @@ nonisolated struct FileName: Hashable, Sendable {
         let parsed = Anitomy.parse(name)
         title = Self.cleaned(parsed.title)
         season = parsed.season
+        part = parsed.value("part").flatMap { Int($0) }
         year = parsed.year
         quality = Self.quality(parsed.videoResolution)
         if parsed.episodeRange == nil, let number = parsed.episode, let whole = Int(exactly: number) { episode = whole }
@@ -47,17 +51,19 @@ nonisolated struct FileName: Hashable, Sendable {
         }
         kind = Self.kind(name: name, types: parsed.types)
         let ext = (name as NSString).pathExtension.lowercased()
-        isRelease = parsed.releaseGroup != nil || quality != nil || season != nil || !parsed.types.isEmpty
-            || (episode != nil && Self.releaseExtensions.contains(ext))
+        if season == 0, kind == .episode { kind = .special }
+        // Told by its brackets, or by the quality next to it: "doctor visit [private].mp4" has no group.
+        var hasGroup = parsed.releaseGroup != nil && (name.hasPrefix("[") || quality != nil)
+        let namesItself = title != nil
 
         for folder in parts.dropLast().reversed() {
             if let number = Self.seasonNumber(ofFolder: folder) {
                 season = season ?? number
-                isRelease = true
                 continue
             }
             if let folderKind = Self.kind(ofFolder: folder) {
                 if kind == .episode { kind = folderKind }
+                if folderKind == .special, folder.contains("0") { season = season ?? 0 }
                 continue
             }
             guard !Self.placeFolders.contains(folder.lowercased()) else { break }
@@ -66,29 +72,38 @@ nonisolated struct FileName: Hashable, Sendable {
             let show = Anitomy.parse(folder)
             title = Self.cleaned(show.title) ?? folder
             season = season ?? show.season
+            part = part ?? show.value("part").flatMap { Int($0) }
             year = year ?? show.year
             quality = quality ?? Self.quality(show.videoResolution)
-            isRelease = isRelease || show.releaseGroup != nil || show.videoResolution != nil || Self.releaseExtensions.contains(ext)
+            hasGroup = hasGroup || show.releaseGroup != nil
             break
         }
+
+        // One sign isn't enough: "Wedding 1080p.mp4" and "Family/01.mkv" are nobody's release.
+        let isContainer = Self.releaseExtensions.contains(ext)
+        isRelease = (hasGroup && (episode != nil || quality != nil || season != nil))
+            || (season != nil && episode != nil)
+            || (isContainer && episode != nil && (namesItself || quality != nil))
+            || (isContainer && quality != nil && year != nil)
     }
 
     /// The show the name is of. Files that share it are looked up once, and corrected together.
     var show: Show? {
         guard let title else { return nil }
         let key = Self.normalized(title)
-        return key.isEmpty ? nil : Show(title: key, season: season, year: year, isSpecial: kind == .special)
+        return key.isEmpty ? nil : Show(title: key, season: season, part: part, year: year, isSpecial: kind == .special)
     }
 
     struct Show: Hashable, Sendable {
         var title: String
         var season: Int?
+        var part: Int?
         var year: Int?
         var isSpecial = false
 
         /// How a correction is kept.
         var key: String {
-            [title, season.map { "s\($0)" }, year.map { "y\($0)" }, isSpecial ? "special" : nil].compactMap { $0 }.joined(separator: "|")
+            [title, season.map { "s\($0)" }, part.map { "p\($0)" }, year.map { "y\($0)" }, isSpecial ? "special" : nil].compactMap { $0 }.joined(separator: "|")
         }
     }
 

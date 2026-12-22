@@ -91,7 +91,8 @@ final class LibraryStore {
     /// Takes videos off the list. The files stay where they are.
     func removeFiles(_ paths: Set<String>) {
         for path in paths {
-            if let root = state.records[path]?.root, root != path { state.removed.insert(path) }
+            // It may be in a library folder too, or left by a torrent: the next scan would list it again.
+            state.removed.insert(path)
             state.records[path] = nil
         }
         state.files.removeAll { paths.contains($0) }

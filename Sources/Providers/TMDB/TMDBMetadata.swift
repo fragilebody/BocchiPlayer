@@ -86,19 +86,9 @@ nonisolated enum TMDBMetadata {
     static func details(for media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool = true,
                         needing episode: Int? = nil, waitingAtMost limit: Duration) async -> TMDBDetails? {
         guard TMDBClient.shared.isEnabled else { return nil }
-        let work = Task.detached(priority: .userInitiated) {
+        return await withTimeLimit(limit) {
             await details(for: media, mappings: mappings, includesEpisodes: includesEpisodes, needing: episode)
-        }
-        return await withTaskGroup(of: TMDBDetails??.self) { group in
-            group.addTask { .some(await work.value) }
-            group.addTask {
-                try? await Task.sleep(for: limit)
-                return .none
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? nil
-        }
+        } ?? nil
     }
 
     /// The series' or film's TMDB backdrop for a banner, waiting no longer than `limit` for one not

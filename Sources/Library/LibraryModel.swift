@@ -29,6 +29,8 @@ nonisolated struct LibraryFile: Identifiable, Hashable, Sendable {
     var isConnected: Bool
     /// Kept on disk by a torrent that hasn't finished it (`LibraryModel.progress`).
     var isDownloading: Bool
+    /// What a torrent left when it was removed before it had finished this.
+    var isIncomplete = false
 
     var id: String { path }
     var name: String { (path as NSString).lastPathComponent }
@@ -90,8 +92,8 @@ final class LibraryModel {
         var identifier: FileIdentifier
         /// A torrent or stream was picked for the next play of the episode.
         var hasPick: (_ mediaId: Int, _ episode: Int) -> Bool
-        /// Removes a torrent and leaves its files.
-        var removeTorrent: (_ hash: String) -> Void
+        /// Removes a torrent and leaves its files. False when it had to stay.
+        var removeTorrent: (_ hash: String) -> Bool
         /// Files are about to go: the player lets go of them.
         var willTrash: (_ paths: Set<String>) -> Void
         var trash: (URL) throws -> Void
@@ -105,6 +107,8 @@ final class LibraryModel {
     @ObservationIgnored private let around: Surroundings
     @ObservationIgnored private var names: [String: FileName] = [:]
     @ObservationIgnored private var unreachable: Set<String> = []
+    /// Library folders whose drive isn't there.
+    @ObservationIgnored private var unreachableFolders: Set<String> = []
     /// Entries asked for because nothing else in the app had them.
     @ObservationIgnored private var loaded: [Int: ALMedia] = [:]
     /// Episode id → its files on disk, complete and in reach.
@@ -118,11 +122,14 @@ final class LibraryModel {
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var needsScan = false
     @ObservationIgnored private var identifyTask: Task<Void, Never>?
+    /// Looks again some time after AniList or ani.zip couldn't be reached.
+    @ObservationIgnored private var laterTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var watched: [String] = []
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
     @ObservationIgnored private var torrentState: [String] = []
     @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var loggedPrivately: Set<String> = []
 
     init(store: LibraryStore? = nil, surroundings: Surroundings? = nil) {
         self.store = store ?? LibraryStore(file: Self.dataFile)
@@ -146,6 +153,7 @@ final class LibraryModel {
         guard !isStarted else { return }
         isStarted = true
         DownloadManager.shared.otherFiles = localFiles
+        noteTorrents(around.torrents())
         // What was there last time, until the folders were read.
         for (path, record) in store.records { names[path] = LibraryScanner.name(path: path, root: record.root) }
         rebuild()
@@ -202,15 +210,14 @@ final class LibraryModel {
         let videos = around.torrents()
         let left = around.leftFiles()
         let downloads = around.downloadFolder().path
-        torrentIDs = Dictionary(videos.map { ($0.path, "\($0.hash):\($0.index)") }, uniquingKeysWith: { a, _ in a })
-        downloadingTorrents = Set(videos.filter { !$0.isTorrentDone }.map(\.path))
+        noteTorrents(videos)
         // A torrent says what is finished: its files are full size, or nearly, long before.
         var skipped = store.removed
         for video in videos where video.progress < 1 && !(video.isChecking && store.records[video.path] != nil) { skipped.insert(video.path) }
         let isTorrents = Set(videos.map(\.path))
-        for (path, file) in left where !file.isComplete && !isTorrents.contains(path) { skipped.insert(path) }
+        let incomplete = Set(left.filter { !$0.value.isComplete && !isTorrents.contains($0.key) }.keys)
 
-        let finished = videos.filter { $0.progress >= 1 }.map(\.path) + left.filter(\.value.isComplete).map(\.key)
+        let finished = videos.filter { $0.progress >= 1 }.map(\.path) + left.keys.filter { !isTorrents.contains($0) }
         let request = LibraryScanner.Request(
             folders: [downloads] + store.folders.filter { $0 != downloads },
             files: store.files + finished.filter { !LibraryStore.isInside($0, downloads) },
@@ -227,11 +234,14 @@ final class LibraryModel {
                                                 match: store.records[video.path]?.match, isUnfinished: true)
             names[video.path] = names[video.path] ?? LibraryScanner.name(path: video.path, root: downloads)
         }
-        // Matched while the folders were read.
-        for (path, record) in store.records where record.match != nil && records[path] != nil && records[path]?.match == nil {
+        for path in incomplete where records[path] != nil { records[path]?.isUnfinished = true }
+        // Matched, chosen or tried while the folders were read: that is newer than what the scan started from.
+        for (path, record) in store.records where records[path] != nil {
             records[path]?.match = record.match
+            records[path]?.triedAt = record.triedAt
         }
         unreachable = result.unreachable
+        unreachableFolders = result.unreachableRoots
         updateProgress(videos)
         store.setRecords(records)
         names = names.filter { records[$0.key] != nil }
@@ -239,6 +249,11 @@ final class LibraryModel {
         rebuild()
         watch(request.folders)
         identifySoon()
+    }
+
+    private func noteTorrents(_ videos: [TorrentManager.Video]) {
+        torrentIDs = Dictionary(videos.map { ($0.path, "\($0.hash):\($0.index)") }, uniquingKeysWith: { a, _ in a })
+        downloadingTorrents = Set(videos.filter { !$0.isTorrentDone }.map(\.path))
     }
 
     private static func wholeSeconds(_ date: Date) -> Date {
@@ -269,25 +284,52 @@ final class LibraryModel {
         /// A file that names no show stands alone.
         var path: String?
         var mediaId: Int?
+        /// What the user had chosen when it was put on the list.
+        var choice: Int?
+    }
+
+    /// Asked again after a while, as nothing else may happen that asks.
+    private func identifyLater() {
+        guard isStarted, laterTask == nil else { return }
+        laterTask = Task {
+            try? await Task.sleep(for: BocchiConstants.Library.unreachableRetry)
+            laterTask = nil
+            identifySoon()
+        }
     }
 
     func identify() async {
         defer { identifying = 0 }
         await loadMissingMedia()
-        // Again while files turn up; each has a match or was tried after one round.
+        // Those ani.zip failed on, for a later round: it may be about that anime only.
+        var skipped: Set<Lookup> = []
+        var failures = 0
+        // Again while files turn up; each has a match or was tried or skipped after one round.
         while true {
-            let lookups = pendingLookups()
-            guard !lookups.isEmpty else { return }
+            let lookups = pendingLookups().filter { !skipped.contains($0.key) }
+            guard !lookups.isEmpty else {
+                if !skipped.isEmpty { identifyLater() }
+                return
+            }
             identifying = lookups.count
             let followed = FileIdentifier.FollowedTitles(around.lists())
             // The user's own shows first: they need no asking.
             for (lookup, paths) in lookups.sorted(by: { ($0.key.mediaId == nil ? 1 : 0, $0.value[0]) < ($1.key.mediaId == nil ? 1 : 0, $1.value[0]) }) {
                 do {
-                    try await identify(paths, mediaId: lookup.mediaId, followed: followed)
+                    try await identify(paths, lookup, followed: followed)
+                    failures = 0
+                } catch let error as AniZipClient.Unavailable where failures < 2 {
+                    Log.network.notice("The Library left an anime for later: \(error.localizedDescription, privacy: .public)")
+                    failures += 1
+                    skipped.insert(lookup)
                 } catch {
-                    // Offline, or AniList is down: tried again at the next scan.
                     Log.network.notice("The Library couldn't look up an anime: \(error.localizedDescription, privacy: .public)")
-                    return
+                    // Offline, or AniList is down: tried again later. An entry it refuses is no reason to stop.
+                    guard (error as? AniListError)?.isAboutOneEntry == true else {
+                        identifyLater()
+                        return
+                    }
+                    finish(paths, lookup, [:])
                 }
                 identifying -= 1
             }
@@ -301,20 +343,36 @@ final class LibraryModel {
         rebuild()
     }
 
-    private func identify(_ paths: [String], mediaId: Int?, followed: FileIdentifier.FollowedTitles) async throws {
-        let wanted = Set(paths.compactMap { names[$0] })
-        var found = try await around.identifier.matches(wanted, mediaId: mediaId, followed: followed)
-        if mediaId != nil, found.count < wanted.count {
+    /// Those of `paths` still to be looked up this way: the user may have chosen their anime since.
+    private func stillWanted(_ paths: [String], _ lookup: Lookup) -> [String] {
+        paths.filter { path in
+            guard let record = store.records[path], record.match == nil, let name = names[path] else { return false }
+            return store.choice(path: path, name: name) == lookup.choice
+        }
+    }
+
+    private func identify(_ paths: [String], _ lookup: Lookup, followed: FileIdentifier.FollowedTitles) async throws {
+        let wanted = Set(stillWanted(paths, lookup).compactMap { names[$0] })
+        guard !wanted.isEmpty else { return }
+        let mediaId = lookup.mediaId
+        var found = try await around.identifier.matches(wanted, mediaId: mediaId, isChosen: lookup.choice != nil, followed: followed)
+        if let mediaId, found.count < wanted.count {
             // Not of that season after all.
             let others = Dictionary(grouping: wanted.filter { found[$0] == nil && $0.show != nil }, by: \.show)
             for names in others.values {
                 found.merge(try await around.identifier.matches(Set(names), mediaId: nil, followed: followed)) { a, _ in a }
             }
+            // A special that came with the show, and is no episode of it.
+            for name in wanted where found[name] == nil && name.kind == .special { found[name] = .init(mediaId: mediaId) }
         }
-        // The files may have changed meanwhile; what is still there takes its match.
+        finish(paths, lookup, found)
+    }
+
+    /// The files may have changed meanwhile; what is still there takes its match.
+    private func finish(_ paths: [String], _ lookup: Lookup, _ found: [FileName: FileIdentifier.Match]) {
         var records = store.records
-        for path in paths {
-            guard records[path] != nil, let name = names[path] else { continue }
+        for path in stillWanted(paths, lookup) {
+            guard let name = names[path] else { continue }
             records[path]?.match = found[name]
             records[path]?.triedAt = found[name] == nil ? Date() : nil
         }
@@ -342,7 +400,7 @@ final class LibraryModel {
                let only = picked[show]?[episode], only.count == 1 { mediaId = only.first }
             // Nothing to go by.
             if mediaId == nil, name.show == nil { continue }
-            out[Lookup(show: name.show, path: name.show == nil ? path : nil, mediaId: mediaId), default: []].append(path)
+            out[Lookup(show: name.show, path: name.show == nil ? path : nil, mediaId: mediaId, choice: choice), default: []].append(path)
         }
         return out.mapValues { $0.sorted() }
     }
@@ -414,6 +472,15 @@ final class LibraryModel {
 
     // MARK: - Deleting
 
+    /// Which files are the app's downloads, to delete: those in its folder the user didn't add themselves.
+    private func downloadTest() -> (String) -> Bool {
+        let downloads = around.downloadFolder().path
+        let ownFiles = Set(store.files), ownFolders = store.folders.filter { LibraryStore.isInside($0, downloads) }
+        return { path in
+            LibraryStore.isInside(path, downloads) && !ownFiles.contains(path) && !ownFolders.contains { LibraryStore.isInside(path, $0) }
+        }
+    }
+
     /// Those of `files` that can go to the Trash: only what is in the app's download folder, and not
     /// while its torrent is still downloading.
     func trashable(_ files: [LibraryFile]) -> [LibraryFile] {
@@ -440,11 +507,18 @@ final class LibraryModel {
     func moveToTrash(_ files: [LibraryFile]) -> (failed: [LibraryFile], error: Error?) {
         let folder = around.downloadFolder()
         let files = trashable(files)
-        let safe = files.filter { Self.isReallyInside($0.url, folder) }
+        var safe = files.filter { Self.isReallyInside($0.url, folder) }
         var failed = files.filter { !safe.contains($0) }
         var firstError: Error? = failed.isEmpty ? nil : CocoaError(.fileWriteNoPermission)
         let hashes = Set(safe.compactMap { torrentIDs[$0.path]?.split(separator: ":").first.map(String.init) })
-        for hash in hashes.sorted() { around.removeTorrent(hash) }
+        // One that stays would download its files again.
+        let staying = hashes.sorted().filter { !around.removeTorrent($0) }
+        if !staying.isEmpty {
+            let kept = safe.filter { file in staying.contains { torrentIDs[file.path]?.hasPrefix($0 + ":") == true } }
+            failed += kept
+            safe.removeAll { kept.contains($0) }
+            firstError = firstError ?? CocoaError(.fileWriteUnknown)
+        }
         around.willTrash(Set(safe.map(\.path)))
         var gone: Set<String> = []
         for file in safe {
@@ -483,14 +557,15 @@ final class LibraryModel {
     // MARK: - The list
 
     func rebuild() {
-        let downloads = around.downloadFolder().path
+        let isDownload = downloadTest()
         var byAnime: [Int: [LibraryFile]] = [:]
         var others: [LibraryFile] = []
         for (path, record) in store.records {
             let file = LibraryFile(path: path, size: record.size, added: record.added, quality: names[path]?.quality,
                                    mediaId: record.match?.mediaId, episode: record.match?.episode,
-                                   isDownload: LibraryStore.isInside(path, downloads),
-                                   isConnected: !unreachable.contains(path), isDownloading: record.isUnfinished == true)
+                                   isDownload: isDownload(path), isConnected: !unreachable.contains(path),
+                                   isDownloading: record.isUnfinished == true && torrentIDs[path] != nil,
+                                   isIncomplete: record.isUnfinished == true && torrentIDs[path] == nil)
             if let mediaId = file.mediaId { byAnime[mediaId, default: []].append(file) } else { others.append(file) }
         }
         let history = around.history()
@@ -507,11 +582,11 @@ final class LibraryModel {
             a.name == b.name ? a.path < b.path : a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
         if unknown != unidentified { unidentified = unknown }
-        let added = store.folders.map { Folder(path: $0, isConnected: LibraryScanner.isReachable($0)) }
+        let added = store.folders.map { Folder(path: $0, isConnected: !unreachableFolders.contains($0)) }
         if added != folders { folders = added }
 
         var index: [String: [LibraryFile]] = [:]
-        for file in byAnime.values.joined() where file.isConnected && !file.isDownloading {
+        for file in byAnime.values.joined() where file.isConnected && !file.isDownloading && !file.isIncomplete {
             if let id = file.mediaId, let episode = file.episode { index[AnimeID.episode(id, episode).string, default: []].append(file) }
         }
         if index != playable {
@@ -572,12 +647,20 @@ final class LibraryModel {
             scanSoon()
             return nil
         }
-        Log.playback.notice("Episode \(episode) of \(id.mediaId) from the Library: \(file.name, privacy: .public)")
+        Log.playback.notice("Episode \(episode) of \(id.mediaId) from the Library")
         return source(of: file)
     }
 
+    /// The player logs what it plays; the name of a video that may be private stays out of bug reports.
+    func keepOutOfLogs(_ path: String) {
+        guard names[path]?.isRelease != true, loggedPrivately.insert(path).inserted else { return }
+        LogScrubber.register(path)
+        LogScrubber.register((path as NSString).lastPathComponent)
+    }
+
     private func source(of file: LibraryFile) -> PlaybackSource {
-        PlaybackSource(url: file.url, method: .directPlay, sourceId: torrentIDs[file.path] ?? LocalFileID(path: file.path).id)
+        keepOutOfLogs(file.path)
+        return PlaybackSource(url: file.url, method: .directPlay, sourceId: torrentIDs[file.path] ?? LocalFileID(path: file.path).id)
     }
 }
 

@@ -65,6 +65,8 @@ enum BocchiConstants {
     enum Library {
         /// How long before a video whose anime wasn't found is looked up again.
         static let retryInterval: TimeInterval = 24 * 60 * 60
+        /// How long before trying again when AniList or ani.zip couldn't be reached.
+        static let unreachableRetry: Duration = .seconds(5 * 60)
     }
 
     enum Torrent {

@@ -10,6 +10,7 @@ import Foundation
 import Testing
 @testable import BocchiPlayer
 @testable import TorrentKit
+import KitaCore
 
 @MainActor
 @Suite(.serialized) struct TorrentManagerTests {
@@ -110,6 +111,134 @@ import Testing
         #expect(next.exists("Show - 01.mkv") && next.exists("Batch/Batch - 01.mkv") && next.exists("Batch/Batch - 02.mkv"))
         #expect(!next.exists("nobody's.mkv"))
         next.service.engine.shutdown()
+    }
+
+    /// Added again to stream another of its episodes, the batch is cleared at the next launch, but not what was to stay.
+    @Test func filesToKeepOutliveTheirTorrentBeingAddedAgain() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let batch = try await session.addFinished("Batch", files: ["Batch - 01.mkv", "Batch - 02.mkv", "Batch - 03.mkv"], mediaId: 6)
+        let torrent = try TorrentEngine.makeTorrent(for: session.downloads.appendingPathComponent("Batch"), pieceSize: 16_384)
+        session.manager.remove(batch.infoHash, deleteFiles: false)
+        // Moved to the Trash since, then streamed again.
+        let streamed = session.downloads.appendingPathComponent("Batch/Batch - 01.mkv")
+        session.library.forgetLeftFiles([streamed.path])
+        let again = try session.service.engine.add(.torrentFile(torrent), savePath: session.downloads)
+        session.library.note(handle: again, mediaId: 6, title: "Batch")
+        try await session.wait { again.status.state == .seeding }
+        try await session.saveResumeData()
+        session.service.engine.shutdown()
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: false)
+        try await next.wait { !next.exists("Batch/Batch - 01.mkv") }
+        // libtorrent deletes on its own thread.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(next.exists("Batch/Batch - 02.mkv") && next.exists("Batch/Batch - 03.mkv"))
+        #expect(next.library.entries.isEmpty && next.library.leftFiles.count == 2)
+        next.service.engine.shutdown()
+    }
+
+    /// The notes are made anew then: a file can have been finished since, or deleted and only half streamed again.
+    @Test func filesToKeepAreNotedAnew() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let batch = try await session.addFinished("Batch", files: ["Batch - 01.mkv", "Batch - 02.mkv"], mediaId: 6)
+        try await session.saveResumeData()
+        let first = session.downloads.appendingPathComponent("Batch/Batch - 01.mkv"), second = session.downloads.appendingPathComponent("Batch/Batch - 02.mkv")
+        #expect(session.library.leave([first.path: .init(mediaId: 6, isComplete: true), second.path: .init(mediaId: 6, isComplete: false)]))
+        session.service.engine.shutdown()
+        // As long as the whole, but empty.
+        try Data().write(to: first)
+        let file = try FileHandle(forWritingTo: first)
+        try file.truncate(atOffset: 40_000)
+        try file.close()
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: false)
+        #expect(next.library.entries[batch.infoHash] == nil)
+        #expect(next.library.leftFiles == [first.path: .init(mediaId: 6, isComplete: false), second.path: .init(mediaId: 6, isComplete: true)])
+        next.service.engine.shutdown()
+    }
+
+    /// Which of a streamed batch's files were to stay can't be told either.
+    @Test func aStreamedTorrentLeavesItsFilesOnceTheNotesAreUnreadable() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        _ = try await session.addFinished("Batch", files: ["Batch - 01.mkv", "Batch - 02.mkv"], mediaId: 6)
+        try await session.saveResumeData()
+        session.service.engine.shutdown()
+        try Data("{ broken".utf8).write(to: session.home.appendingPathComponent("Data/left-files.json"))
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: false)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(next.exists("Batch/Batch - 01.mkv") && next.exists("Batch/Batch - 02.mkv"))
+        #expect(next.library.entries.isEmpty && next.library.leftFiles.count == 2)
+        next.service.engine.shutdown()
+    }
+
+    @Test func notesThatCannotBeSavedKeepTheTorrent() async throws {
+        let session = try Session()
+        let data = session.home.appendingPathComponent("Data")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: data.path)
+            try? FileManager.default.removeItem(at: session.home)
+        }
+        let handle = try await session.addFinished("Show - 01.mkv")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: data.path)
+        #expect(!session.manager.remove(handle.infoHash, deleteFiles: false))
+        AppState.shared.errorMessage = nil
+        #expect(session.library.leftFiles.isEmpty && session.library.entries[handle.infoHash] != nil)
+        #expect(session.service.engine.torrent(infoHash: handle.infoHash) != nil && session.exists("Show - 01.mkv"))
+        session.service.engine.shutdown()
+    }
+
+    /// A torrent whose files are still being checked says none of them has anything yet.
+    @Test func filesAreNotedWhileTheyAreChecked() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let url = session.downloads.appendingPathComponent("Show - 01.mkv")
+        try Data(repeating: 7, count: 64_000_000).write(to: url)
+        let torrent = try TorrentEngine.makeTorrent(for: url, pieceSize: 16_384)
+        let handle = try session.service.engine.add(.torrentFile(torrent), savePath: session.downloads)
+        session.library.note(handle: handle, mediaId: 1, title: "Show - 01.mkv")
+        #expect(handle.status.progress < 1)
+        session.manager.remove(handle.infoHash, deleteFiles: false)
+        #expect(session.library.leftFiles == [url.path: .init(mediaId: 1, isComplete: true)])
+        session.service.engine.shutdown()
+    }
+
+    @Test func aFileWithHolesIsNotComplete() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("holes-\(UUID().uuidString).mkv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        FileManager.default.createFile(atPath: url.path, contents: Data(repeating: 1, count: 100_000))
+        #expect(TorrentManager.bytesOnDisk(url) == 100_000)
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: 50_000_000)
+        try file.close()
+        #expect(try #require(TorrentManager.bytesOnDisk(url)) < 1_000_000)
+        #expect(TorrentManager.bytesOnDisk(url.appendingPathExtension("missing")) == nil)
+    }
+
+    /// What was to stay can't be told then, at this launch or any later one.
+    @Test func nothingIsClearedOnceTheNotesAreUnreadable() async throws {
+        for name in ["left-files.json", "library.json"] {
+            let session = try Session()
+            defer { try? FileManager.default.removeItem(at: session.home) }
+            try Data("x".utf8).write(to: session.downloads.appendingPathComponent("kept.mkv"))
+            try Data("{ broken".utf8).write(to: session.home.appendingPathComponent("Data").appendingPathComponent(name))
+            session.service.engine.shutdown()
+            for _ in 0..<2 {
+                let next = try Session(root: session.home)
+                #expect(next.library.hasLostTrack)
+                next.manager.restore(keepFiles: false)
+                #expect(next.exists("kept.mkv"), "\(name)")
+                // Written anew meanwhile.
+                #expect(next.library.leave(["/elsewhere/a.mkv": .init(isComplete: true)]))
+                next.service.engine.shutdown()
+            }
+        }
     }
 
     @Test func aPausedTorrentStaysPausedAfterARelaunch() async throws {

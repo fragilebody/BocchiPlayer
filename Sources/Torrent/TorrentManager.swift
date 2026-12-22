@@ -38,6 +38,8 @@ final class TorrentManager: ObservableObject {
     private var waitingResume: [String: CheckedContinuation<Void, Never>] = [:]
     /// Finished torrents the user resumed: the sharing limits leave them running until a limit changes.
     private var resumedByUser: Set<String> = []
+    /// The videos of torrents that have everything (`videos`).
+    private var doneVideos: [String: (entry: TorrentLibrary.Entry?, folder: URL, videos: [Video])] = [:]
     /// The app's own download folder, whose leftovers are deleted at launch.
     private let ownFolder: URL
     /// The torrent playing as a stream: a status line now and then, and when its data stops.
@@ -83,7 +85,7 @@ final class TorrentManager: ObservableObject {
                 let handle = try service.engine.add(.resumeData(data), savePath: savePath)
                 if !entry.keep && !keepFiles {
                     // Streamed last time and not to be kept: its files go now.
-                    service.engine.remove(handle, deleteFiles: true)
+                    removeStreamed(handle)
                     library.forget(entry.hash)
                 } else if entry.isPaused == true {
                     // Adding a torrent starts it.
@@ -98,6 +100,30 @@ final class TorrentManager: ObservableObject {
         tick()
     }
 
+    /// Removes a torrent with its files, but for those an earlier torrent left to be kept: the same
+    /// batch may have been added again for another of its episodes. All stay when what was kept is unknown.
+    private func removeStreamed(_ handle: TorrentHandle) {
+        let files = handle.files.map { (path: handle.url(of: $0).path, size: $0.size) }
+        let mediaId = library.entries[handle.infoHash]?.mediaId
+        var left: [String: TorrentLibrary.LeftFile] = [:]
+        for file in files where library.hasLostTrack || library.leftFiles[file.path] != nil {
+            // Noted anew: it may have been finished since, or deleted and only half streamed again.
+            guard let onDisk = Self.bytesOnDisk(URL(fileURLWithPath: file.path)) else { continue }
+            left[file.path] = .init(mediaId: library.leftFiles[file.path]?.mediaId ?? mediaId, isComplete: onDisk >= file.size)
+        }
+        let deletesAll = left.isEmpty && !library.hasLostTrack
+        _ = library.leave(left)
+        service.engine.remove(handle, deleteFiles: deletesAll)
+        guard !deletesAll else { return }
+        for (path, _) in files where left[path] == nil && FileManager.default.fileExists(atPath: path) {
+            do {
+                try FileManager.default.removeItem(atPath: path)
+            } catch {
+                Log.playback.error("Could not delete a streamed file: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// The folder libtorrent's resume data says the torrent's files are in.
     nonisolated static func savePath(inResumeData data: Data) -> URL? {
         guard let path = Bencode.decode(data)?["save_path"]?.string, path.hasPrefix("/") else { return nil }
@@ -108,8 +134,12 @@ final class TorrentManager: ObservableObject {
     /// torrent that was forgotten without its files (its resume data was missing, or the app quit
     /// before saving it). Only the default folder, which is the app's own; a folder chosen in
     /// Settings may hold the user's other files. Skipped while any torrent doesn't know its files
-    /// yet, since what it owns can't be told.
+    /// yet, since what it owns can't be told, and once what was kept can't be told either.
     private func sweepOrphans() {
+        guard !library.hasLostTrack else {
+            Log.playback.error("Untracked downloads are left alone: what was kept couldn't be read")
+            return
+        }
         let folder = service.downloadFolder.standardizedFileURL
         guard folder == ownFolder.standardizedFileURL else { return }
         let torrents = service.engine.torrents
@@ -191,8 +221,8 @@ final class TorrentManager: ObservableObject {
         }.sorted { ($0.status.state == .seeding ? 1 : 0, $0.name) < ($1.status.state == .seeding ? 1 : 0, $1.name) }
         if fresh != rows { rows = fresh }
         enforceSeedingLimit()
-        // Playing a paused torrent's file starts it for good.
-        if let hash = playingHash { library.setPaused(false, hash) }
+        // Streaming from a paused torrent starts it for good. Playing its finished file doesn't.
+        if let hash = playingStream?.hash { library.setPaused(false, hash) }
         announceFinishedStream()
         logStream(fresh)
         if Date().timeIntervalSince(lastResumeSave) > 300 {
@@ -292,23 +322,53 @@ final class TorrentManager: ObservableObject {
     }
 
     /// - Parameter deleteFiles: Its files too, for good. Otherwise they stay, and the Library has them.
-    func remove(_ hash: String, deleteFiles: Bool) {
+    /// - Returns: False when it had to stay.
+    @discardableResult
+    func remove(_ hash: String, deleteFiles: Bool) -> Bool {
+        let handle = service.engine.torrent(infoHash: hash)
+        if let handle, !deleteFiles, !library.leave(filesToLeave(handle)) {
+            AppState.shared.errorMessage = "The torrent couldn't be removed: which files to keep couldn't be saved. Is the disk full?"
+            return false
+        }
         if playingHash == hash { PlaybackManager.shared.stopPlayback() }
         resumedByUser.remove(hash)
-        if let handle = service.engine.torrent(infoHash: hash) {
-            let files = handle.files
-            if deleteFiles {
-                library.forgetLeftFiles(files.map { handle.url(of: $0).path })
-            } else {
-                let mediaId = library.entries[hash]?.mediaId
-                library.leave(Dictionary(files.filter { $0.progress > 0 }.map {
-                    (handle.url(of: $0).path, .init(mediaId: mediaId, isComplete: $0.progress >= 1))
-                }, uniquingKeysWith: { a, _ in a }))
-            }
+        doneVideos[hash] = nil
+        if let handle {
+            if deleteFiles { library.forgetLeftFiles(handle.files.map { handle.url(of: $0).path }) }
             service.engine.remove(handle, deleteFiles: deleteFiles)
         }
         library.forget(hash)
         tick()
+        return true
+    }
+
+    /// What the torrent has on disk, to be kept without it.
+    private func filesToLeave(_ handle: TorrentHandle) -> [String: TorrentLibrary.LeftFile] {
+        let mediaId = library.entries[handle.infoHash]?.mediaId
+        let isChecking = Self.isChecking(handle.status)
+        var out: [String: TorrentLibrary.LeftFile] = [:]
+        for file in handle.files {
+            let url = handle.url(of: file)
+            if isChecking, file.progress < 1 {
+                // Its progress says nothing yet; what is on disk does.
+                guard let onDisk = Self.bytesOnDisk(url) else { continue }
+                out[url.path] = .init(mediaId: mediaId, isComplete: onDisk >= file.size)
+            } else if file.progress > 0 {
+                out[url.path] = .init(mediaId: mediaId, isComplete: file.progress >= 1)
+            }
+        }
+        return out
+    }
+
+    nonisolated static func isChecking(_ status: TorrentStatus) -> Bool {
+        status.state == .checkingFiles || status.state == .checkingResumeData
+    }
+
+    /// What a file takes on disk: a download not finished is as long as the whole, with holes. Nil without the file.
+    nonisolated static func bytesOnDisk(_ url: URL) -> Int64? {
+        // A URL of its own: they remember what they were told before, also for the ones made from them.
+        guard let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.fileSizeKey, .fileAllocatedSizeKey]), let size = values.fileSize else { return nil }
+        return Int64(min(size, values.fileAllocatedSize ?? size))
     }
 
     /// Keep on disk: download every file and keep it after quitting.
@@ -351,12 +411,16 @@ final class TorrentManager: ObservableObject {
         return service.engine.torrents.filter(\.hasMetadata).flatMap { handle in
             let entry = library.entries[handle.infoHash]
             let status = handle.status
-            let state = status.state
-            return TorrentService.videoFiles(in: handle.files).map { file in
+            // Asked every second while anything downloads: one that has everything is only read once.
+            let isDone = status.state == .seeding, folder = handle.savePath
+            if isDone, let done = doneVideos[handle.infoHash], done.entry == entry, done.folder == folder { return done.videos }
+            let videos = TorrentService.videoFiles(in: handle.files).map { file in
                 Video(path: handle.url(of: file).path, hash: handle.infoHash, index: file.index, size: file.size, progress: file.progress,
                       mediaId: entry?.mediaId, isKept: entry?.keep ?? false,
-                      isChecking: state == .checkingFiles || state == .checkingResumeData, isTorrentDone: status.progress >= 1, added: entry?.added ?? .distantPast)
+                      isChecking: Self.isChecking(status), isTorrentDone: status.progress >= 1, added: entry?.added ?? .distantPast)
             }
+            doneVideos[handle.infoHash] = isDone && videos.allSatisfy { $0.progress >= 1 } ? (entry, folder, videos) : nil
+            return videos
         }
     }
 

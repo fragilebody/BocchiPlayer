@@ -27,6 +27,8 @@ nonisolated enum LibraryScanner {
         var names: [String: FileName]
         /// Those on a drive that isn't connected.
         var unreachable: Set<String>
+        /// The folders and files asked for that are on one.
+        var unreachableRoots: Set<String>
     }
 
     @concurrent static func scan(_ request: Request) async -> Result {
@@ -42,26 +44,29 @@ nonisolated enum LibraryScanner {
             records[path] = record
         }
 
-        for folder in request.folders where isReachable(folder) {
+        var unreachableRoots = Set((request.folders + request.files).filter { !isReachable($0) })
+        for folder in request.folders where !unreachableRoots.contains(folder) {
             // Paths as the folder's is written, also when it is reached through a link: torrents' files
             // and the user's removals are told by their path.
             let walk = FileManager.default.enumerator(at: URL(fileURLWithPath: folder, isDirectory: true), includingPropertiesForKeys: Array(keys),
                                                       options: [.skipsHiddenFiles, .skipsPackageDescendants, .producesRelativePathURLs])
             while let url = walk?.nextObject() as? URL { note(url, folder + "/" + url.relativePath, root: folder) }
         }
-        for file in request.files where isReachable(file) { note(URL(fileURLWithPath: file), file, root: file) }
+        for file in request.files where !unreachableRoots.contains(file) { note(URL(fileURLWithPath: file), file, root: file) }
 
+        // Pulled while it was being read: what wasn't found there isn't gone.
+        unreachableRoots.formUnion((request.folders + request.files).filter { !isReachable($0) })
         let roots = Set(request.folders).union(request.files)
         for (path, record) in request.known where records[path] == nil && roots.contains(record.root) && !request.skipped.contains(path) {
             // Gone, unless the drive is.
-            guard !isReachable(record.root) else { continue }
+            guard unreachableRoots.contains(record.root) else { continue }
             records[path] = record
             unreachable.insert(path)
         }
 
         var names: [String: FileName] = [:]
         for (path, record) in records where !request.namesKnown.contains(path) { names[path] = name(path: path, root: record.root) }
-        return Result(records: records, names: names, unreachable: unreachable)
+        return Result(records: records, names: names, unreachable: unreachable, unreachableRoots: unreachableRoots)
     }
 
     private static let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .addedToDirectoryDateKey, .creationDateKey]
@@ -96,30 +101,43 @@ nonisolated enum LibraryScanner {
 
 /// Says when something in some folders changes.
 nonisolated final class FolderWatcher: @unchecked Sendable {
+    /// What a call needs, kept alive by the stream itself.
+    private final class Handler {
+        let onChange: @Sendable () -> Void
+        init(_ onChange: @escaping @Sendable () -> Void) { self.onChange = onChange }
+    }
+
     private var stream: FSEventStreamRef?
-    private let onChange: @Sendable () -> Void
+    private let queue = DispatchQueue(label: "FolderWatcher", qos: .utility)
 
     /// - Parameter onChange: Called on a queue of its own, at most every few seconds: a download
     ///   changes its folder all the time.
     init?(folders: [String], onChange: @escaping @Sendable () -> Void) {
-        self.onChange = onChange
         guard !folders.isEmpty else { return nil }
-        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let handler = Handler(onChange)
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(handler).toOpaque(), retain: { info in
+            info.map { UnsafeRawPointer(Unmanaged<Handler>.fromOpaque($0).retain().toOpaque()) }
+        }, release: { info in
+            if let info { Unmanaged<Handler>.fromOpaque(info).release() }
+        }, copyDescription: nil)
         stream = FSEventStreamCreate(nil, { _, info, _, _, _, _ in
             guard let info else { return }
-            Unmanaged<FolderWatcher>.fromOpaque(info).takeUnretainedValue().onChange()
+            Unmanaged<Handler>.fromOpaque(info).takeUnretainedValue().onChange()
         }, &context, folders as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 3,
            FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot))
         guard let stream else { return nil }
-        FSEventStreamSetDispatchQueue(stream, DispatchQueue(label: "FolderWatcher", qos: .utility))
+        FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
     }
 
     func stop() {
         guard let stream else { return }
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
+        // After a call that is under way.
+        queue.sync {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
         self.stream = nil
     }
 
