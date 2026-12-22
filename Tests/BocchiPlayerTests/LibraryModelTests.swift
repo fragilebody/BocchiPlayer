@@ -457,8 +457,11 @@ import KitaCore
         #expect(LibraryAnime.window(of: Array(files.prefix(12)), around: files[9], count: 12).count == 12)
     }
 
-    @Test func theFilesPageIsLatestFirstWithExtrasLast() {
-        #expect(LibraryFilesView.latestFirst([file(1), file(2), file(nil)]).map(\.episode) == [2, 1, nil])
+    @Test func whatPlayIsCalled() {
+        let show = anime(1, "A", [file(1), file(2)])
+        #expect(show.playTitle(file(2), [2: item(2)]) == "Play Episode 2")
+        #expect(show.playTitle(file(2), [2: item(2, resume: 300, last: 1)]) == "Resume Episode 2")
+        #expect(show.playTitle(file(nil), [:]) == "Play")
     }
 
     @Test func theQuestionBeforeTheTrash() {

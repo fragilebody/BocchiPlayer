@@ -100,15 +100,6 @@ struct AnimeDetailView: View {
         // The artwork shows the title.
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbar {
-            if !isCovered {
-                ToolbarItem(placement: .navigation) {
-                    Button { appState.closeDetail() } label: { Label("Back", systemImage: "chevron.backward") }
-                        .keyboardShortcut("[", modifiers: .command)
-                        .help("Back")
-                }
-            }
-        }
         .task(id: "\(reachability.isOffline)-\(navigation.refreshToken)") {
             if navigation.refreshToken != seenRefresh {
                 // View ▸ Refresh: AniList first, so the episodes below are built from its answer.

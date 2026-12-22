@@ -64,6 +64,22 @@ extension LibraryAnime {
         return "\(episodeCount) \(episodeCount == 1 ? "episode" : "episodes") · \(size)"
     }
 
+    /// "TV · 2026 · Drama, Mystery"
+    var facts: String {
+        let media = shownMedia
+        let year = media.seasonYear ?? media.startDate?.year
+        let genres = (media.genres ?? []).prefix(3).joined(separator: ", ")
+        let parts: [String?] = [AniListMapper.formatLabel(media.format), year.map { String($0) }, genres.isEmpty ? nil : genres]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "Play Episode 9", or "Resume Episode 9" for one left in the middle.
+    func playTitle(_ file: LibraryFile, _ episodes: [Int: MediaItem]) -> String {
+        let verb = file.episode.flatMap { episodes[$0]?.timeLeft } == nil ? "Play" : "Resume"
+        guard let episode = file.episode, !shownMedia.isMovie else { return verb }
+        return "\(verb) Episode \(episode)"
+    }
+
     func matches(_ filter: String) -> Bool {
         filter.isEmpty || (shownMedia.title.all + (shownMedia.synonyms ?? [])).contains { $0.localizedStandardContains(filter) }
     }
@@ -95,16 +111,23 @@ enum LibraryRoute {
     }
 }
 
+/// What the Library shows about an anime besides its files.
+struct LibraryDetails {
+    var overview: String?
+    /// By number, with titles, pictures and how far they were watched.
+    var episodes: [Int: MediaItem] = [:]
+}
+
 @MainActor
 enum LibraryActions {
-    /// An anime's episodes by number, with titles, pictures and how far they were watched. Offline, as
-    /// last known.
-    static func episodes(of media: ALMedia) async -> [Int: MediaItem] {
+    /// Offline, as last known.
+    static func details(of media: ALMedia) async -> LibraryDetails {
         let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal)
         let tmdb = await TMDBMetadata.details(for: media, mappings: zip?.mappings, waitingAtMost: BocchiConstants.TMDB.wait)
         let current = AnimeCatalog.shared.cached(media.id) ?? media
         let items = AniListMapper.episodes(current, zip: zip, tmdb: tmdb, language: BocchiSettings.titleLanguage, history: WatchHistory.shared.snapshot)
-        return Dictionary(items.compactMap { item in AnimeID(item.id)?.episode.map { ($0, item) } }, uniquingKeysWith: { a, _ in a })
+        return LibraryDetails(overview: tmdb?.overview ?? current.plainDescription,
+                              episodes: Dictionary(items.compactMap { item in AnimeID(item.id)?.episode.map { ($0, item) } }, uniquingKeysWith: { a, _ in a }))
     }
 
     /// Plays a file as its episode, with the anime's others queued, so progress and the next episode
@@ -119,7 +142,7 @@ enum LibraryActions {
         }
         Task {
             let media = media ?? ALMedia(id: mediaId, title: ALTitle())
-            let episodes = await episodes(of: media)
+            let episodes = await details(of: media).episodes
             let item = episodes[episode] ?? MediaItem(id: AnimeID.episode(mediaId, episode).string, title: "Episode \(episode)", kind: .episode,
                                                       seriesName: media.title.display(BocchiSettings.titleLanguage),
                                                       seriesId: AnimeID.media(mediaId).string, episodeNumber: episode)

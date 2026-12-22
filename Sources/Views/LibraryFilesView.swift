@@ -2,8 +2,9 @@
 //  LibraryFilesView.swift
 //  BocchiPlayer
 //
-//  One anime's files, opened from its poster in the Library: every episode on disk with its picture,
-//  latest first.
+//  One anime's files, opened from its poster in the Library: laid out like an album, with the cover and
+//  what to play next above the episodes on disk, from the first. Plain on purpose: the artwork header
+//  belongs to the anime's own page (`AnimeDetailView`), and the two shouldn't be mixed up.
 //
 
 import SwiftUI
@@ -15,7 +16,7 @@ struct LibraryFilesView: View {
     @Environment(\.isPageCovered) private var isCovered
     @Environment(\.pageLeadingSafeArea) private var leadingSafeArea
     @Environment(\.titleLanguage) private var titleLanguage
-    @State private var episodes: [Int: MediaItem] = [:]
+    @State private var details = LibraryDetails()
     private let library = LibraryModel.shared
 
     var body: some View {
@@ -23,75 +24,90 @@ struct LibraryFilesView: View {
         QuietScrollView {
             if let anime {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    header(anime).padding(.bottom, 20)
-                    ForEach(Self.latestFirst(anime.files)) { file in
-                        LibraryFileRow(file: file, episode: file.episode.flatMap { episodes[$0] }, media: anime.shownMedia)
+                    LibraryFilesHeader(anime: anime, details: details)
+                        .padding(.bottom, 28)
+                    ForEach(anime.files) { file in
+                        Divider()
+                        LibraryFileRow(file: file, episode: file.episode.flatMap { details.episodes[$0] }, media: anime.shownMedia)
                     }
+                    Divider()
                 }
-                .padding(AppConstants.Layout.contentPadding)
-                .loadsEpisodes(of: anime, into: $episodes)
+                .padding(.horizontal, AppConstants.Layout.detailPadding)
+                .padding(.top, 8)
+                .padding(.bottom, AppConstants.Layout.detailPadding)
+                .loadsDetails(of: anime, into: $details)
             }
         }
         .background(Color(nsColor: .windowBackgroundColor).padding(.leading, -leadingSafeArea).ignoresSafeArea())
         .navigationTitle(anime?.title(titleLanguage) ?? "Library")
         // The header has it.
         .toolbar(removing: .title)
-        .toolbar {
-            if !isCovered {
-                ToolbarItem(placement: .navigation) {
-                    Button { appState.closeDetail() } label: { Label("Back", systemImage: "chevron.backward") }
-                        .keyboardShortcut("[", modifiers: .command)
-                        .help("Back")
-                }
-            }
-        }
+        // As on the anime's page: coming back from there, the bar would flash over its artwork.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // Its last file is gone, or belongs to another anime now.
         .onChange(of: anime == nil) { _, isGone in if isGone, !isCovered { appState.closeDetail() } }
     }
+}
 
-    /// Two files of an episode stay together; extras come last.
-    static func latestFirst(_ files: [LibraryFile]) -> [LibraryFile] {
-        files.filter { $0.episode != nil }.reversed() + files.filter { $0.episode == nil }
-    }
+private struct LibraryFilesHeader: View {
+    let anime: LibraryAnime
+    let details: LibraryDetails
+    @Environment(\.titleLanguage) private var titleLanguage
 
-    private func header(_ anime: LibraryAnime) -> some View {
-        HStack(alignment: .center, spacing: 20) {
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 28) {
             AnimeCover(media: anime.shownMedia)
-                .frame(width: 110, height: 165)
+                .frame(width: 176, height: 264)
                 .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
+                .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
                 .opacity(anime.isConnected ? 1 : 0.45)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(anime.title(titleLanguage)).font(.title.bold()).lineLimit(2)
-                Text(anime.longSummary).foregroundStyle(.secondary)
-                HStack(spacing: 10) {
-                    if let next = anime.nextFile(episodes) {
-                        Button { LibraryActions.play(next, media: anime.shownMedia) } label: {
-                            Label(playTitle(next, anime), systemImage: "play.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    Button("Show Anime") { BocchiNavigation.shared.show(mediaId: anime.id) }
-                    Menu {
-                        LibraryAnimeMenu(anime: anime, isOnPage: true)
-                    } label: {
-                        Image(systemName: "ellipsis").frame(height: 17).accessibilityLabel("More")
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.bordered)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("More")
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(anime.title(titleLanguage)).font(.largeTitle.bold()).lineLimit(2)
+                Text(anime.facts).foregroundStyle(.secondary).lineLimit(1)
+                Text(anime.longSummary).foregroundStyle(.secondary).lineLimit(1)
+                if let overview = details.overview ?? anime.shownMedia.plainDescription {
+                    Text(overview)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(2)
+                        .lineLimit(3)
+                        .help(overview)
+                        .padding(.top, 10)
                 }
-                .controlSize(.large)
-                .padding(.top, 8)
+                LibraryFilesActions(anime: anime, episodes: details.episodes)
+                    .padding(.top, 16)
             }
+            .frame(maxWidth: AppConstants.Layout.detailTextMaxWidth, alignment: .leading)
         }
     }
+}
 
-    private func playTitle(_ file: LibraryFile, _ anime: LibraryAnime) -> String {
-        let verb = file.episode.flatMap { episodes[$0]?.timeLeft } == nil ? "Play" : "Resume"
-        guard let episode = file.episode, !anime.shownMedia.isMovie else { return verb }
-        return "\(verb) Episode \(episode)"
+private struct LibraryFilesActions: View {
+    let anime: LibraryAnime
+    let episodes: [Int: MediaItem]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let next = anime.nextFile(episodes) {
+                Button { LibraryActions.play(next, media: anime.shownMedia) } label: {
+                    Label(anime.playTitle(next, episodes), systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            Button("Show Anime") { BocchiNavigation.shared.show(mediaId: anime.id) }
+            Menu {
+                LibraryAnimeMenu(anime: anime, isOnPage: true)
+            } label: {
+                Image(systemName: "ellipsis").frame(height: 17).accessibilityLabel("More")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.bordered)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
+        }
+        .controlSize(.large)
     }
 }
 
@@ -102,32 +118,21 @@ private struct LibraryFileRow: View {
     let media: ALMedia
     @State private var isHovered = false
 
-    private static let picture = CGSize(width: 160, height: 90)
-
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            Button(action: play) { still }
-                .buttonStyle(.plain)
-                .disabled(!file.isConnected)
+        HStack(alignment: .center, spacing: 18) {
+            LibraryStill(file: file, episode: episode, size: CGSize(width: 160, height: 90), isHovered: isHovered, play: play)
                 .accessibilityLabel("Play \(file.title(episode, media: media))")
             VStack(alignment: .leading, spacing: 4) {
                 Text(file.title(episode, media: media)).font(.headline).lineLimit(1)
                 if let overview = episode?.overview {
-                    Text(overview).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    Text(overview).foregroundStyle(.secondary).lineLimit(3)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 4) {
-                LibraryFileStatus(file: file, episode: episode)
-                Text([file.quality, file.size.formatted(.byteCount(style: .file))].compactMap { $0 }.joined(separator: " · "))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            .font(.callout)
-            .fixedSize()
+            .frame(maxWidth: 720, alignment: .leading)
+            Spacer(minLength: 24)
+            LibraryFileFacts(file: file, episode: episode)
         }
-        .padding(8)
-        .background(.quaternary.opacity(isHovered ? 0.6 : 0), in: .rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .opacity(file.isConnected ? 1 : 0.45)
         .onHover { isHovered = $0 }
@@ -136,29 +141,67 @@ private struct LibraryFileRow: View {
         .contextMenu { LibraryFileMenu(file: file, media: media) }
     }
 
-    private var still: some View {
-        CachedImage(episode.flatMap { Artwork.request($0, .thumb, width: Self.picture.width) }) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                Rectangle().fill(.quaternary)
-                    .overlay { if !isHovered { Image(systemName: "play.rectangle").font(.title2).foregroundStyle(.tertiary) } }
-            }
-        }
-        .frame(width: Self.picture.width, height: Self.picture.height)
-        .overlay {
-            if isHovered, file.isConnected {
-                Color.black.opacity(0.35)
-                Image(systemName: "play.circle.fill").font(.system(size: 34)).foregroundStyle(.white)
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if let episode, episode.timeLeft != nil {
-                Color.accentColor.frame(width: Self.picture.width * episode.resumePositionSeconds / episode.durationSeconds, height: 4)
-            }
-        }
-        .clipShape(.rect(cornerRadius: AppConstants.Layout.smallCornerRadius, style: .continuous))
-    }
-
     private func play() { if file.isConnected { LibraryActions.play(file, media: media) } }
+}
+
+/// An episode's picture, which plays it, with how far it was watched.
+struct LibraryStill: View {
+    let file: LibraryFile
+    let episode: MediaItem?
+    let size: CGSize
+    let isHovered: Bool
+    let play: () -> Void
+
+    var body: some View {
+        Button(action: play) {
+            CachedImage(episode.flatMap { Artwork.request($0, .thumb, width: AppConstants.Images.episodeThumbWidth) }) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { if !isHovered { Image(systemName: "play.rectangle").imageScale(.large).foregroundStyle(.tertiary) } }
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                if isHovered, file.isConnected {
+                    Color.black.opacity(0.35)
+                    Image(systemName: "play.fill").font(.system(size: size.height * 0.26)).foregroundStyle(.white)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let episode, episode.timeLeft != nil {
+                    Color.accentColor.frame(width: size.width * episode.resumePositionSeconds / episode.durationSeconds, height: 3)
+                }
+            }
+            .clipShape(.rect(cornerRadius: AppConstants.Layout.smallCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!file.isConnected)
+    }
+}
+
+/// At the end of a line: a check when it was watched or how much is left, the quality and the size.
+struct LibraryFileFacts: View {
+    let file: LibraryFile
+    let episode: MediaItem?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if file.isDownloading {
+                Text("Downloading \(Int((LibraryModel.shared.progress[file.path] ?? 0) * 100))%")
+            } else if let left = episode?.timeLeft {
+                Text(left)
+            } else if episode?.isPlayed == true {
+                Image(systemName: "checkmark").imageScale(.small).accessibilityLabel("Watched")
+            }
+            if let quality = file.quality { Text(quality) }
+            // In a column, whatever the size.
+            Text(file.size.formatted(.byteCount(style: .file))).frame(minWidth: 62, alignment: .trailing)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+        .fixedSize()
+    }
 }

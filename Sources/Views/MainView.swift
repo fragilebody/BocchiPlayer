@@ -38,13 +38,18 @@ struct MainView: View {
                     }
                 }
                 .toolbar {
-                    // A page opened by "Show All" or a detail genre tag: back to where it was opened.
-                    // Detail pages bring their own.
-                    if let returnTo = navigation.returnTo, appState.detailPath.isEmpty {
+                    // One button for every page: when each brought its own, going back swapped one for the
+                    // other, and the arrow flew in from the button's corner.
+                    if !appState.detailPath.isEmpty || navigation.returnTo != nil {
                         ToolbarItem(placement: .navigation) {
-                            Button { navigation.goBack() } label: { Label("Back", systemImage: "chevron.backward") }
-                                .keyboardShortcut("[", modifiers: .command)
-                                .help(returnTo.helpTitle)
+                            Button {
+                                // Else a page opened by "Show All" or a genre tag: back to where it was opened.
+                                if appState.detailPath.isEmpty { navigation.goBack() } else { appState.closeDetail() }
+                            } label: {
+                                Label("Back", systemImage: "chevron.backward")
+                            }
+                            .keyboardShortcut("[", modifiers: .command)
+                            .help(appState.detailPath.isEmpty ? navigation.returnTo?.helpTitle ?? "Back" : "Back")
                         }
                     }
                 }

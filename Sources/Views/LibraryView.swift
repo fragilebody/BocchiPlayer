@@ -13,7 +13,7 @@ struct LibraryView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @Environment(\.isPageCovered) private var isCovered
     @Environment(\.titleLanguage) private var titleLanguage
-    @AppStorage("libraryLayout") private var layout = LibraryLayout.posters
+    @AppStorage("libraryLayout") private var layout = LibraryLayout.list
     @AppStorage("librarySort") private var sort = LibrarySort.added
     @State private var filter = ""
     @State private var isDropTarget = false
@@ -25,7 +25,7 @@ struct LibraryView: View {
         let anime = sort.sorted(library.anime.filter { $0.matches(filter) }, language: titleLanguage)
         let unidentified = library.unidentified.filter { filter.isEmpty || $0.name.localizedStandardContains(filter) }
         QuietScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: layout == .list ? 40 : 28) {
                 switch layout {
                 case .posters:
                     if !anime.isEmpty {
@@ -250,57 +250,93 @@ struct LibraryRemovalItems: View {
 
 // MARK: - List
 
-/// An anime's cover with a line for each episode on disk, or for those around the next one to watch.
+/// An anime's cover with a line for each episode on disk, or for those around the next one to watch: like
+/// an album and its songs.
 private struct LibraryListGroup: View {
     let anime: LibraryAnime
+    @State private var details = LibraryDetails()
     @Environment(\.titleLanguage) private var titleLanguage
-    @State private var episodes: [Int: MediaItem] = [:]
 
     private static let limit = 12
 
     var body: some View {
         let title = anime.title(titleLanguage)
-        let shown = LibraryAnime.window(of: anime.files, around: anime.nextFile(episodes), count: Self.limit)
-        HStack(alignment: .top, spacing: 18) {
+        let shown = LibraryAnime.window(of: anime.files, around: anime.nextFile(details.episodes), count: Self.limit)
+        HStack(alignment: .top, spacing: 24) {
             Button { LibraryActions.showFiles(of: anime.id) } label: {
                 AnimeCover(media: anime.shownMedia)
-                    .frame(width: 110, height: 165)
+                    .frame(width: 130, height: 195)
                     .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(title).font(.title3.bold()).lineLimit(1)
-                    Text(anime.longSummary).font(.callout).foregroundStyle(.secondary).fixedSize()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.title2.bold()).lineLimit(1)
+                HStack(spacing: 12) {
+                    Text(anime.facts).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(anime.longSummary).monospacedDigit().fixedSize()
                 }
-                .padding(.leading, 8)
-                VStack(spacing: 0) {
-                    ForEach(shown) { LibraryFileLine(file: $0, episode: $0.episode.flatMap { episodes[$0] }, media: anime.shownMedia) }
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+                ForEach(shown) { file in
+                    Divider()
+                    LibraryEpisodeLine(file: file, episode: file.episode.flatMap { details.episodes[$0] }, media: anime.shownMedia)
                 }
                 if shown.count < anime.files.count {
+                    Divider()
                     Button("Show All \(anime.files.count.formatted()) Episodes") { LibraryActions.showFiles(of: anime.id) }
                         .buttonStyle(.link)
-                        .padding(.leading, 8)
+                        .padding(.top, 10)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .opacity(anime.isConnected ? 1 : 0.45)
         .contextMenu { LibraryAnimeMenu(anime: anime) }
-        .loadsEpisodes(of: anime, into: $episodes)
+        .loadsDetails(of: anime, into: $details)
     }
 }
 
-/// One video on a line. The play button or a double-click plays it.
-private struct LibraryFileLine: View {
+/// An episode on a line, with its picture and a line about it. The picture or a double-click plays it.
+private struct LibraryEpisodeLine: View {
     let file: LibraryFile
-    var episode: MediaItem?
-    var media: ALMedia?
+    let episode: MediaItem?
+    let media: ALMedia
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 14) {
+            LibraryStill(file: file, episode: episode, size: CGSize(width: 80, height: 45), isHovered: isHovered, play: play)
+                .accessibilityLabel("Play \(file.title(episode, media: media))")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.title(episode, media: media)).lineLimit(1).truncationMode(file.episode == nil ? .middle : .tail)
+                if let overview = episode?.overview {
+                    Text(overview).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            LibraryFileFacts(file: file, episode: episode)
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(count: 2, perform: play)
+        .help(file.name)
+        .contextMenu { LibraryFileMenu(file: file, media: media) }
+    }
+
+    private func play() { if file.isConnected { LibraryActions.play(file, media: media) } }
+}
+
+/// A video no anime was found for, on a line. The play button or a double-click plays it.
+private struct LibraryFileLine: View {
+    let file: LibraryFile
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
             Button(action: play) {
                 Image(systemName: "play.fill")
                     .foregroundStyle(isHovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
@@ -309,51 +345,25 @@ private struct LibraryFileLine: View {
             }
             .buttonStyle(.plain)
             .disabled(!file.isConnected)
-            .accessibilityLabel("Play \(file.title(episode, media: media))")
-            Text(file.title(episode, media: media))
-                .foregroundStyle(episode?.isPlayed == true ? .secondary : .primary)
+            .accessibilityLabel("Play \(file.name)")
+            Text(file.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help(file.name)
-            Spacer(minLength: 12)
-            LibraryFileStatus(file: file, episode: episode)
-            if let quality = file.quality { Text(quality).foregroundStyle(.secondary).fixedSize() }
-            Text(file.size.formatted(.byteCount(style: .file)))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .frame(minWidth: 66, alignment: .trailing)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            LibraryFileFacts(file: file, episode: nil)
+            Button("Choose Anime…") { BocchiRouter.shared.choosingAnime = file }
+                .controlSize(.small)
                 .fixedSize()
         }
-        .font(.callout)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.quaternary.opacity(isHovered ? 0.6 : 0), in: .rect(cornerRadius: AppConstants.Layout.smallCornerRadius, style: .continuous))
+        .padding(.vertical, 8)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture(count: 2, perform: play)
-        .contextMenu { LibraryFileMenu(file: file, media: media) }
+        .help(file.name)
+        .contextMenu { LibraryFileMenu(file: file) }
     }
 
-    private func play() { if file.isConnected { LibraryActions.play(file, media: media) } }
-}
-
-/// "Watched", "12m left", or how much of the file is there.
-struct LibraryFileStatus: View {
-    let file: LibraryFile
-    let episode: MediaItem?
-
-    var body: some View {
-        if file.isDownloading {
-            Text("Downloading \(Int((LibraryModel.shared.progress[file.path] ?? 0) * 100))%").foregroundStyle(.secondary).monospacedDigit().fixedSize()
-        } else if let left = episode?.timeLeft {
-            Text(left).foregroundStyle(.secondary).fixedSize()
-        } else if episode?.isPlayed == true {
-            Label("Watched", systemImage: "checkmark")
-                .labelStyle(.titleAndIcon)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-    }
+    private func play() { if file.isConnected { LibraryActions.play(file) } }
 }
 
 extension MediaItem {
@@ -390,15 +400,12 @@ private struct LibraryUnidentified: View {
                 .foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(showsAll ? files[...] : files.prefix(Self.limit)) { file in
-                    HStack(spacing: 12) {
-                        LibraryFileLine(file: file)
-                        Button("Choose Anime…") { BocchiRouter.shared.choosingAnime = file }
-                            .controlSize(.small)
-                            .fixedSize()
-                    }
-                    .opacity(file.isConnected ? 1 : 0.45)
+                    Divider()
+                    LibraryFileLine(file: file).opacity(file.isConnected ? 1 : 0.45)
                 }
+                Divider()
             }
+            .padding(.top, 4)
             if !showsAll, files.count > Self.limit {
                 Button("Show All \(files.count.formatted()) Videos") { showsAll = true }
                     .buttonStyle(.link)
@@ -408,18 +415,18 @@ private struct LibraryUnidentified: View {
     }
 }
 
-// MARK: - Episodes
+// MARK: - Details
 
 extension View {
-    /// The titles, pictures and progress of an anime's episodes, again after something was watched.
-    func loadsEpisodes(of anime: LibraryAnime, into episodes: Binding<[Int: MediaItem]>) -> some View {
-        modifier(LibraryEpisodeLoader(anime: anime, episodes: episodes))
+    /// An anime's artwork and the titles, pictures and progress of its episodes, again after something was watched.
+    func loadsDetails(of anime: LibraryAnime, into details: Binding<LibraryDetails>) -> some View {
+        modifier(LibraryDetailsLoader(anime: anime, details: details))
     }
 }
 
-private struct LibraryEpisodeLoader: ViewModifier {
+private struct LibraryDetailsLoader: ViewModifier {
     let anime: LibraryAnime
-    @Binding var episodes: [Int: MediaItem]
+    @Binding var details: LibraryDetails
     @ObservedObject private var appState = AppState.shared
 
     private struct Key: Equatable {
@@ -432,8 +439,8 @@ private struct LibraryEpisodeLoader: ViewModifier {
     func body(content: Content) -> some View {
         content.task(id: Key(id: anime.id, unwatched: anime.unwatched, isKnown: anime.media != nil, watchState: appState.watchStateRevision)) {
             guard let media = anime.media else { return }
-            let loaded = await LibraryActions.episodes(of: media)
-            if !Task.isCancelled { episodes = loaded }
+            let loaded = await LibraryActions.details(of: media)
+            if !Task.isCancelled { details = loaded }
         }
     }
 }
