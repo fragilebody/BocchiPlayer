@@ -234,7 +234,8 @@ nonisolated final class AniListClient: Sendable {
         var page = 1
         while page <= 20 {
             let r = try await request(AniListQueries.schedule, variables: [
-                "page": .int(page), "from": .int(Int(from.timeIntervalSince1970)), "to": .int(Int(to.timeIntervalSince1970)),
+                // AniList leaves out both ends: one second earlier, or an episode at `from` is in neither week.
+                "page": .int(page), "from": .int(Int(from.timeIntervalSince1970) - 1), "to": .int(Int(to.timeIntervalSince1970)),
             ], as: R.self)
             all += r.Page.airingSchedules
             guard r.Page.pageInfo?.hasNextPage == true else { break }

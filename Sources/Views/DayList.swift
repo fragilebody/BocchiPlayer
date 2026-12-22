@@ -50,7 +50,7 @@ struct DayRow<Content: View>: View {
         .frame(width: DayList.dateWidth)
         .padding(.top, 6)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+        .accessibilityLabel(DayList.spokenDate(day))
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -59,6 +59,13 @@ enum DayList {
     static let spacing: CGFloat = 14
     static let dateWidth: CGFloat = 52
     static let columnSpacing: CGFloat = 12
+
+    /// "Today, Monday, December 21"
+    static func spokenDate(_ day: Date, calendar: Calendar = .current) -> String {
+        let date = day.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        if calendar.isDateInToday(day) { return "Today, \(date)" }
+        return calendar.isDateInYesterday(day) ? "Yesterday, \(date)" : date
+    }
 }
 
 /// A day's cards, as many side by side as fit.

@@ -20,7 +20,7 @@ struct ScheduleView: View {
     @AppStorage("scheduleMode") private var mode: Mode = .sub
     @AppStorage("scheduleOnListOnly") private var onListOnly = false
     @State private var weekOffset = 0
-    @State private var slots: [ScheduleSlot] = []
+    @State private var answer = Answer(mode: .sub, slots: [])
     @State private var isLoading = false
     @State private var error: String?
     @State private var openedWithUnread = ReleaseWatcher.shared.unread > 0
@@ -33,13 +33,19 @@ struct ScheduleView: View {
 
     private static var calendar: Calendar { .current }
 
-    private var weekStart: Date {
-        let start = Self.calendar.dateInterval(of: .weekOfYear, for: Date())?.start ?? Calendar.current.startOfDay(for: Date())
-        return Self.calendar.date(byAdding: .weekOfYear, value: weekOffset, to: start) ?? start
+    /// The last answer, and whether it was for subs or dubs: the other's episodes aren't shown as it.
+    private struct Answer: Equatable {
+        var mode: Mode
+        var slots: [ScheduleSlot]
     }
 
-    private var days: [Date] {
-        (0..<7).compactMap { Self.calendar.date(byAdding: .day, value: $0, to: weekStart) }
+    private var days: [Date] { Self.week(weekOffset) }
+
+    /// The beginnings of a week's days. Each is looked up: where clocks change at midnight, one begins at 1:00.
+    static func week(_ offset: Int, now: Date = Date(), calendar: Calendar = .current) -> [Date] {
+        let start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? calendar.startOfDay(for: now)
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: 7 * offset + $0, to: start) }
+            .map { calendar.startOfDay(for: $0) }
     }
 
     /// The user has no lists as a guest, so the button that asks for them is ignored.
@@ -50,16 +56,15 @@ struct ScheduleView: View {
         // Read once per redraw: the lists have what was watched since the schedule was fetched.
         let progress = WatchProgress(lists: watchlist.lists, history: WatchHistory.shared.snapshot)
         let days = days
-        let shown = ScheduleSlot.shown(slots, days: days, progress: progress, onListOnly: showsOnlyListed, showAdult: settings.showAdult)
+        let shown = ScheduleSlot.shown(answer.mode == mode ? answer.slots : [], days: days, progress: progress, onListOnly: showsOnlyListed, showAdult: settings.showAdult)
         let byDay = Dictionary(grouping: shown) { Self.calendar.startOfDay(for: $0.date) }
         let today = days.first { Self.calendar.isDateInToday($0) }
+        let releases = weekOffset == 0 ? NewEpisodesStrip.releases(watcher.recent, progress: progress) : []
+        let list = "\(weekOffset)-\(showsOnlyListed)-\(mode.rawValue)"
         ScrollViewReader { proxy in
             QuietScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if weekOffset == 0 {
-                        let releases = NewEpisodesStrip.releases(watcher.recent, progress: progress)
-                        if !releases.isEmpty { NewEpisodesStrip(releases: releases).padding(.vertical, DayList.spacing) }
-                    }
+                    if !releases.isEmpty { NewEpisodesStrip(releases: releases).padding(.vertical, DayList.spacing) }
                     if shown.isEmpty {
                         placeholder
                     } else {
@@ -87,22 +92,25 @@ struct ScheduleView: View {
                 if phase != .idle, phase != .animating { dayInView.userScrolls() }
             }
             // Every list starts at its top: a shorter one put in place could be scrolled past its end, showing nothing.
-            .id("\(weekOffset)-\(showsOnlyListed)-\(mode.rawValue)")
+            .id(list)
             .pinnedBar(edge: .top) {
                 DayStrip(days: days, airing: Set(byDay.keys), inView: dayInView) { day in
                     show(day, with: proxy)
                 }
             }
-            .onChange(of: weekOffset) { dayInView.reset() }
+            .onChange(of: list) {
+                dayInView.reset()
+                open(at: shown.isEmpty ? nil : today, hasNewEpisodes: !releases.isEmpty, with: proxy)
+            }
+            .onChange(of: answer) { open(at: shown.isEmpty ? nil : today, hasNewEpisodes: !releases.isEmpty, with: proxy) }
             .onChange(of: todayRequests) { if let today { show(today, with: proxy) } }
-            .onChange(of: slots) { open(at: shown.isEmpty ? nil : today, with: proxy) }
-            .onChange(of: showsOnlyListed) { open(at: shown.isEmpty ? nil : today, with: proxy) }
         }
         .navigationTitle("Schedule")
         .navigationSubtitle(weekTitle)
         .toolbar { if !isCovered { toolbar } }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .task(id: "\(weekOffset)-\(mode.rawValue)-\(navigation.refreshToken)") {
+        // By its date, not only its place: a page left open into the next week loads that one.
+        .task(id: "\(days.first?.timeIntervalSince1970 ?? 0)-\(mode.rawValue)-\(navigation.refreshToken)") {
             let policy: CachePolicy = navigation.refreshToken != seenRefresh ? .refresh : .fresh
             seenRefresh = navigation.refreshToken
             await load(policy: policy)
@@ -110,11 +118,14 @@ struct ScheduleView: View {
         .onAppear { watcher.markRead() }
     }
 
-    /// This week opens at today, unless there are new episodes to see at the top.
-    private func open(at today: Date?, with proxy: ScrollViewProxy) {
+    /// This week opens at today, unless the page was opened to new episodes, which are at the top.
+    private func open(at today: Date?, hasNewEpisodes: Bool, with proxy: ScrollViewProxy) {
         guard let today else { return }
+        let staysAtTop = openedWithUnread && hasNewEpisodes
+        openedWithUnread = false
+        guard !staysAtTop else { return }
         dayInView.pick(today)
-        guard !openedWithUnread, today != days.first else { return }
+        guard today != days.first else { return }
         // The user's own week is short: it only scrolls when today is out of view.
         proxy.scrollTo(today, anchor: showsOnlyListed ? nil : .top)
     }
@@ -170,17 +181,16 @@ struct ScheduleView: View {
     }
 
     private var weekTitle: String {
-        let end = Self.calendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
         let format = Date.FormatStyle().month(.abbreviated).day()
-        return "\(weekStart.formatted(format)) – \(end.formatted(format))"
+        return [days.first, days.last].compactMap { $0?.formatted(format) }.joined(separator: " – ")
     }
 
     /// An answer for a week no longer shown is dropped (`Task.isCancelled`).
     private func load(policy: CachePolicy) async {
         isLoading = true
         defer { if !Task.isCancelled { isLoading = false } }
-        let start = weekStart
-        let end = Self.calendar.date(byAdding: .day, value: 7, to: start) ?? start
+        guard let start = days.first, let end = Self.week(weekOffset + 1).first else { return }
+        let mode = mode
         do {
             let loaded: [ScheduleSlot]
             switch mode {
@@ -192,7 +202,7 @@ struct ScheduleView: View {
                 loaded = ScheduleSlot.dubs(try await AniSchedule.shared.dubSchedule(), from: start, to: end)
             }
             guard !Task.isCancelled else { return }
-            slots = loaded
+            answer = Answer(mode: mode, slots: loaded)
             error = nil
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
@@ -334,7 +344,7 @@ private struct DayStrip: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!airing.contains(day) && !isToday)
-                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                .accessibilityLabel(DayList.spokenDate(day))
                 .accessibilityAddTraits(isInView ? .isSelected : [])
             }
         }

@@ -184,12 +184,19 @@ final class ReleaseWatcher: ObservableObject {
         }
     }
 
+    /// The one episode a release is. A batch ("01-12") or a special ("5.5") is none: having seen
+    /// episode 1 or 5 says nothing about it.
+    static func episode(in parsed: AnitomyResult) -> Int? {
+        parsed.episodeRange == nil ? parsed.episode.flatMap { Int(exactly: $0) } : nil
+    }
+
     private func announce(_ item: RSSItem, feed: URL, followed: [Int: ALMedia]) {
         let parsed = Anitomy.parse(item.title)
-        let episode = parsed.episode.map { Int($0) }
+        let episode = Self.episode(in: parsed)
         let media = parsed.title.flatMap { Self.match($0, in: Array(followed.values)) }
         let title = media?.title.display(BocchiSettings.shared.titleLanguage) ?? parsed.title ?? item.title
-        let detail = [episode.map { "Episode \($0)" }, parsed.releaseGroup, parsed.videoResolution].compactMap { $0 }.joined(separator: " · ")
+        let named = parsed.episodeRange.map { "Episodes \($0.lowerBound)–\($0.upperBound)" } ?? parsed.episode.map { "Episode \($0.formatted())" }
+        let detail = [named, parsed.releaseGroup, parsed.videoResolution].compactMap { $0 }.joined(separator: " · ")
         post(Release(id: "rss-\(AnimeCatalog.hash(item.guid))", title: title,
                      detail: detail.isEmpty ? item.title : "\(detail) · \(feed.host() ?? "RSS")",
                      date: item.published ?? Date(), mediaId: media?.id, episode: episode, magnet: item.magnet,
