@@ -214,32 +214,39 @@ struct SeanimeTorrentSource: TorrentSearchSource {
     var id: String { Self.idPrefix + provider.id }
     var name: String { provider.manifest.name }
 
-    func search(_ request: TorrentSearchRequest) async throws -> [TorrentResult] {
+    func search(_ request: TorrentSearchRequest, found: @escaping ([TorrentResult]) async -> Void) async throws {
         let runtime = SeanimeRuntime.shared
         let settings = try await runtime.torrentSettings(for: provider)
-        var torrents: [AnimeTorrent] = []
-        if settings.canSmartSearch {
-            // Started together, awaited in turn (see `SourceResolver.search` on task groups).
-            let tasks = SeanimeTorrentSearch.smartSearches(request, settings: settings).map { options in
-                Task { @MainActor in try await runtime.torrentSmartSearch(provider, options) }
-            }
-            var failure: Error?
-            for (index, task) in tasks.enumerated() {
-                do {
-                    torrents += try await task.value
-                } catch {
-                    // The episode's search failing is a failure; a batch search's isn't, if the episode's worked.
-                    if index == 0 { failure = error }
-                }
-            }
-            if let failure, torrents.isEmpty { throw failure }
-        } else {
-            torrents = try await runtime.torrentSearch(provider, SeanimeTorrentSearch.simpleSearch(request))
+        guard settings.canSmartSearch else {
+            await found(results(try await runtime.torrentSearch(provider, SeanimeTorrentSearch.simpleSearch(request)), request))
+            return
         }
+        // Started together, awaited in turn (see `SourceSearch` on task groups).
+        let tasks = SeanimeTorrentSearch.smartSearches(request, settings: settings).map { options in
+            Task { @MainActor in
+                let torrents = try await runtime.torrentSmartSearch(provider, options)
+                await found(results(torrents, request))
+                return !torrents.isEmpty
+            }
+        }
+        var foundAny = false
+        var failure: Error?
+        for (index, task) in tasks.enumerated() {
+            do {
+                if try await task.value { foundAny = true }
+            } catch {
+                // The episode's search failing is a failure; a batch search's isn't, if the episode's worked.
+                if index == 0 { failure = error }
+            }
+        }
+        if let failure, !foundAny { throw failure }
+    }
+
+    /// Those of `torrents` that have the episode, ready to play.
+    private func results(_ torrents: [AnimeTorrent], _ request: TorrentSearchRequest) async -> [TorrentResult] {
         let kept = torrents.filter { SeanimeTorrentSearch.matches($0, request) }
         Log.playback.notice("\(self.name, privacy: .public): \(torrents.count) torrents, \(kept.count) for episode \(request.episode)")
-        let completed = await withHashes(kept)
-        return completed.map { SeanimeTorrentSearch.result($0, sourceId: id, request: request) }
+        return await withHashes(kept).map { SeanimeTorrentSearch.result($0, sourceId: id, request: request) }
     }
 
     /// Looks up the magnet (else the info hash) of results that came without either, a few at a

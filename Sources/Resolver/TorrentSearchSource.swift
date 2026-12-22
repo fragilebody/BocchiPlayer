@@ -37,9 +37,9 @@ protocol TorrentSearchSource {
     /// What its results carry as `TorrentResult.sourceId`.
     var id: String { get }
     var name: String { get }
-    /// What it found. Parts it doesn't do (a batch search, say) are left out rather than thrown;
-    /// it throws only when it failed outright.
-    func search(_ request: TorrentSearchRequest) async throws -> [TorrentResult]
+    /// Hands over what it finds through `found`, each part (the episode, batches) as soon as it has it.
+    /// Parts it doesn't do are left out rather than thrown; it throws only when it failed outright.
+    func search(_ request: TorrentSearchRequest, found: @escaping ([TorrentResult]) async -> Void) async throws
 }
 
 /// A Shiru torrent-source extension, run by `ExtensionRuntime`.
@@ -49,27 +49,30 @@ struct ShiruTorrentSource: TorrentSearchSource {
     var id: String { source.id }
     var name: String { source.config.name }
 
-    func search(_ request: TorrentSearchRequest) async throws -> [TorrentResult] {
+    func search(_ request: TorrentSearchRequest, found: @escaping ([TorrentResult]) async -> Void) async throws {
         var kinds: [ExtensionRuntime.QueryKind] = [.single]
         if request.isMovie { kinds.append(.movie) }
         if request.wantsBatch { kinds.append(.batch) }
-        // Every kind starts at once; awaited in turn (see `SourceResolver.search` on task groups).
+        // Every kind starts at once; awaited in turn (see `SourceSearch` on task groups).
         let tasks = kinds.map { kind in
-            (kind, Task { @MainActor in try await ExtensionRuntime.shared.query(source, kind: kind, request.query) })
+            (kind, Task { @MainActor in
+                let results = try await ExtensionRuntime.shared.query(source, kind: kind, request.query)
+                await found(results)
+                return !results.isEmpty
+            })
         }
-        var found: [TorrentResult] = []
+        var foundAny = false
         var failure: Error?
         for (kind, task) in tasks {
             do {
-                found += try await task.value
+                if try await task.value { foundAny = true }
             } catch {
                 // A source that only does single episodes says so for batches and movies; that's no failure.
                 if kind != .single, ExtensionRuntime.describe(error).localizedCaseInsensitiveContains("does not implement") { continue }
                 failure = failure ?? error
             }
         }
-        if found.isEmpty, let failure { throw failure }
-        return found
+        if !foundAny, let failure { throw failure }
     }
 }
 

@@ -87,7 +87,7 @@ final class AnimeHomeFeed: ObservableObject {
         }
 
         // Started together, awaited in turn: not a task group, which an optimized build let end
-        // before its main-actor children did (see `SourceResolver.search`).
+        // before its main-actor children did (see `SourceSearch`).
         var work = episodeRowWork(server: server)
         if catalog.isSignedIn {
             work.append(Task { @MainActor in

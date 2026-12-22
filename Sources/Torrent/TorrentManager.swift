@@ -505,7 +505,7 @@ final class TorrentManager: ObservableObject {
     func saveAll(timeout: Duration = .seconds(2)) async {
         let handles = service.engine.torrents.filter { $0.hasMetadata && library.entries[$0.infoHash] != nil }
         guard !handles.isEmpty else { return }
-        // Not a task group (see `SourceResolver.search`): each torrent's wait, and a timer that
+        // Not a task group (see `SourceSearch`): each torrent's wait, and a timer that
         // ends them all, as plain tasks.
         let waits = handles.map { handle in
             Task { @MainActor in

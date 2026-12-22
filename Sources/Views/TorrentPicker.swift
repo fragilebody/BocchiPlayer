@@ -45,6 +45,7 @@ final class TorrentPickerPresenter: ObservableObject {
     func finish(_ result: TorrentResult?) {
         let pending = request
         request = nil
+        pending?.search.cancel()
         pending?.completion(result)
     }
 
@@ -83,23 +84,28 @@ final class TorrentPickerPresenter: ObservableObject {
 
 struct TorrentPickerSheet: View {
     let request: TorrentPickerPresenter.Request
+    /// May still be going on; what it finds joins the list.
+    @ObservedObject private var search: SourceSearch
     @ObservedObject private var settings = BocchiSettings.shared
     @State private var filter = ""
     @State private var selection: TorrentResult.ID?
     @State private var countdown = 5
+    /// How many more seconds the countdown waits for sources that haven't answered.
+    @State private var patience = 15
     @State private var counting: Bool
     @State private var showHidden = false
 
     init(request: TorrentPickerPresenter.Request) {
         self.request = request
-        // The best is selected from the start, so choosing another row (not this) stops the countdown.
+        search = request.search
+        // The best is selected from the start; choosing another row stops the countdown.
         _selection = State(initialValue: request.search.best?.id)
         _counting = State(initialValue: request.autoplay)
     }
 
     private var rows: [TorrentResult] {
-        var list = TorrentRanker.sorted(request.search.results, by: settings.torrentSort)
-        if showHidden { list += request.search.results.filter { $0.seeders == 0 } }
+        var list = TorrentRanker.sorted(search.results, by: settings.torrentSort)
+        if showHidden { list += search.results.filter { $0.seeders == 0 } }
         if !filter.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(filter) } }
         return list
     }
@@ -124,7 +130,7 @@ struct TorrentPickerSheet: View {
                 .fixedSize()
                 .help("Sort")
             }
-            if counting, let best = request.search.best { countdownBar(best) }
+            if counting, let best = search.best { countdownBar(best) }
             table
             footnote
         }
@@ -136,7 +142,7 @@ struct TorrentPickerSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Play") {
-                    if let id = selection, let r = request.search.results.first(where: { $0.id == id }) { play(r) }
+                    if let id = selection, let r = search.results.first(where: { $0.id == id }) { play(r) }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(selection == nil)
@@ -147,16 +153,21 @@ struct TorrentPickerSheet: View {
         .task(id: counting) {
             while counting, countdown > 0 {
                 guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
-                countdown -= 1
+                if waitsForSources { patience -= 1 } else { countdown -= 1 }
             }
-            if counting, let best = request.search.best { play(best) }
+            if counting, let best = search.best { play(best) }
         }
-        .onChange(of: selection) { counting = false }
+        // The countdown goes on with a better one that came in; a choice the user made stays.
+        .onChange(of: search.best?.id) { if counting { selection = search.best?.id } }
+        .onChange(of: selection) { if selection != search.best?.id { counting = false } }
     }
+
+    private var waitsForSources: Bool { !search.allAnswered && patience > 0 }
 
     private func countdownBar(_ best: TorrentResult) -> some View {
         HStack(spacing: 10) {
-            Text("Playing **\(best.title)** in \(countdown)…").lineLimit(1).truncationMode(.middle).monospacedDigit()
+            Text(waitsForSources ? "Waiting for the other sources before playing the best…" : "Playing **\(best.title)** in \(countdown)…")
+                .lineLimit(1).truncationMode(.middle).monospacedDigit()
             Spacer()
             Button("Choose Another") { counting = false }
         }
@@ -169,7 +180,7 @@ struct TorrentPickerSheet: View {
         Table(rows, selection: $selection) {
             TableColumn("Release") { r in
                 HStack(spacing: 6) {
-                    if r.id == request.search.best?.id {
+                    if r.id == search.best?.id {
                         Image(systemName: "star.fill").foregroundStyle(.yellow).help("Best match").accessibilityLabel("Best match")
                     }
                     Text(r.title).lineLimit(1).truncationMode(.middle).help(r.title)
@@ -193,7 +204,7 @@ struct TorrentPickerSheet: View {
                 .width(90)
         }
         .contextMenu(forSelectionType: TorrentResult.ID.self) { _ in } primaryAction: { ids in
-            if let id = ids.first, let r = request.search.results.first(where: { $0.id == id }) { play(r) }
+            if let id = ids.first, let r = search.results.first(where: { $0.id == id }) { play(r) }
         }
         .overlay {
             if rows.isEmpty {
@@ -207,10 +218,19 @@ struct TorrentPickerSheet: View {
         }
     }
 
-    /// The sources that failed.
+    /// Whether more may come, and the sources that failed.
     @ViewBuilder private var footnote: some View {
-        if !request.search.problems.isEmpty {
-            Label(request.search.problems.joined(separator: " · "), systemImage: "exclamationmark.triangle")
+        if !search.isComplete {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Still searching…").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        if !search.problems.isEmpty {
+            Label(search.problems.joined(separator: " · "), systemImage: "exclamationmark.triangle")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)

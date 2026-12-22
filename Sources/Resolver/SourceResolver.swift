@@ -6,8 +6,8 @@
 //
 //  1. A torrent already chosen for this anime that has the episode (a batch) plays at once.
 //  2. Otherwise every enabled source (`TorrentSearchSource`: Shiru extensions and Seanime anime-torrent
-//     providers) is asked for the episode, the answers are merged and their peer counts scraped, and the best is played after a short
-//     countdown in the picker, or the user picks one there.
+//     providers) is asked for the episode (`SourceSearch`), the answers are merged and their peer counts scraped, and the best is
+//     played after a short countdown in the picker, or the user picks one there. Slow answers join the picker's list.
 //  3. The torrent is added, its file for the episode found, and streamed.
 //
 
@@ -29,15 +29,6 @@ nonisolated enum SourceError: LocalizedError, Equatable {
         case .episodeNotInTorrent: return "The torrent doesn't have this episode."
         }
     }
-}
-
-/// What a search found.
-struct SourceSearch: Sendable {
-    /// The best first.
-    var results: [TorrentResult]
-    var best: TorrentResult?
-    /// Sources that failed, with why.
-    var problems: [String]
 }
 
 @MainActor
@@ -109,43 +100,15 @@ final class SourceResolver {
 
     // MARK: - Searching
 
+    /// The search, once it has something to play or every source is done. It may still be going on.
     func search(media: ALMedia, episode: Int, zip: AniZipData?) async throws -> SourceSearch {
         let sources = sources()
         guard !sources.isEmpty else { throw SourceError.noSources }
-        let preferences = BocchiSettings.sourcePreferences
-        let request = TorrentSearchRequest(media: media, episode: episode, zip: zip, preferences: preferences)
-        let (found, problems) = await Self.ask(sources, request)
-        var results = TorrentRanker.dedupe(found)
-        Log.playback.notice("Sources found \(results.count) torrents for \(media.id) episode \(episode); problems: \(problems.joined(separator: "; "), privacy: .public)")
-        let hashes = results.map(\.hash)
-        if !hashes.isEmpty {
-            let started = ContinuousClock.now
-            let counts = await TrackerScraper.scrape(infoHashes: hashes, timeout: .seconds(6))
-            Log.playback.notice("Trackers counted \(counts.count) of \(hashes.count) torrents in \((ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))), privacy: .public)")
-            results = TorrentRanker.applyScrape(results, counts.mapValues { ($0.seeders, $0.leechers, $0.downloads) })
-        }
-        results = TorrentRanker.ranked(results, preferences: preferences, sources: sources.map(\.id))
-        return SourceSearch(results: results, best: results.first { $0.seeders > 0 }, problems: problems)
-    }
-
-    /// Every source's results, and why the failed ones failed. Every source starts at once and is
-    /// awaited in turn. Not a task group: with main-actor children awaited on the main actor, an
-    /// optimized build let the group's wait end before the sources answered (0 found at once), and
-    /// a late answer then crashed the app.
-    static func ask(_ sources: [any TorrentSearchSource], _ request: TorrentSearchRequest) async -> (results: [TorrentResult], problems: [String]) {
-        let tasks = sources.map { source in (source.name, Task { @MainActor in try await source.search(request) }) }
-        var found: [TorrentResult] = []
-        var problems: [String] = []
-        for (name, task) in tasks {
-            do {
-                let results = try await task.value
-                Log.playback.notice("\(name, privacy: .public): \(results.count) results")
-                found += results
-            } catch {
-                problems.append("\(name): \(ExtensionRuntime.describe(error))")
-            }
-        }
-        return (found, problems)
+        let request = TorrentSearchRequest(media: media, episode: episode, zip: zip, preferences: BocchiSettings.sourcePreferences)
+        let search = SourceSearch(sources, request)
+        await search.untilReady()
+        Log.playback.notice("Sources found \(search.results.count) torrents for \(media.id) episode \(episode)\(search.isComplete ? "" : ", more to come", privacy: .public)")
+        return search
     }
 
     // MARK: - Playing
@@ -179,7 +142,7 @@ final class SourceResolver {
         Log.playback.notice("Searching \(count) sources for \(media.id) episode \(episode)")
         PlaybackManager.shared.preparationMessage = count == 1 ? "Searching for torrents…" : "Searching \(count) sources…"
         let search = try await search(media: media, episode: episode, zip: zip)
-        guard !search.results.filter({ $0.seeders > 0 }).isEmpty || search.best != nil else {
+        guard search.best != nil else {
             throw SourceError.nothingFound(search.problems)
         }
         let picked = try await TorrentPickerPresenter.shared.pick(media: media, episode: episode, search: search,

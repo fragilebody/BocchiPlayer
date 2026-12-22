@@ -320,7 +320,14 @@ import Testing
         var id: String
         var name: String
         var answer: Result<[TorrentResult], Error>
-        func search(_ request: TorrentSearchRequest) async throws -> [TorrentResult] { try answer.get() }
+        /// Found only once this is over.
+        var later: (wait: Task<Void, Never>, results: [TorrentResult])?
+        func search(_ request: TorrentSearchRequest, found: @escaping ([TorrentResult]) async -> Void) async throws {
+            await found(try answer.get())
+            guard let later else { return }
+            await later.wait.value
+            await found(later.results)
+        }
     }
 
     struct Failure: LocalizedError { var errorDescription: String? { "the site is down" } }
@@ -335,13 +342,69 @@ import Testing
             ])),
             FakeSource(id: "broken", name: "Broken", answer: .failure(Failure())),
         ]
-        let (found, problems) = await SourceResolver.ask(sources, request)
-        #expect(found.count == 3)
-        #expect(problems == ["Broken: the site is down"])
-        let merged = TorrentRanker.dedupe(found)
+        let search = SourceSearch(sources, request) { $0 }
+        await search.untilComplete()
+        #expect(search.isComplete && search.problems == ["Broken: the site is down"])
+        let merged = search.results
         #expect(merged.map(\.hash) == [Self.hashA, Self.hashB])
         #expect(merged.first?.title == "A again" && merged.first?.seeders == 9) // the more accurate copy
         #expect(merged.first?.sourceId == "nyaa") // the source that comes first
+    }
+
+    /// A slow source, or a slow part of one, holds nothing up; what it finds joins the results.
+    @Test func slowAnswersJoinLater() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let wait = Task { for await _ in gate {} }
+        let episode = TorrentResult(title: "03", link: "", hash: Self.hashA, seeders: 5, sourceId: "quick")
+        let batch = TorrentResult(title: "01-12", link: "", hash: Self.hashB, seeders: 50, type: "batch", sourceId: "slow")
+        let sources: [any TorrentSearchSource] = [
+            FakeSource(id: "slow", name: "Slow", answer: .success([]), later: (wait, [batch])),
+            FakeSource(id: "quick", name: "Quick", answer: .success([episode])),
+        ]
+        let search = SourceSearch(sources, try Self.request()) { $0 }
+        await search.untilReady()
+        // "Slow" has said it has no such episode; only its batches are to come.
+        #expect(search.allAnswered && !search.isComplete && search.results.map(\.title) == ["03"])
+        open.finish()
+        await search.untilComplete()
+        #expect(search.isComplete && search.results.map(\.title) == ["01-12", "03"])
+
+        // Nothing changes once a torrent was picked.
+        let (gate2, open2) = AsyncStream.makeStream(of: Void.self)
+        let picked = SourceSearch([FakeSource(id: "slow", name: "Slow", answer: .success([episode]),
+                                              later: (Task { for await _ in gate2 {} }, [batch]))], try Self.request()) { $0 }
+        await picked.untilReady()
+        picked.cancel()
+        open2.finish()
+        await picked.untilComplete()
+        #expect(picked.results.map(\.title) == ["03"])
+    }
+
+    /// Automatic play waits for a source that hasn't answered at all.
+    @Test func aSilentSourceIsNotAnswered() async throws {
+        struct Silent: TorrentSearchSource {
+            var id = "silent", name = "Silent"
+            let wait: Task<Void, Never>
+            func search(_ request: TorrentSearchRequest, found: @escaping ([TorrentResult]) async -> Void) async throws {
+                await wait.value
+                throw Failure()
+            }
+        }
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let episode = TorrentResult(title: "03", link: "", hash: Self.hashA, seeders: 5, sourceId: "quick")
+        let search = SourceSearch([Silent(wait: Task { for await _ in gate {} }),
+                                   FakeSource(id: "quick", name: "Quick", answer: .success([episode]))], try Self.request()) { $0 }
+        await search.untilReady()
+        #expect(!search.allAnswered && search.best?.title == "03")
+        open.finish()
+        await search.untilComplete()
+        #expect(search.allAnswered && search.problems == ["Silent: the site is down"])
+    }
+
+    @Test func aSearchWithoutResultsEnds() async throws {
+        let search = SourceSearch([FakeSource(id: "a", name: "A", answer: .success([]))], try Self.request()) { $0 }
+        await search.untilReady()
+        #expect(search.isComplete && search.best == nil)
     }
 }
 
@@ -394,7 +457,10 @@ extension SeanimeTests {
         let settings = try await runtime.torrentSettings(for: provider)
         #expect(settings.canSmartSearch && settings.supports("batch"))
 
-        let results = try await SeanimeTorrentSource(provider: provider).search(try SeanimeTorrentTests.request())
+        let search = SourceSearch([SeanimeTorrentSource(provider: provider)], try SeanimeTorrentTests.request()) { $0 }
+        await search.untilComplete()
+        // The parts may come in either order.
+        let results = search.results.sorted { !$0.isBatch && $1.isBatch }
         // Episode 3 (its magnet looked up) and the batch; episode 5 is dropped.
         #expect(results.map(\.title) == ["[Fixture] Bocchi - 03 [1080p]", "[Fixture] Bocchi (01-12) [1080p]"])
         let episode = try #require(results.first)
