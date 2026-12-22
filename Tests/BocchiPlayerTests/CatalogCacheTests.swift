@@ -117,6 +117,22 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         #expect(StubAniList.count == 2)
     }
 
+    /// The grid asks once per end reached, also while the first page is still being fetched.
+    @Test @MainActor func moreAskedForWhileLoadingComesAfterwards() async throws {
+        StubAniList.reset { query in
+            let isSecond = query.replacingOccurrences(of: " ", with: "").contains(#""page":2"#)
+            return #"{"data":{"Page":{"pageInfo":{"hasNextPage":\#(!isSecond)},"media":[{"id":\#(isSecond ? 2 : 1),"title":{"romaji":"Bocchi"}}]}}}"#
+        }
+        StubAniList.state.withLock { $0.delay = 0.2 }
+        let model = AnimeSearchModel(catalog: makeCatalog(clock: TestClock()))
+        let run = Task { await model.run(ALSearch(sort: ["SCORE_DESC"])) }
+        while !model.isLoading { await Task.yield() }
+        model.loadMore()
+        await run.value
+        #expect(model.results.map(\.id) == [1, 2])
+        #expect(!model.isLoading)
+    }
+
     @Test func refreshAlwaysAsks() async throws {
         StubAniList.reset { _ in pageAnswer }
         let catalog = makeCatalog(clock: TestClock())

@@ -78,23 +78,32 @@ final class AnimeSearchModel: ObservableObject {
     private var page = 1
     private var hasMore = true
     private var current: ALSearch?
+    /// The end was reached while an answer was still on its way.
+    private var wantsMore = false
+    private let catalog: AnimeCatalog
+
+    init(catalog: AnimeCatalog? = nil) {
+        self.catalog = catalog ?? .shared
+    }
 
     func run(_ search: ALSearch) async {
         current = search
         page = 1
         hasMore = true
         error = nil
-        if let kept = AnimeCatalog.shared.cachedSearch(search, page: 1) { results = kept }
+        if let kept = catalog.cachedSearch(search, page: 1) { results = kept }
         await load(reset: true)
     }
 
     func loadMore() {
-        guard hasMore, !isLoading else { return }
+        guard hasMore else { return }
+        // The grid asks once.
+        guard !isLoading else { return wantsMore = true }
         Task { await load(reset: false) }
     }
 
     func refreshEntry(mediaId: Int) {
-        guard let fresh = AnimeCatalog.shared.inMemory(mediaId),
+        guard let fresh = catalog.inMemory(mediaId),
               let index = results.firstIndex(where: { $0.id == mediaId }),
               results[index] != fresh else { return }
         results[index] = fresh
@@ -102,10 +111,11 @@ final class AnimeSearchModel: ObservableObject {
 
     private func load(reset: Bool) async {
         guard let search = current else { return }
+        wantsMore = false
         isLoading = true
         defer { isLoading = false }
         do {
-            let answer = try await AnimeCatalog.shared.search(search, page: page)
+            let answer = try await catalog.search(search, page: page)
             guard search == current else { return }
             if reset {
                 results = answer.media
@@ -115,6 +125,7 @@ final class AnimeSearchModel: ObservableObject {
             }
             hasMore = answer.hasNextPage
             page += 1
+            if wantsMore, hasMore { await load(reset: false) }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
