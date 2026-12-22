@@ -388,41 +388,50 @@ struct NewEpisodesStrip: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("New Episodes").font(.title3.bold())
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(releases.prefix(20)) { release in
-                        Button { open(release) } label: {
-                            HStack(spacing: 10) {
-                                ReleaseCover(release: release).frame(width: 40, height: 60).clipShape(RoundedRectangle(cornerRadius: 5))
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(release.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                                    Text(release.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    Text(release.date, format: .relative(presentation: .named)).font(.caption2).foregroundStyle(.tertiary)
-                                }
-                                .frame(width: 190, alignment: .leading)
-                            }
-                            .padding(8)
-                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: AppConstants.Layout.cardCornerRadius))
-                        }
-                        .buttonStyle(.plain)
-                        .help(release.magnet != nil || release.episodeId != nil ? "Play" : "Show")
-                        .contextMenu {
-                            if let mediaId = release.mediaId { Button("Show Anime") { show(release, mediaId: mediaId) } }
-                            if let magnet = release.magnet {
-                                Button("Copy Magnet Link") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(magnet, forType: .string)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            CardRow(cards: shown.map(card), metrics: Self.metrics,
+                    onSelect: { id in if let release = shown.first(where: { "\($0.id)" == id }) { open(release) } }, menu: menu)
             // The row runs to the window's edges, its first card in line with the title.
-            .contentMargins(.horizontal, AppConstants.Layout.contentPadding, for: .scrollContent)
             .padding(.horizontal, -AppConstants.Layout.contentPadding)
-            .dragToScroll()
         }
+    }
+
+    private var shown: [ReleaseWatcher.Release] { Array(releases.prefix(20)) }
+
+    private static let metrics = CardRowMetrics(card: CGSize(width: 256, height: 76), picture: CGRect(x: 8, y: 8, width: 40, height: 60), cornerRadius: 5,
+                                                caption: CGRect(x: 58, y: 8, width: 190, height: 60), spacing: 12,
+                                                sideInset: AppConstants.Layout.contentPadding, verticalInset: 0, grows: false)
+
+    private func card(_ release: ReleaseWatcher.Release) -> RowCard {
+        let when = release.date.formatted(.relative(presentation: .named)), picture = release.mediaId.flatMap {
+            AnimeArtwork.request(id: $0, kind: "cover", url: release.coverURL)
+        }
+        return RowCard(id: "\(release.id)", picture: picture, symbol: picture == nil ? "dot.radiowaves.up.forward" : "", title: release.title,
+                       caption: CardPart("release \(release.title)\n\(release.detail)\n\(when)") {
+                           VStack(alignment: .leading, spacing: 3) {
+                               Text(release.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                               Text(release.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                               Text(when).font(.caption2).foregroundStyle(.tertiary)
+                           }
+                           .frame(maxHeight: .infinity)
+                       },
+                       backdrop: CardPart("release") {
+                           RoundedRectangle(cornerRadius: AppConstants.Layout.cardCornerRadius).fill(.quaternary.opacity(0.4))
+                       },
+                       tips: [CardTip(release.magnet != nil || release.episodeId != nil ? "Play" : "Show", in: CGRect(x: 0, y: 0, width: 256, height: 76))],
+                       label: "\(release.title), \(release.detail), \(when)")
+    }
+
+    private func menu(_ id: String) -> NSMenu? {
+        guard let release = shown.first(where: { "\($0.id)" == id }) else { return nil }
+        let menu = NSMenu()
+        if let mediaId = release.mediaId { menu.addItem(ClosureMenuItem("Show Anime") { show(release, mediaId: mediaId) }) }
+        if let magnet = release.magnet {
+            menu.addItem(ClosureMenuItem("Copy Magnet Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(magnet, forType: .string)
+            })
+        }
+        return menu.items.isEmpty ? nil : menu
     }
 
     private func open(_ release: ReleaseWatcher.Release) {
@@ -434,20 +443,5 @@ struct NewEpisodesStrip: View {
     private func show(_ release: ReleaseWatcher.Release, mediaId: Int) {
         if let episode = release.episode { BocchiNavigation.shared.show(mediaId: mediaId, episode: episode) }
         else { BocchiNavigation.shared.show(mediaId: mediaId) }
-    }
-}
-
-private struct ReleaseCover: View {
-    let release: ReleaseWatcher.Release
-
-    var body: some View {
-        let placeholder = Rectangle().fill(.secondary.opacity(0.15))
-        if let mediaId = release.mediaId, let request = AnimeArtwork.request(id: mediaId, kind: "cover", url: release.coverURL) {
-            CachedImage(request) { phase in
-                if let image = phase.image { image.resizable().aspectRatio(2 / 3, contentMode: .fill) } else { placeholder }
-            }
-        } else {
-            placeholder.overlay(Image(systemName: "dot.radiowaves.up.forward").foregroundStyle(.secondary))
-        }
     }
 }

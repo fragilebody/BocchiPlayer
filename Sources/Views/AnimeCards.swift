@@ -24,7 +24,7 @@ struct AnimePosterCard: View {
 
     var body: some View {
         let title = media.title.display(titleLanguage)
-        let caption = AnimeCardCaption(title: title, subtitle: subtitle, score: userScore, format: scoreFormat, width: width)
+        let caption = AnimeCardCaption(title: title, subtitle: Self.subtitle(media), score: userScore, format: scoreFormat, width: width)
         Button { BocchiNavigation.shared.show(media) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 AnimeCover(media: media)
@@ -39,13 +39,7 @@ struct AnimePosterCard: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if let airing = nextAiringLabel {
-                            Text(airing)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(.black.opacity(0.65), in: Capsule())
-                                .padding(6)
+                            AiringBadge(label: airing)
                         }
                     }
                     .hoverPop(isHovered)
@@ -66,12 +60,14 @@ struct AnimePosterCard: View {
         .accessibilityLabel(caption.spokenLabel(status: media.mediaListEntry?.status, airing: nextAiringLabel))
     }
 
-    private var userScore: Double? {
+    private var userScore: Double? { Self.userScore(media, isGuest: isGuest) }
+
+    static func userScore(_ media: ALMedia, isGuest: Bool) -> Double? {
         guard !isGuest, let score = media.mediaListEntry?.score, score > 0 else { return nil }
         return score
     }
 
-    private var subtitle: String {
+    static func subtitle(_ media: ALMedia) -> String {
         var parts: [String] = []
         if let format = AniListMapper.formatLabel(media.format) { parts.append(format) }
         if let entry = media.mediaListEntry, let progress = entry.progress, progress > 0, !media.isMovie {
@@ -103,6 +99,69 @@ struct AnimePosterCard: View {
     }
 }
 
+/// Anime posters in a sideways row: `AnimePosterCard`s drawn into a `CardRow`.
+struct AnimePosterRow: View {
+    let media: [ALMedia]
+    @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.scoreFormat) private var scoreFormat
+
+    private static let metrics: CardRowMetrics = {
+        let size = AppConstants.Layout.posterSize
+        return CardRowMetrics(card: CGSize(width: size.width, height: size.height + 8 + AnimeCardCaption.height),
+                              picture: CGRect(origin: .zero, size: size),
+                              caption: CGRect(x: 0, y: size.height + 8, width: size.width, height: AnimeCardCaption.height),
+                              sideInset: AppConstants.Layout.contentPadding)
+    }()
+
+    var body: some View {
+        CardRow(cards: media.map(card), metrics: Self.metrics,
+                onSelect: { id in if let media = media(id) { BocchiNavigation.shared.show(media) } },
+                menu: { id in media(id).map { NSHostingMenu(rootView: AnimeContextMenu(media: $0).environment(\.isBrowsingAsGuest, isGuest)) } },
+                onHover: { id, isOver in if let id = Int(id) { PagePreloader.shared.pointer(isOver: isOver, .media(id)) } })
+    }
+
+    private func media(_ id: String) -> ALMedia? { media.first { String($0.id) == id } }
+
+    private func card(_ media: ALMedia) -> RowCard {
+        let size = AppConstants.Layout.posterSize, status = media.mediaListEntry?.status
+        let score = AnimePosterCard.userScore(media, isGuest: isGuest), airing = AnimePosterCard.airingLabel(media.nextAiringEpisode, now: Date())
+        let caption = AnimeCardCaption(title: media.title.display(titleLanguage), subtitle: AnimePosterCard.subtitle(media),
+                                       score: score, format: scoreFormat, width: size.width)
+        var tips: [CardTip] = []
+        if let status { tips.append(CardTip(status.label, in: CGRect(x: size.width - 32, y: 0, width: 32, height: 32))) }
+        if score != nil { tips.append(CardTip("Your rating", in: CGRect(x: size.width - 32, y: size.height + 8 + AnimeCardCaption.height - 14, width: 32, height: 14))) }
+        return RowCard(id: String(media.id), picture: AnimeCover.request(media), symbol: "film", fill: Color(hex: media.coverImage?.color).map { NSColor($0) },
+                       title: caption.title,
+                       caption: CardPart("poster \(caption.title)\n\(caption.subtitle)\n\(score ?? 0) \(scoreFormat)") { caption },
+                       badges: status == nil && airing == nil ? nil : CardPart("poster \(status?.rawValue ?? "") \(airing ?? "")") {
+                           Color.clear
+                               .overlay(alignment: .topTrailing) {
+                                   if let badge = status.flatMap(ListStatusBadge.image) {
+                                       Image(decorative: badge, scale: ListStatusBadge.scale).padding(6)
+                                   }
+                               }
+                               .overlay(alignment: .bottomLeading) { if let airing { AiringBadge(label: airing) } }
+                       },
+                       tips: tips, label: caption.spokenLabel(status: status, airing: airing))
+    }
+}
+
+/// When the next episode airs, on a poster.
+private struct AiringBadge: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(.black.opacity(0.65), in: Capsule())
+            .padding(6)
+    }
+}
+
 /// A card's title (two lines kept for every title, so cards side by side are the same height), and
 /// what it is with the user's rating below. Drawn in one piece: laid out as separate texts in stacks,
 /// it cost more than the rest of the card, cover included.
@@ -122,7 +181,7 @@ struct AnimeCardCaption: View {
         return (layout.defaultLineHeight(for: titleFont).rounded(.up), layout.defaultLineHeight(for: detailFont).rounded(.up))
     }()
     private static let detailTop = 2 * lineHeights.title + 3.5
-    private static let height = detailTop + lineHeights.detail + 0.5
+    static let height = detailTop + lineHeights.detail + 0.5
 
     var body: some View {
         Canvas { context, size in
@@ -214,7 +273,7 @@ struct AnimeCover: View {
 
     var body: some View {
         let placeholder = Rectangle().fill(Color(hex: media.coverImage?.color) ?? Color.secondary.opacity(0.15))
-        CachedImage(request) { phase in
+        CachedImage(Self.request(media)) { phase in
             if let image = phase.image {
                 image.resizable().aspectRatio(2 / 3, contentMode: .fill)
             } else {
@@ -223,7 +282,7 @@ struct AnimeCover: View {
         }
     }
 
-    private var request: ArtworkRequest? {
+    static func request(_ media: ALMedia) -> ArtworkRequest? {
         AnimeArtwork.request(id: media.id, kind: "cover", url: media.coverImage?.best)
     }
 }

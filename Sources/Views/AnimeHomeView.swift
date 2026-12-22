@@ -254,32 +254,27 @@ struct AnimeHomeView: View {
         switch section {
         case .continueWatching:
             if !feed.continueWatching.isEmpty {
-                HomeRow(title: section.title) {
-                    ForEach(feed.continueWatching) { item in
-                        MediaResumeCard(item: item) { PlaybackManager.shared.startPlayback(item: item) }
-                            onSelect: { appState.showDetail(for: item) }
-                            onRemove: { appState.clearResumePoint(of: item) }
-                            .preloadsPage(AnimeID(item.id))
-                    }
+                HomeShelf(title: section.title) {
+                    ResumeRow(items: feed.continueWatching, onPlay: { PlaybackManager.shared.startPlayback(item: $0) },
+                              onSelect: { appState.showDetail(for: $0) }, onRemove: { appState.clearResumePoint(of: $0) }, onHover: preload)
                 }
             }
         case .nextUp:
             if !feed.nextUp.isEmpty {
-                HomeRow(title: section.title) {
-                    ForEach(feed.nextUp) { item in
-                        MediaResumeCard(item: item) { PlaybackManager.shared.startPlayback(item: item) }
-                            onSelect: { appState.showDetail(for: item) }
-                            .preloadsPage(AnimeID(item.id))
-                    }
+                HomeShelf(title: section.title) {
+                    ResumeRow(items: feed.nextUp, onPlay: { PlaybackManager.shared.startPlayback(item: $0) },
+                              onSelect: { appState.showDetail(for: $0) }, onHover: preload)
                 }
             }
         default:
             if let media = feed.rows[section], !media.isEmpty {
-                HomeRow(title: section.title, onShowAll: showAll(section)) {
-                    ForEach(media) { AnimePosterCard(media: $0) }
-                }
+                HomeShelf(title: section.title, onShowAll: showAll(section)) { AnimePosterRow(media: media) }
             }
         }
+    }
+
+    private func preload(_ id: String, isOver: Bool) {
+        if let page = AnimeID(id) { PagePreloader.shared.pointer(isOver: isOver, page) }
     }
 
     private func showAll(_ section: HomeSection) -> (() -> Void)? {
@@ -301,6 +296,20 @@ struct AnimeHomeView: View {
         case .popular:
             return { navigation.open(.search) { navigation.searchText = ""; navigation.searchFilters = SearchFilters() } }
         default: return nil
+        }
+    }
+}
+
+/// A titled row of cards.
+private struct HomeShelf<Row: View>: View {
+    let title: String
+    var onShowAll: (() -> Void)?
+    @ViewBuilder let row: Row
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HomeRowHeader(title: title, onShowAll: onShowAll)
+            row
         }
     }
 }

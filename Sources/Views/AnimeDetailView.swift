@@ -61,16 +61,12 @@ struct AnimeDetailView: View {
                             AnimeInfoSection(media: media)
                                 .padding(.horizontal, AppConstants.Layout.detailPadding)
                             if !anime.relations.isEmpty {
-                                DetailRow(title: "Related") {
-                                    ForEach(anime.relations, id: \.node.id) { edge in
-                                        SummaryCard(summary: edge.node, caption: Self.relationLabel(edge.relationType))
-                                    }
-                                }
+                                SummaryRow(title: "Related", entries: anime.relations.map {
+                                    .init(summary: $0.node, caption: Self.relationLabel($0.relationType))
+                                })
                             }
                             if !anime.recommendations.isEmpty {
-                                DetailRow(title: "Recommended") {
-                                    ForEach(anime.recommendations) { SummaryCard(summary: $0, caption: nil) }
-                                }
+                                SummaryRow(title: "Recommended", entries: anime.recommendations.map { .init(summary: $0, caption: nil) })
                             }
                         }
                     }
@@ -606,59 +602,49 @@ struct FlowLayout: Layout {
     }
 }
 
-/// A titled row on the detail page.
-struct DetailRow<Content: View>: View {
+/// A titled row of related or recommended entries.
+private struct SummaryRow: View {
+    struct Entry: Identifiable {
+        let summary: ALMediaSummary
+        let caption: String?
+        var id: Int { summary.id }
+    }
+
     let title: String
-    @ViewBuilder let content: Content
+    let entries: [Entry]
+    @Environment(\.titleLanguage) private var titleLanguage
+
+    private var metrics: CardRowMetrics {
+        let titles = RowText.height(entries.map(name), .caption1, weight: .medium, width: 130, lines: 2)
+        let text = (entries.contains { $0.caption != nil } ? 13 + 6 : 0) + titles + 6 + 13
+        return CardRowMetrics(card: CGSize(width: 130, height: 195 + 6 + text), picture: CGRect(x: 0, y: 0, width: 130, height: 195),
+                              caption: CGRect(x: 0, y: 195 + 6, width: 130, height: text), sideInset: AppConstants.Layout.detailPadding)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title).font(.title2.bold()).padding(.horizontal, AppConstants.Layout.detailPadding)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 16) { content }
-                    .padding(.horizontal, AppConstants.Layout.detailPadding)
-                    .padding(.vertical, 4)
-            }
-            .dragToScroll()
+            CardRow(cards: entries.map(card), metrics: metrics, onSelect: { id in
+                if let id = Int(id) { BocchiNavigation.shared.show(mediaId: id) }
+            })
         }
     }
-}
 
-/// A small card for a related or recommended entry.
-struct SummaryCard: View {
-    let summary: ALMediaSummary
-    let caption: String?
-    @Environment(\.titleLanguage) private var titleLanguage
-    @State private var isHovered = false
+    private func name(_ entry: Entry) -> String { entry.summary.title?.display(titleLanguage) ?? "" }
 
-    var body: some View {
-        Button { BocchiNavigation.shared.show(mediaId: summary.id) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                CachedImage(AnimeArtwork.request(id: summary.id, kind: "cover", url: summary.coverImage?.best)) { phase in
-                    if let image = phase.image {
-                        image.resizable().aspectRatio(2 / 3, contentMode: .fill)
-                    } else {
-                        Rectangle().fill(Color(hex: summary.coverImage?.color) ?? .white.opacity(0.1))
-                    }
-                }
-                .frame(width: 130, height: 195)
-                .clipShape(.rect(cornerRadius: AppConstants.Layout.cardCornerRadius, style: .continuous))
-                .hoverPop(isHovered)
-                if let caption {
-                    Text(caption).font(.caption2.weight(.semibold)).foregroundStyle(.tint)
-                }
-                Text(summary.title?.display(titleLanguage) ?? "")
-                    .font(.caption.weight(.medium))
-                    .lineLimit(2)
-                Text([AniListMapper.formatLabel(summary.format), summary.seasonYear.map(String.init)]
-                        .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 130, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+    private func card(_ entry: Entry) -> RowCard {
+        let summary = entry.summary, name = name(entry), caption = entry.caption
+        let detail = [AniListMapper.formatLabel(summary.format), summary.seasonYear.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+        return RowCard(id: String(summary.id), picture: AnimeArtwork.request(id: summary.id, kind: "cover", url: summary.coverImage?.best),
+                       symbol: "", fill: Color(hex: summary.coverImage?.color).map { NSColor($0) }, title: name,
+                       caption: CardPart("summary \(caption ?? "")\n\(name)\n\(detail)") {
+                           VStack(alignment: .leading, spacing: 6) {
+                               if let caption { Text(caption).font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor) }
+                               Text(name).font(.caption.weight(.medium)).lineLimit(2)
+                               Text(detail).font(.caption2).foregroundStyle(.secondary)
+                           }
+                       },
+                       label: [caption, name, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
