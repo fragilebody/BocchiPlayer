@@ -407,7 +407,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             guard let file else { throw AnimeServerError.noVideoInTorrent }
             // A torrent kept on disk goes on downloading its other files while one plays.
             let kept = await MainActor.run { TorrentLibrary.shared.isKept(handle.infoHash) }
-            return try torrents.playbackSource(for: handle, file: file, downloadOthers: kept)
+            return try torrents.playbackSource(for: handle, file: file, downloadOthers: kept, startSeconds: request.startPositionSeconds)
         }
         guard let parsed = AnimeID(item.id) else { throw AnimeServerError.notFound }
         let media = try await catalog.media(parsed.mediaId)
@@ -415,7 +415,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         if await StreamResolver.wantsStream(mediaId: media.id, episode: episode) {
             return try await StreamResolver.resolve(media: media, episode: episode)
         }
-        return try await SourceResolver.resolve(media: media, episode: episode)
+        return try await SourceResolver.resolve(media: media, episode: episode, startSeconds: request.startPositionSeconds)
     }
 
     func reportStart(_ report: PlaybackReport) async {}

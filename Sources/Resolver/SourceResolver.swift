@@ -114,17 +114,18 @@ final class SourceResolver {
     // MARK: - Playing
 
     /// For `AnimeServer`, which runs off the main actor.
-    static func resolve(media: ALMedia, episode: Int) async throws -> PlaybackSource {
-        try await shared.playbackSource(for: media, episode: episode)
+    static func resolve(media: ALMedia, episode: Int, startSeconds: Double = 0) async throws -> PlaybackSource {
+        try await shared.playbackSource(for: media, episode: episode, startSeconds: startSeconds)
     }
 
-    func playbackSource(for media: ALMedia, episode: Int) async throws -> PlaybackSource {
+    /// - Parameter startSeconds: Where the player will start.
+    func playbackSource(for media: ALMedia, episode: Int, startSeconds: Double = 0) async throws -> PlaybackSource {
         let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode, needingIDs: true,
                                                         waitingAtMost: BocchiConstants.Cache.playbackDataWait)
         let key = "\(media.id):\(episode)"
 
         if let picked = overrides.removeValue(forKey: key) {
-            return try await play(picked, media: media, episode: episode, zip: zip)
+            return try await play(picked, media: media, episode: episode, zip: zip, startSeconds: startSeconds)
         }
 
         // A torrent already chosen for this anime (a batch) that has the episode.
@@ -132,7 +133,8 @@ final class SourceResolver {
             if let handle = torrents.engine.torrent(infoHash: known.hash), handle.hasMetadata,
                let file = mapFile(handle, media: media, episode: episode, zip: zip, numbered: true) {
                 Log.playback.notice("Episode \(episode) from the torrent already chosen: \(known.title, privacy: .public)")
-                let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle))
+                let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
+                                                         startSeconds: startSeconds)
                 BufferingStatus.watch(handle, file: file)
                 return source
             }
@@ -147,18 +149,20 @@ final class SourceResolver {
         }
         let picked = try await TorrentPickerPresenter.shared.pick(media: media, episode: episode, search: search,
                                                                   autoplay: BocchiSettings.sourcePreferences.autoSelect)
-        return try await play(picked, media: media, episode: episode, zip: zip)
+        return try await play(picked, media: media, episode: episode, zip: zip, startSeconds: startSeconds)
     }
 
-    private func play(_ result: TorrentResult, media: ALMedia, episode: Int, zip: AniZipData?) async throws -> PlaybackSource {
+    private func play(_ result: TorrentResult, media: ALMedia, episode: Int, zip: AniZipData?, startSeconds: Double) async throws -> PlaybackSource {
         let magnet = TorrentRanker.magnet(for: result, trackers: TrackerScraper.defaultTrackers)
+        let hash = TorrentRanker.infoHash(fromMagnet: magnet) ?? result.hash
         Log.playback.notice("Opening \(result.title, privacy: .public)")
         PlaybackManager.shared.preparationMessage = "Finding peers…"
+        let began = ContinuousClock.now
         let watcher = Task { @MainActor [torrents] in
             // Peers turn up before the file list does.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
-                if let handle = torrents.engine.torrent(infoHash: TorrentRanker.infoHash(fromMagnet: magnet) ?? result.hash) {
+                if let handle = torrents.engine.torrent(infoHash: hash) {
                     let status = handle.status
                     PlaybackManager.shared.preparationMessage = "Getting the file list · \(status.peers) peer\(status.peers == 1 ? "" : "s")"
                 }
@@ -166,14 +170,16 @@ final class SourceResolver {
         }
         defer { watcher.cancel() }
         let handle = try await torrents.open(.magnet(magnet))
+        let listTime = ContinuousClock.now - began
         Log.playback.notice("Got the file list of \(result.title, privacy: .public): \(handle.files.count) files")
         guard let file = mapFile(handle, media: media, episode: episode, zip: zip) else {
             throw SourceError.episodeNotInTorrent
         }
         remember(ChosenTorrent(hash: handle.infoHash, magnet: magnet, title: result.title, isBatch: result.isBatch), for: media.id)
         TorrentLibrary.shared.note(handle: handle, mediaId: media.id, title: result.title)
-        let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle))
-        BufferingStatus.watch(handle, file: file)
+        let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
+                                                 startSeconds: startSeconds)
+        BufferingStatus.watch(handle, file: file, listTime: listTime)
         return source
     }
 
@@ -212,7 +218,8 @@ final class SourceResolver {
 enum BufferingStatus {
     private static var task: Task<Void, Never>?
 
-    static func watch(_ handle: TorrentHandle, file: TorrentFile) {
+    /// - Parameter listTime: How long the file list took, when it had to be fetched.
+    static func watch(_ handle: TorrentHandle, file: TorrentFile, listTime: Duration? = nil) {
         task?.cancel()
         guard file.progress < 1 else {
             PlaybackManager.shared.preparationMessage = nil
@@ -220,6 +227,7 @@ enum BufferingStatus {
         }
         let item = PlaybackManager.shared.currentItem?.id
         PlaybackManager.shared.preparationMessage = "Buffering…"
+        let began = ContinuousClock.now
         task = Task { @MainActor in
             while !Task.isCancelled {
                 let state = AetherPlayer.shared.playbackState
@@ -229,7 +237,19 @@ enum BufferingStatus {
                 PlaybackManager.shared.preparationMessage = "Buffering · \(status.peers) peer\(status.peers == 1 ? "" : "s") · \(speed)/s"
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            if PlaybackManager.shared.currentItem?.id == item { PlaybackManager.shared.preparationMessage = nil }
+            guard PlaybackManager.shared.currentItem?.id == item else { return }
+            PlaybackManager.shared.preparationMessage = nil
+            guard AetherPlayer.shared.playbackState == .playing else { return }
+            let status = handle.status
+            let wasted = status.totalDownloaded > 0 ? Double(status.totalWasted) / Double(status.totalDownloaded) : 0
+            Log.playback.notice("""
+                Stream started \(seconds(ContinuousClock.now - began), privacy: .public) after the file list\(listTime.map { " (which took \(seconds($0)))" } ?? "", privacy: .public): \
+                \(status.peers) peers, \(status.totalDownloaded / 1_000_000) MB so far, \(wasted.formatted(.percent.precision(.fractionLength(0))), privacy: .public) of it for nothing
+                """)
         }
+    }
+
+    private static func seconds(_ time: Duration) -> String {
+        time.formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 1)))
     }
 }

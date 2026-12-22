@@ -64,6 +64,8 @@ final class TorrentIOReader: IOReader, @unchecked Sendable {
     func makeIndependentReader() -> IOReader? {
         guard let other = try? stream.torrent.openStream(fileIndex: stream.fileIndex) else { return nil }
         other.readaheadBytes = 4 * 1024 * 1024
+        // The torrent goes on fetching what plays.
+        other.isBackground = true
         return TorrentIOReader(stream: other)
     }
 
