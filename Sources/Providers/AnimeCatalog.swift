@@ -72,6 +72,24 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         var fetched: Date
         /// When its list state was fetched or changed; later than `fetched` when that came in a list.
         var listFetched: Date
+        /// When the next episode comes out, as the page itself said: then it is asked again. `media` can
+        /// have a list's newer one.
+        var airsAt: Int?
+
+        init(_ media: ALMedia, full: Bool, fetched: Date) {
+            self.media = media
+            self.full = full
+            self.fetched = fetched
+            listFetched = fetched
+            airsAt = media.nextAiringEpisode?.airingAt
+        }
+
+        /// Takes what a list answer, which has fewer fields, knows better.
+        mutating func update(from listed: ALMedia) {
+            media.nextAiringEpisode = listed.nextAiringEpisode
+            media.episodes = listed.episodes ?? media.episodes
+            media.status = listed.status ?? media.status
+        }
     }
 
     init(client: AniListClient = .shared, aniZip: AniZipClient = .shared, folder: URL? = AnimeCatalog.defaultFolder,
@@ -130,19 +148,19 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     // MARK: - Entries
 
-    /// What is known about `id` without asking AniList.
+    /// What is known about `id` without asking AniList: its page, else the shorter copy of a list or search.
     func cached(_ id: Int) -> ALMedia? {
-        known.withLock({ $0[id]?.media }) ?? keptPage(id)?.media
+        (knownPage(id) ?? keptPage(id))?.media ?? inMemory(id)
     }
 
-    /// What is in memory about `id`, for a page being opened: `cached` may read a file.
+    /// What is in memory about `id`, for a card or a page being opened: `cached` may read a file.
     func inMemory(_ id: Int) -> ALMedia? { known.withLock { $0[id]?.media } }
 
     /// The full entry (relations, schedule, recommendations). Kept for `maxAge`, and no longer once
     /// its next episode has aired.
     @concurrent func media(_ id: Int, maxAge: TimeInterval = BocchiConstants.Cache.media, policy: CachePolicy = .fresh) async throws -> ALMedia {
         if policy == .fresh, let page = knownPage(id) ?? keptPage(id),
-           isFresh(page.media, fetched: page.fetched, maxAge: maxAge), !isGoneFromLists(page) {
+           isFresh(page, maxAge: maxAge), !isGoneFromLists(page) {
             return page.media
         }
         let key = mediaKey(id)
@@ -187,11 +205,11 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         viewer.flatMap { kept("lists-\($0.id)", as: [String: [ALMedia]].self) }
     }
 
-    private func isFresh(_ media: ALMedia, fetched: Date, maxAge: TimeInterval) -> Bool {
+    private func isFresh(_ page: Known, maxAge: TimeInterval) -> Bool {
         let current = now()
-        guard current.timeIntervalSince(fetched) < maxAge else { return false }
+        guard current.timeIntervalSince(page.fetched) < maxAge else { return false }
         // The episode it was waiting for is out: its episodes and schedule have moved on.
-        if let airingAt = media.nextAiringEpisode?.airingAt, TimeInterval(airingAt) < current.timeIntervalSince1970 { return false }
+        if let airsAt = page.airsAt, TimeInterval(airsAt) < current.timeIntervalSince1970 { return false }
         return true
     }
 
@@ -555,16 +573,16 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         known.withLock { known in
             for m in media {
                 guard let existing = known[m.id] else {
-                    known[m.id] = Known(media: m, full: full, fetched: fetched, listFetched: fetched)
+                    known[m.id] = Known(m, full: full, fetched: fetched)
                     continue
                 }
-                var entry = Known(media: m, full: full, fetched: fetched, listFetched: fetched)
+                var entry = Known(m, full: full, fetched: fetched)
                 if existing.full, !full {
-                    // A list answer has fewer fields: keep the page's, take the fresher ones.
                     entry = existing
-                    entry.media.nextAiringEpisode = m.nextAiringEpisode
-                    entry.media.episodes = m.episodes ?? existing.media.episodes
-                    entry.media.status = m.status ?? existing.media.status
+                    entry.update(from: m)
+                } else if full, !existing.full, existing.fetched > fetched {
+                    // A kept page, read after a newer list.
+                    entry.update(from: existing.media)
                 }
                 let newest = fetched >= existing.listFetched ? m : existing.media
                 entry.media.mediaListEntry = newest.mediaListEntry

@@ -154,7 +154,7 @@ final class AnimeHomeFeed: ObservableObject {
             var updated = items
             var changed = false
             for index in updated.indices {
-                if let fresh = catalog.cached(updated[index].id), fresh != updated[index] {
+                if let fresh = catalog.inMemory(updated[index].id), fresh != updated[index] {
                     updated[index] = fresh
                     changed = true
                 }

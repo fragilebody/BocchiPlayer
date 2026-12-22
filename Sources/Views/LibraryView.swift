@@ -285,7 +285,7 @@ private struct LibraryListGroup: View {
                 .padding(.bottom, 10)
                 ForEach(shown) { file in
                     Divider()
-                    LibraryEpisodeLine(file: file, episode: file.episode.flatMap { details.episodes[$0] }, media: anime.shownMedia)
+                    LibraryEpisodeLine(file: file, episode: LibraryEpisode(file, in: details, of: anime.shownMedia), media: anime.shownMedia)
                 }
                 if shown.count < anime.files.count {
                     Divider()
@@ -306,17 +306,17 @@ private struct LibraryListGroup: View {
 /// An episode on a line, with its picture and a line about it. The picture or a double-click plays it.
 private struct LibraryEpisodeLine: View {
     let file: LibraryFile
-    let episode: MediaItem?
+    let episode: LibraryEpisode
     let media: ALMedia
     @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 14) {
             LibraryStill(file: file, episode: episode, size: CGSize(width: 80, height: 45), isHovered: isHovered, play: play)
-                .accessibilityLabel("Play \(file.title(episode, media: media))")
+                .accessibilityLabel("Play \(episode.title)")
             VStack(alignment: .leading, spacing: 2) {
-                Text(file.title(episode, media: media)).lineLimit(1).truncationMode(file.episode == nil ? .middle : .tail)
-                if let overview = episode?.overview {
+                Text(episode.title).lineLimit(1).truncationMode(file.episode == nil ? .middle : .tail)
+                if let overview = episode.overview {
                     Text(overview).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

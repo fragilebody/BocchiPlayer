@@ -18,6 +18,7 @@ final class StubAniZip: URLProtocol {
     nonisolated(unsafe) static let delay = OSAllocatedUnfairLock(initialState: 0.0)
 
     static func body(for query: String) -> String {
+        if query.contains("_id=20020") { return "<html>Service temporarily unavailable</html>" }
         if query.hasPrefix("anidb_id=19859") {
             return #"{"episodes":{"7":{"episodeNumber":7,"anidbEid":317722}},"mappings":{"anidb_id":19859,"type":"TV"}}"#
         }

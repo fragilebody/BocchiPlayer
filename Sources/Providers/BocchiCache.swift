@@ -25,7 +25,6 @@ nonisolated enum BocchiCache {
         AnimeCatalog.shared.clearCache()
         AniZipClient.shared.clearCache()
         TMDBClient.shared.clearCache()
-        TMDBMetadata.forget()
         HomeBannerPictures.forget()
         do {
             try await OfflineStore.shared?.clearCache()

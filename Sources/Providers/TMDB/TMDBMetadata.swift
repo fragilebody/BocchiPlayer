@@ -49,18 +49,14 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
 }
 
 nonisolated enum TMDBMetadata {
-    /// The last answer with episodes for each entry, also "nothing": finding it again takes looking
-    /// through the anime id list, and a page being opened can't wait.
-    private static let found = OSAllocatedUnfairLock(initialState: [Int: TMDBDetails?]())
+    /// The last answer for an entry, from memory, also "nothing"; nil when it hasn't been asked for.
+    /// Finding it again takes looking through the anime id list, and a page being opened can't wait.
+    static func inMemory(_ mediaId: Int, client: TMDBClient = .shared) -> TMDBDetails?? { client.found.withLock { $0[mediaId] } }
 
-    /// The last answer for an entry, from memory; nil when it hasn't been asked for.
-    static func inMemory(_ mediaId: Int) -> TMDBDetails?? { found.withLock { $0[mediaId] } }
-
-    static func forget() { found.withLock { $0.removeAll() } }
-
-    typealias Placement = @Sendable (Int) async -> TMDBPlacement?
+    /// Throws when that can't be known now.
+    typealias Placement = @Sendable (Int) async throws -> TMDBPlacement?
     /// By the anime id list.
-    static let placed: Placement = { await AnimeIDMap.shared.tmdbPlacement(aniList: $0) }
+    static let placed: Placement = { try await AnimeIDMap.shared.tmdbPlacement(aniList: $0) }
 
     /// `media`'s TMDB data, or nil when TMDB is off or has nothing for it.
     /// - Parameters:
@@ -78,9 +74,9 @@ nonisolated enum TMDBMetadata {
                         changed: @escaping @Sendable (Int) -> Void = { NotificationCenter.postAnimeDataChanged($0) }) async -> TMDBDetails? {
         guard client.isEnabled else { return nil }
         let look = { @Sendable (use: TMDBClient.Use) -> TMDBDetails? in
-            let details = await look(up: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client, placement: placement,
-                                     use: use, needing: episode)
-            if includesEpisodes, client === TMDBClient.shared { found.withLock { $0[media.id] = .some(details) } }
+            let (details, isAnswer) = await look(up: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client,
+                                                 placement: placement, use: use, needing: episode)
+            if includesEpisodes, isAnswer { client.found.withLock { $0[media.id] = .some(details) } }
             return details
         }
         return await look(TMDBClient.Use(policy: policy, prefersKept: true) {
@@ -91,27 +87,30 @@ nonisolated enum TMDBMetadata {
         })
     }
 
+    /// - Returns: `isAnswer` is false when something couldn't be asked, so what is missing may be there.
     private static func look(up media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool, client: TMDBClient,
-                             placement: Placement, use: TMDBClient.Use, needing episode: Int?) async -> TMDBDetails? {
-        let placement = await placement(media.id)
+                             placement: Placement, use: TMDBClient.Use, needing episode: Int?) async -> (details: TMDBDetails?, isAnswer: Bool) {
+        var placed: TMDBPlacement?
+        var isListKnown = true
+        do { placed = try await placement(media.id) } catch { isListKnown = false }
         var details = TMDBDetails()
         if media.isMovie {
-            let fromList = placement?.movieID
+            let fromList = placed?.movieID
             let fromAniZip = mappings?.type?.uppercased() == "MOVIE" ? mappings?.themoviedb_id.flatMap { Int($0.value) } : nil
-            guard let id = fromList ?? fromAniZip else { return nil }
+            guard let id = fromList ?? fromAniZip else { return (nil, isListKnown && mappings != nil) }
             details.movie = await client.movie(id, use)
         } else {
-            guard let placement, let tvID = placement.tvID else { return nil }
-            details.seasonNumber = placement.season
-            details.episodeOffset = placement.episodeOffset
+            guard let placed, let tvID = placed.tvID else { return (nil, isListKnown) }
+            details.seasonNumber = placed.season
+            details.episodeOffset = placed.episodeOffset
             async let show = client.show(tvID, use)
-            if includesEpisodes, let number = placement.season {
+            if includesEpisodes, let number = placed.season {
                 details.season = await client.season(number, of: tvID, use,
-                                                     needing: episode.map { $0 + placement.episodeOffset })
+                                                     needing: episode.map { $0 + placed.episodeOffset })
             }
             details.show = await show
         }
-        return details.isEmpty ? nil : details
+        return (details.isEmpty ? nil : details, details.show != nil || details.movie != nil)
     }
 
     /// `details(for:)`, waiting no longer than `limit`: what is kept comes at once. A fetch that takes
@@ -130,7 +129,7 @@ nonisolated enum TMDBMetadata {
         // The limit is for the id list, which may be what takes so long.
         let shown = await withTimeLimit(.milliseconds(100)) {
             await look(up: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client, placement: placement,
-                       use: TMDBClient.Use(keptOnly: true), needing: nil)
+                       use: TMDBClient.Use(keptOnly: true), needing: nil).details
         } ?? nil
         Task.detached(priority: .utility) {
             if let late = await work.value, late != shown { changed(media.id) }

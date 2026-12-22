@@ -69,6 +69,62 @@ extension CatalogCacheTests {
     }
 }
 
+private func airing(_ episode: Int, at date: Date) -> String {
+    #"{"episode":\#(episode),"airingAt":\#(Int(date.timeIntervalSince1970))}"#
+}
+
+/// What a card has and what only the page has: the studio, the relations and the schedule.
+extension CatalogCacheTests {
+    private static func card(next: String = "null") -> String {
+        #"{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[{"id":7,"title":{"romaji":"Kessoku"},"nextAiringEpisode":\#(next)}]}}}"#
+    }
+
+    private static func page(next: String = "null") -> String {
+        #"{"data":{"Media":{"id":7,"title":{"romaji":"Kessoku"},"studios":{"nodes":[{"name":"CloverWorks"}]},"nextAiringEpisode":\#(next),"relations":{"edges":[{"relationType":"SEQUEL","node":{"id":8,"type":"ANIME"}}]}}}}"#
+    }
+
+    private static func isPage(_ query: String) -> Bool { !query.contains("Page(") }
+
+    /// Opened from a card, the page starts with the card's few fields. The full answer has the same id and
+    /// list entry, and was taken for the same: no Related, no Recommended, no studio.
+    @MainActor @Test func aPageOpenedFromACardGetsTheRest() async throws {
+        StubAniList.reset { Self.isPage($0) ? Self.page() : Self.card() }
+        let catalog = makeCatalog(clock: TestClock())
+        _ = try await catalog.search(ALSearch(sort: ["TRENDING_DESC"]))
+        let model = AnimePageModel(mediaId: 7, catalog: catalog)
+        #expect(model.media != nil && model.relations.isEmpty)
+        await model.load()
+        #expect(model.relations.map(\.node.id) == [8])
+        #expect(model.media?.studios?.nodes?.first?.name == "CloverWorks")
+    }
+
+    /// After a launch the lists are read first. What is only on the page is still known, with the lists'
+    /// newer next episode; and the page is asked again, as the episode it waited for is out.
+    @Test func theKeptPageGoesBeforeTheShortCopyOfAList() async throws {
+        let clock = TestClock(), start = clock.now
+        StubAniList.reset { Self.isPage($0) ? Self.page(next: airing(5, at: start + 3600)) : Self.card(next: airing(6, at: start + 7 * 86_400)) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("catalog-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let search = ALSearch(sort: ["TRENDING_DESC"])
+        let before = makeCatalog(clock: clock, folder: folder)
+        _ = try await before.media(7)
+        clock.advance(2 * 3600)
+        _ = try await before.search(search)
+        for _ in 0..<100 where ((try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.count ?? 0) < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let relaunched = makeCatalog(clock: clock, folder: folder)
+        #expect(relaunched.cachedSearch(search)?.count == 1)
+        let known = relaunched.cached(7)
+        #expect(known?.studios?.nodes?.first?.name == "CloverWorks")
+        #expect(known?.nextAiringEpisode?.episode == 6)
+        #expect(StubAniList.count == 2)
+        _ = try await relaunched.media(7)
+        #expect(StubAniList.count == 3)
+    }
+}
+
 extension AniZipFallbackTests {
     private struct Clock: Sendable {
         private let value = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
@@ -152,6 +208,29 @@ extension AniZipFallbackTests {
         #expect(told.withLock { $0.count } == 1)
     }
 
+    /// A new show linked to AniDB since it was kept. Some torrent sources search by AniDB's ids only, so
+    /// Play waits for them; a page doesn't.
+    @Test func anOldCopyWithoutAniDBsIDsIsNotEnoughToFindATorrent() async {
+        let clock = Clock(), linked = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubAniZip.self]
+        let zip = AniZipClient(session: URLSession(configuration: config), folder: nil, aniDBID: { _ in linked.withLock { $0 } },
+                               now: { clock.now }, changed: { _ in })
+        #expect(await zip.data(anilistId: 206814, malId: 63367)?.mappings != nil)
+        clock.advance(BocchiConstants.Cache.aniZipUnlinked * 2)
+        linked.withLock { $0 = 19859 }
+        #expect(await zip.data(anilistId: 206814, malId: 63367, needingIDs: true, waitingAtMost: .seconds(5))?.mappings?.anidb_id != nil)
+    }
+
+    /// An error page sent as an answer says nothing about the anime.
+    @Test func anUnreadableAnswerIsNotNothing() async {
+        let zip = client(aniDB: nil)
+        await #expect(throws: AniZipClient.Unavailable.self) { try await zip.answer(anilistId: 20020, malId: nil) }
+        _ = await zip.data(anilistId: 20020, malId: nil)
+        #expect(asked == 2)
+        #expect(zip.inMemory(anilistId: 20020) == nil)
+    }
+
     @Test func callersAtOnceShareOneAnswer() async throws {
         StubAniZip.delay.withLock { $0 = 0.2 }
         defer { StubAniZip.delay.withLock { $0 = 0 } }
@@ -166,14 +245,14 @@ extension AniZipFallbackTests {
 
 /// TMDB, answering from the test.
 private final class StubTMDB: URLProtocol {
-    struct State { var count = 0; var name = "One"; var seasonHangs = false }
+    struct State { var count = 0; var name = "One"; var seasonHangs = false; var fails = false }
     nonisolated(unsafe) static let state = OSAllocatedUnfairLock(initialState: State())
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let (name, seasonHangs) = Self.state.withLock { $0.count += 1; return ($0.name, $0.seasonHangs) }
+        let (name, seasonHangs, fails) = Self.state.withLock { $0.count += 1; return ($0.name, $0.seasonHangs, $0.fails) }
         if seasonHangs, request.url?.path().contains("/season/") == true {
             nonisolated(unsafe) let this = self
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
@@ -181,7 +260,7 @@ private final class StubTMDB: URLProtocol {
             }
             return
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: request.url!, statusCode: fails ? 503 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(#"{"id":1,"name":"\#(name)"}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -236,6 +315,31 @@ private final class StubTMDB: URLProtocol {
         #expect(asked == 3)
     }
 
+    /// A page being opened takes "nothing" for an answer and shows AniList's banner for good.
+    @Test func onlyWhatTMDBReallyLacksIsRememberedAsNothing() async {
+        let tmdb = client(TestClock()), media = makeMedia()
+        let place = TMDBPlacement(tvID: 1, season: nil, episodeOffset: 0, movieID: nil)
+        func look(_ media: ALMedia, _ placement: @escaping TMDBMetadata.Placement) async -> TMDBDetails? {
+            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, changed: { _ in })
+        }
+        StubTMDB.state.withLock { $0.fails = true }
+        #expect(await look(media) { _ in place } == nil)
+        #expect(TMDBMetadata.inMemory(media.id, client: tmdb) == nil)
+        // The id list isn't there yet.
+        #expect(await look(media) { _ in throw URLError(.timedOut) } == nil)
+        #expect(TMDBMetadata.inMemory(media.id, client: tmdb) == nil)
+        // A film may be found through ani.zip's ids, which weren't known.
+        let film = makeMedia(id: 2, format: "MOVIE")
+        #expect(await look(film) { _ in nil } == nil)
+        #expect(TMDBMetadata.inMemory(film.id, client: tmdb) == nil)
+
+        #expect(await look(media) { _ in nil } == nil)
+        #expect(TMDBMetadata.inMemory(media.id, client: tmdb) == .some(nil))
+        StubTMDB.state.withLock { $0.fails = false }
+        #expect(await look(media) { _ in place }?.show?.name == "One")
+        #expect(TMDBMetadata.inMemory(media.id, client: tmdb)??.show?.name == "One")
+    }
+
     /// TMDB answers for the series but hangs for the season. The page goes on without it and hears once of
     /// what did come; as it asks again then, a second notice would have it ask forever.
     @Test func aSeasonThatNeverComesDoesNotReloadThePageForever() async throws {
@@ -278,6 +382,27 @@ private final class StubTMDB: URLProtocol {
         var bare = episode(4, still: nil)
         bare.artwork = [.poster: "https://a.test/cover.jpg"]
         #expect(server.artworkSource(for: bare, kind: .thumb) == ArtworkSource(ownerId: "al:7", kind: .poster, tag: "https://a.test/cover.jpg"))
+    }
+
+    /// The Library starts with an old copy and reads it again when a newer one is in. The episode's id is the
+    /// same then, and a line is only drawn again for what isn't.
+    @MainActor @Test func aLibraryLineTakesInALaterTitle() {
+        let file = LibraryFile(path: "/l/7.mkv", size: 1, added: .distantPast, mediaId: 7, episode: 7, isDownload: true,
+                               isConnected: true, isDownloading: false)
+        func line(_ title: String, resume: Double = 0) -> LibraryEpisode {
+            var item = episode(7, still: nil)
+            item.title = title
+            item.durationSeconds = 1440
+            item.resumePositionSeconds = resume
+            return LibraryEpisode(file, in: LibraryDetails(episodes: [7: item]), of: makeMedia(id: 7))
+        }
+        #expect(line("Episode 7").title == "Episode 7")
+        #expect(line("The Reef").title == "7. The Reef")
+        #expect(line("Episode 7") != line("The Reef"))
+        #expect(line("The Reef", resume: 720).timeLeft == "12m left" && line("The Reef", resume: 720).progress == 0.5)
+        #expect(line("The Reef", resume: 720) != line("The Reef"))
+        // Nothing is known about it yet.
+        #expect(LibraryEpisode(file, in: LibraryDetails(), of: makeMedia(id: 7)).title == "Episode 7")
     }
 
     /// The answer said "in 5 hours" four hours ago.

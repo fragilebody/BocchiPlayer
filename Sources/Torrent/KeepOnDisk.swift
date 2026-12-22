@@ -18,7 +18,7 @@ enum KeepOnDisk {
         Task {
             defer { presenter.isSearching = false }
             do {
-                let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal,
+                let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needingIDs: true,
                                                                 waitingAtMost: BocchiConstants.Cache.playbackDataWait)
                 var search = try await SourceResolver.shared.search(media: media, episode: 1, zip: zip)
                 if !media.isMovie { search.best = TorrentRanker.sorted(search.results, by: .batch).first { $0.isBatch } ?? search.best }

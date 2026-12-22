@@ -167,9 +167,12 @@ final class AnimePageModel: ObservableObject {
     @Published private(set) var relations: [ALRelationEdge] = []
     @Published private(set) var recommendations: [ALMediaSummary] = []
 
-    init(mediaId: Int?) {
+    private let catalog: AnimeCatalog
+
+    init(mediaId: Int?, catalog: AnimeCatalog = .shared) {
         self.mediaId = mediaId
-        media = mediaId.flatMap { AnimeCatalog.shared.inMemory($0) }
+        self.catalog = catalog
+        media = mediaId.flatMap { catalog.inMemory($0) }
         derive()
     }
 
@@ -184,14 +187,14 @@ final class AnimePageModel: ObservableObject {
 
     func load(policy: CachePolicy = .fresh) async {
         guard let mediaId else { return }
-        guard let fresh = try? await AnimeCatalog.shared.media(mediaId, policy: policy) else { return }
+        guard let fresh = try? await catalog.media(mediaId, policy: policy) else { return }
         await AppState.shared.pageSlide.untilStill()
         if !Task.isCancelled, fresh != media { media = fresh }
     }
 
     func refreshFromCatalog() {
         guard let mediaId else { return }
-        media = AnimeCatalog.shared.cached(mediaId) ?? media
+        media = catalog.cached(mediaId) ?? media
     }
 
     private static func relationOrder(_ type: String?) -> Int {

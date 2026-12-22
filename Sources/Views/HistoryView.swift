@@ -160,7 +160,7 @@ final class HistoryModel {
     func load() async {
         var known: [Int: ALMedia] = Dictionary(rows.map { ($0.media.id, $0.media) }, uniquingKeysWith: { a, _ in a })
         let ids = Set(history.viewings.compactMap { AnimeID($0.id)?.mediaId })
-        for id in ids { known[id] = catalog.cached(id) ?? known[id] }
+        for id in ids { known[id] = catalog.inMemory(id) ?? catalog.cached(id) ?? known[id] }
         show(known)
         let missing = ids.filter { known[$0] == nil }.sorted()
         error = nil

@@ -27,7 +27,7 @@ struct LibraryFilesView: View {
                         .padding(.bottom, 28)
                     ForEach(anime.files) { file in
                         Divider()
-                        LibraryFileRow(file: file, episode: file.episode.flatMap { details.episodes[$0] }, media: anime.shownMedia)
+                        LibraryFileRow(file: file, episode: LibraryEpisode(file, in: details, of: anime.shownMedia), media: anime.shownMedia)
                     }
                     Divider()
                 }
@@ -114,20 +114,42 @@ private struct LibraryFilesActions: View {
     }
 }
 
+/// What a line shows of its episode. Values rather than the item: two copies of a `MediaItem` are equal when
+/// their ids are, so a line stayed as it was when the title or picture came in later.
+struct LibraryEpisode: Equatable {
+    var title: String
+    var overview: String?
+    var picture: ArtworkRequest?
+    var timeLeft: String?
+    /// How far it was watched, 0 to 1, while it was left in the middle.
+    var progress: Double?
+    var isPlayed = false
+
+    init(_ file: LibraryFile, in details: LibraryDetails, of media: ALMedia) {
+        let item = file.episode.flatMap { details.episodes[$0] }
+        title = file.title(item, media: media)
+        overview = item?.overview
+        picture = item.flatMap { Artwork.request($0, .thumb, width: AppConstants.Images.episodeThumbWidth) }
+        timeLeft = item?.timeLeft
+        progress = timeLeft == nil ? nil : item.map { $0.resumePositionSeconds / $0.durationSeconds }
+        isPlayed = item?.isPlayed == true
+    }
+}
+
 /// An episode's picture and what it is about, with the file it is.
 private struct LibraryFileRow: View {
     let file: LibraryFile
-    let episode: MediaItem?
+    let episode: LibraryEpisode
     let media: ALMedia
     @State private var isHovered = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 18) {
             LibraryStill(file: file, episode: episode, size: CGSize(width: 160, height: 90), isHovered: isHovered, play: play)
-                .accessibilityLabel("Play \(file.title(episode, media: media))")
+                .accessibilityLabel("Play \(episode.title)")
             VStack(alignment: .leading, spacing: 4) {
-                Text(file.title(episode, media: media)).font(.headline).lineLimit(1)
-                if let overview = episode?.overview {
+                Text(episode.title).font(.headline).lineLimit(1)
+                if let overview = episode.overview {
                     Text(overview).foregroundStyle(.secondary).lineLimit(3)
                 }
             }
@@ -150,14 +172,14 @@ private struct LibraryFileRow: View {
 /// An episode's picture, which plays it, with how far it was watched.
 struct LibraryStill: View {
     let file: LibraryFile
-    let episode: MediaItem?
+    let episode: LibraryEpisode
     let size: CGSize
     let isHovered: Bool
     let play: () -> Void
 
     var body: some View {
         Button(action: play) {
-            CachedImage(episode.flatMap { Artwork.request($0, .thumb, width: AppConstants.Images.episodeThumbWidth) }) { phase in
+            CachedImage(episode.picture) { phase in
                 if let image = phase.image {
                     image.resizable().scaledToFill()
                 } else {
@@ -173,8 +195,8 @@ struct LibraryStill: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if let episode, episode.timeLeft != nil {
-                    Color.accentColor.frame(width: size.width * episode.resumePositionSeconds / episode.durationSeconds, height: 3)
+                if let progress = episode.progress {
+                    Color.accentColor.frame(width: size.width * progress, height: 3)
                 }
             }
             .clipShape(.rect(cornerRadius: AppConstants.Layout.smallCornerRadius, style: .continuous))
@@ -187,7 +209,7 @@ struct LibraryStill: View {
 /// At the end of a line: a check when it was watched or how much is left, the quality and the size.
 struct LibraryFileFacts: View {
     let file: LibraryFile
-    let episode: MediaItem?
+    let episode: LibraryEpisode?
 
     var body: some View {
         HStack(spacing: 14) {

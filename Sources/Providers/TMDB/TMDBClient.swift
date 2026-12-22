@@ -22,6 +22,8 @@ nonisolated final class TMDBClient: Sendable {
 
     private let token: String?
     let session: URLSession
+    /// The last answer with episodes for each AniList entry (`TMDBMetadata.inMemory`).
+    let found = OSAllocatedUnfairLock(initialState: [Int: TMDBDetails?]())
     private let folder: URL?
     private let now: @Sendable () -> Date
     private let memory = OSAllocatedUnfairLock(initialState: [String: (value: any Sendable, fetched: Date)]())
@@ -116,6 +118,7 @@ nonisolated final class TMDBClient: Sendable {
     /// Forgets every kept answer, in memory and on disk.
     func clearCache() {
         memory.withLock { $0.removeAll() }
+        found.withLock { $0.removeAll() }
         guard let folder else { return }
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

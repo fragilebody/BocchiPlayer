@@ -94,7 +94,7 @@ final class AnimeSearchModel: ObservableObject {
     }
 
     func refreshEntry(mediaId: Int) {
-        guard let fresh = AnimeCatalog.shared.cached(mediaId),
+        guard let fresh = AnimeCatalog.shared.inMemory(mediaId),
               let index = results.firstIndex(where: { $0.id == mediaId }),
               results[index] != fresh else { return }
         results[index] = fresh

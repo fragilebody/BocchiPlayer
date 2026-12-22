@@ -196,7 +196,8 @@ nonisolated struct ALMedia: Codable, Hashable, Sendable, Identifiable {
     var studios: ALStudios?
     var recommendations: ALRecommendations?
 
-    static func == (a: ALMedia, b: ALMedia) -> Bool { a.id == b.id && a.mediaListEntry == b.mediaListEntry && a.isFavourite == b.isFavourite }
+    // Equal only with every field equal: a card's copy lacks much of what the page's has, and views and
+    // models that took the two for the same kept the short one.
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     var isMovie: Bool { format == "MOVIE" }

@@ -120,19 +120,27 @@ nonisolated final class AniZipClient: Sendable {
     /// reached and nothing is kept. A kept copy comes at once, however old; the new one is there the next time.
     /// - Parameter episode: An episode the caller needs. A kept copy without its title is asked again sooner
     ///   (`isFresh`), and then waited for.
-    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil, policy: CachePolicy = .fresh) async -> AniZipData? {
+    /// - Parameter needingIDs: For finding a torrent: some sources search by AniDB's ids only. An old copy
+    ///   without them isn't enough; the entry may have been linked since.
+    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil, needingIDs: Bool = false,
+              policy: CachePolicy = .fresh) async -> AniZipData? {
         if policy == .fresh, let kept = keptCopy(anilistId), kept.data != nil, !Self.lacks(kept.data, episode: episode) {
-            if !isFresh(kept, needing: episode) { renew(anilistId, malId, shown: kept.data) }
-            return kept.data
+            if isFresh(kept, needing: episode) { return kept.data }
+            if !needingIDs || kept.data?.mappings?.anidb_id != nil {
+                renew(anilistId, malId, shown: kept.data)
+                return kept.data
+            }
         }
         return (try? await answer(anilistId: anilistId, malId: malId, needing: episode, policy: policy)) ?? nil
     }
 
     /// `data`, waiting no longer than `limit`; then the kept copy, however old. An open page hears of the
     /// answer when it comes in after all.
-    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil, policy: CachePolicy = .fresh,
+    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil, needingIDs: Bool = false, policy: CachePolicy = .fresh,
               waitingAtMost limit: Duration) async -> AniZipData? {
-        if let answer = await withTimeLimit(limit, { await self.data(anilistId: anilistId, malId: malId, needing: episode, policy: policy) }) {
+        if let answer = await withTimeLimit(limit, {
+            await self.data(anilistId: anilistId, malId: malId, needing: episode, needingIDs: needingIDs, policy: policy)
+        }) {
             return answer
         }
         let kept = kept(anilistId: anilistId)
@@ -266,7 +274,8 @@ nonisolated final class AniZipClient: Sendable {
 
     private func file(_ anilistId: Int) -> URL? { folder?.appendingPathComponent("\(anilistId).json") }
 
-    /// - Returns: Nil when ani.zip has nothing for `query`, or nothing that can be read.
+    /// - Returns: Nil when ani.zip has nothing for `query`. An answer that can't be read is an error: it can
+    ///   be anything, such as a page about an outage.
     private func fetch(_ query: String) async throws -> AniZipData? {
         guard let url = URL(string: "https://api.ani.zip/v1/episodes?\(query)") else { return nil }
         do {
@@ -279,7 +288,6 @@ nonisolated final class AniZipClient: Sendable {
             return try JSONDecoder().decode(AniZipData.self, from: data)
         } catch {
             Log.network.error("ani.zip \(query, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            if error is DecodingError { return nil }
             throw error
         }
     }
