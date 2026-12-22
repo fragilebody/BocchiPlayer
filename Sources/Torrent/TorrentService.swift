@@ -12,16 +12,53 @@ import TorrentKit
 import AetherEngine
 
 nonisolated final class TorrentService: @unchecked Sendable {
-    static let shared = TorrentService()
+    /// Starts with the user's settings: one started with others would open its port twice.
+    static let shared = TorrentService(settings: BocchiSettings.torrentSettings, folder: launchFolder,
+                                       memoryFile: TorrentSessionMemory.defaultFile)
+
+    private static var launchFolder: URL {
+        #if DEBUG
+        // `BOCCHI_LIBRARY`: what is streamed stays with that library, too.
+        if let folder = DebugLibrary.downloads { return folder }
+        #endif
+        return BocchiSettings.downloadFolder
+    }
 
     let engine: TorrentEngine
     private let state: OSAllocatedUnfairLock<URL>
+    private let memoryFile: URL?
+    /// Of the last session. Its port is used while Settings leave the port to the system.
+    private let last: TorrentSessionMemory
+    private let started = ContinuousClock.now
 
-    init(settings: TorrentSettings = TorrentSettings(), folder: URL = BocchiConstants.Torrent.defaultDownloadFolder) {
+    /// - Parameter memoryFile: Where the session's state is kept between launches (nil: it isn't).
+    init(settings: TorrentSettings = TorrentSettings(), folder: URL = BocchiConstants.Torrent.defaultDownloadFolder, memoryFile: URL? = nil) {
+        self.memoryFile = memoryFile
+        last = TorrentSessionMemory(contentsOf: memoryFile)
+        engine = TorrentEngine(settings: Self.complete(settings, port: last.port), dhtState: last.dhtState)
+        state = OSAllocatedUnfairLock(initialState: folder)
+    }
+
+    private static func complete(_ settings: TorrentSettings, port: UInt16?) -> TorrentSettings {
         var settings = settings
         if settings.extraTrackers.isEmpty { settings.extraTrackers = TrackerScraper.defaultTrackers }
-        engine = TorrentEngine(settings: settings)
-        state = OSAllocatedUnfairLock(initialState: folder)
+        // If it is taken now, libtorrent goes on to the next free one.
+        if settings.listenPort == 0, let port { settings.listenPort = Int(port) }
+        return settings
+    }
+
+    func apply(_ settings: TorrentSettings) {
+        engine.apply(Self.complete(settings, port: last.port))
+    }
+
+    /// Keeps what the next launch needs to find peers quickly. Waits for the session: not for the main thread.
+    func remember() {
+        guard let memoryFile else { return }
+        let port = engine.listenPort
+        // In its first minute the DHT is still finding out which of its nodes are there.
+        let isSettled = ContinuousClock.now - started > .seconds(60)
+        TorrentSessionMemory(port: port > 0 ? port : nil,
+                             dhtState: isSettled ? engine.dhtState : last.dhtState ?? engine.dhtState).write(to: memoryFile)
     }
 
     /// Where new torrents are saved.

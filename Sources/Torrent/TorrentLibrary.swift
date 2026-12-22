@@ -68,6 +68,12 @@ final class TorrentLibrary: ObservableObject {
     }
 
     nonisolated static var defaultFolder: URL? {
+        #if DEBUG
+        if let folder = DebugLibrary.folder?.appendingPathComponent("Torrents", isDirectory: true) {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        }
+        #endif
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         let dir = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
             .appendingPathComponent("Torrents", isDirectory: true)

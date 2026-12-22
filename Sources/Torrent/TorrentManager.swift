@@ -228,7 +228,14 @@ final class TorrentManager: ObservableObject {
         if Date().timeIntervalSince(lastResumeSave) > 300 {
             lastResumeSave = Date()
             for handle in service.engine.torrents where handle.hasMetadata { handle.requestResumeData() }
+            rememberSession()
         }
+    }
+
+    @discardableResult
+    private func rememberSession() -> Task<Void, Never> {
+        let service = service
+        return Task.detached(priority: .utility) { service.remember() }
     }
 
     /// The torrent whose file is playing, streamed or from disk.
@@ -503,6 +510,12 @@ final class TorrentManager: ObservableObject {
 
     /// At quit: every torrent's resume data written, waiting at most `timeout`.
     func saveAll(timeout: Duration = .seconds(2)) async {
+        let session = rememberSession()
+        await saveResumeData(timeout: timeout)
+        await session.value
+    }
+
+    private func saveResumeData(timeout: Duration) async {
         let handles = service.engine.torrents.filter { $0.hasMetadata && library.entries[$0.infoHash] != nil }
         guard !handles.isEmpty else { return }
         // Not a task group (see `SourceSearch`): each torrent's wait, and a timer that

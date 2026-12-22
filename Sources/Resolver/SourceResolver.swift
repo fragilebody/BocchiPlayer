@@ -67,6 +67,9 @@ final class SourceResolver {
     }
 
     nonisolated static var defaultFile: URL? {
+        #if DEBUG
+        if let folder = DebugLibrary.folder { return folder.appendingPathComponent("chosen-torrents.json") }
+        #endif
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
             .appendingPathComponent("chosen-torrents.json")

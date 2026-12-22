@@ -707,8 +707,8 @@ extension LibraryModel.Surroundings {
 
 #if DEBUG
 /// `BOCCHI_LIBRARY=<folder>`: the Library keeps its data in that folder instead of the user's, and has its
-/// "Downloads" for the download folder (or `BOCCHI_LIBRARY_DOWNLOADS=<folder>`). The watch history is
-/// kept there too, so playing from it leaves the user's alone.
+/// "Downloads" for the download folder (or `BOCCHI_LIBRARY_DOWNLOADS=<folder>`). The watch history and
+/// the torrents are kept there too, so playing from it leaves the user's alone.
 nonisolated enum DebugLibrary {
     static let downloads = ProcessInfo.processInfo.environment["BOCCHI_LIBRARY_DOWNLOADS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         ?? folder?.appendingPathComponent("Downloads")

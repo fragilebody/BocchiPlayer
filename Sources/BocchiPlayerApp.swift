@@ -43,8 +43,6 @@ struct BocchiPlayerApp: App {
         NowPlayingBridge.shared.start()
         if !AppConstants.isRunningTests { PlayerShaderWarmUp.start() }
         BocchiSettings.shared.applyPlayerDefaultsOnce(SettingsStore.shared)
-        TorrentService.shared.engine.apply(BocchiSettings.torrentSettings)
-        TorrentService.shared.downloadFolder = BocchiSettings.downloadFolder
         if !AppConstants.isRunningTests {
             #if DEBUG
             // `BOCCHI_NO_TORRENTS=1`: a second copy for checking the UI leaves the torrents (and the
@@ -130,6 +128,13 @@ struct BocchiPlayerApp: App {
 
     private func signInAtLaunch() {
         guard !appState.isAuthenticated, !AppConstants.isRunningTests else { return }
+        #if DEBUG
+        // `BOCCHI_GUEST=1`: a guest for this launch, so that what plays leaves the AniList account alone.
+        if ProcessInfo.processInfo.environment["BOCCHI_GUEST"] != nil {
+            appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession, token: BocchiConstants.guestToken)
+            return
+        }
+        #endif
         if !appState.restoreSession() {
             switch Self.launchFallback(saved: SettingsStore.shared.session) {
             case .guest:

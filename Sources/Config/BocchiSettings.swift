@@ -250,7 +250,7 @@ final class BocchiSettings: ObservableObject {
     }
 
     private func applyTorrentSettings() {
-        TorrentService.shared.engine.apply(Self.torrentSettings)
+        TorrentService.shared.apply(Self.torrentSettings)
         TorrentService.shared.downloadFolder = Self.downloadFolder
     }
 }
