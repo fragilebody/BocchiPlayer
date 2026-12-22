@@ -62,6 +62,11 @@ enum BocchiConstants {
         static let historySaveInterval: TimeInterval = 30
     }
 
+    enum Library {
+        /// How long before a video whose anime wasn't found is looked up again.
+        static let retryInterval: TimeInterval = 24 * 60 * 60
+    }
+
     enum Torrent {
         /// Video files a torrent may hold, by extension.
         static let videoExtensions: Set<String> = ["mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "flv"]

@@ -1,0 +1,294 @@
+//
+//  LibraryModelTests.swift
+//  BocchiPlayerTests
+//
+//  The Library over folders of its own, with made-up anime. Nothing is asked online.
+//
+
+import Foundation
+import Testing
+@testable import BocchiPlayer
+import KitaCore
+
+@MainActor
+@Suite struct LibraryModelTests {
+    /// Everything the Library asks of the app.
+    @MainActor private final class World {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("library-\(UUID().uuidString)")
+        var downloads: URL { root.appendingPathComponent("Downloads") }
+        var mine: URL { root.appendingPathComponent("Mine") }
+        var media: [Int: ALMedia] = [:]
+        var torrents: [TorrentManager.Video] = []
+        var left: [String: TorrentLibrary.LeftFile] = [:]
+        var picked: [(title: String, mediaId: Int)] = []
+        var hasPick = false
+        var unfinishedTorrent: Date?
+        let history = WatchHistory(url: nil)
+        /// Titles AniList was asked for.
+        let asked = Asked()
+        var model: LibraryModel!
+
+        actor Asked {
+            var titles: [String] = []
+            var fails = false
+            func ask(_ title: String) throws { titles.append(title); if fails { throw URLError(.notConnectedToInternet) } }
+            func setFails(_ fails: Bool) { self.fails = fails }
+        }
+
+        init() throws {
+            for folder in [downloads, mine] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+            reopen()
+        }
+
+        /// The Library as after a relaunch, from its kept file.
+        func reopen() {
+            let all = { [unowned self] in media }
+            let asked = asked
+            model = LibraryModel(store: LibraryStore(file: root.appendingPathComponent("library-files.json")), surroundings: .init(
+                downloadFolder: { [unowned self] in downloads }, torrents: { [unowned self] in torrents }, leftFiles: { [unowned self] in left },
+                pickedTitles: { [unowned self] in picked }, lists: { [] }, media: { all()[$0] }, loadMedia: { _ in [] },
+                history: { [unowned self] in history.snapshot },
+                identifier: FileIdentifier(search: { title in
+                    try await asked.ask(title)
+                    return await Array(all().values)
+                }, media: { id in try #require(await all()[id]) }, aniZip: { _ in nil }),
+                hasPick: { [unowned self] _, _ in hasPick }, unfinishedTorrent: { [unowned self] _, _ in unfinishedTorrent }))
+        }
+
+        func add(_ id: Int, _ title: String, episodes: Int = 12) {
+            var m = ALMedia(id: id, title: ALTitle(romaji: title))
+            m.episodes = episodes
+            m.format = "TV"
+            m.relations = ALRelations(edges: [])
+            media[id] = m
+        }
+
+        @discardableResult
+        func file(_ path: String, in folder: URL? = nil, size: Int = 1000) throws -> String {
+            let url = (folder ?? downloads).appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: size).write(to: url)
+            return url.path
+        }
+
+        func refresh() async {
+            await model.scan()
+            await model.identify()
+        }
+
+        func video(_ path: String, progress: Double, mediaId: Int? = nil, kept: Bool = false, checking: Bool = false) -> TorrentManager.Video {
+            TorrentManager.Video(path: path, hash: "abc", index: 0, size: 1000, progress: progress, mediaId: mediaId, isKept: kept,
+                                 isChecking: checking, added: Date())
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+    }
+
+    /// Names as in a real download folder.
+    @Test func aDownloadFolderBecomesItsAnime() async throws {
+        let world = try World()
+        world.add(206_814, "Dragon Ball Super: Beerus")
+        world.add(206_401, "FX Senshi Kurumi-chan")
+        world.add(195_516, "Kusuriya no Hitorigoto 3rd Season")
+        world.add(211_778, "Sekai Saikyou no Majo, Hajimemashita")
+        world.add(186_742, "Toaru Anbu no Item")
+        world.add(191_656, "Even the Student Council Has Its Holes")
+        world.picked = [("[ASW] Kusuriya no Hitorigoto - 57 [1080p HEVC x265 10Bit][AAC]", 195_516),
+                        ("[ASW] Kusuriya no Hitorigoto - 60 [1080p HEVC x265 10Bit][AAC]", 195_516)]
+        for name in ["Dragon Ball Super - Beerus - 08", "Dragon Ball Super - Beerus - 11", "FX Senshi Kurumi-chan - 09", "FX Senshi Kurumi-chan - 10",
+                     "Kusuriya no Hitorigoto - 57", "Kusuriya no Hitorigoto - 60", "Toaru Anbu no Item - 08"]
+            + (1...10).map({ "Sekai Saikyou no Majo, Hajimemashita - \($0 < 10 ? "0" : "")\($0)" }) {
+            try world.file("[ASW] \(name) [1080p HEVC][12D6DC94].mkv")
+        }
+        try world.file("Even.the.Student.Council.Has.Its.Holes.S01E09.1080p.UNCENSORED.ADN.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub.mkv")
+        await world.refresh()
+        #expect(world.model.anime.map(\.id) == [186_742, 191_656, 195_516, 206_401, 206_814, 211_778])
+        #expect(world.model.anime.map(\.files.count) == [1, 1, 2, 2, 2, 10])
+        #expect(world.model.anime.first { $0.id == 206_814 }?.files.map(\.episode) == [8, 11])
+        #expect(world.model.unidentified.isEmpty)
+        #expect(world.model.anime.allSatisfy { $0.files.allSatisfy { $0.isDownload && $0.quality == "1080p" } })
+        // One question a show, and none for the one whose torrents were picked.
+        #expect(await world.asked.titles.count == 5)
+
+        // Known from then on.
+        world.reopen()
+        await world.refresh()
+        #expect(world.model.anime.count == 6)
+        #expect(await world.asked.titles.count == 5)
+    }
+
+    @Test func addedFoldersAndFilesStayWhereTheyAre() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        try world.file("Mushishi/Mushishi - 01 [1080p].mkv", in: world.mine)
+        let single = try world.file("Mushishi - 02 [1080p].mkv", in: world.root.appendingPathComponent("Elsewhere"))
+        try world.file("notes.txt", in: world.mine)
+        try world.file(".hidden/Mushishi - 03 [1080p].mkv", in: world.mine)
+        #expect(world.model.add([world.mine, URL(fileURLWithPath: single)]))
+        #expect(!world.model.add([world.mine.appendingPathComponent("notes.txt")]))
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.episode) == [1, 2])
+        #expect(world.model.anime.first?.files.contains(where: \.isDownload) == false)
+
+        // Another video turns up by itself.
+        try world.file("Mushishi/Mushishi - 04 [1080p].mkv", in: world.mine)
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.episode) == [1, 2, 4])
+    }
+
+    @Test func removingFromTheListLeavesTheFile() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let path = try world.file("Mushishi - 01 [1080p].mkv", in: world.mine)
+        let own = try world.file("Mushishi - 02 [1080p].mkv")
+        world.model.add([world.mine])
+        await world.refresh()
+        // A download can't be taken off the list, only deleted.
+        world.model.removeFromLibrary(world.model.anime[0].files)
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.path) == [own])
+        #expect(FileManager.default.fileExists(atPath: path))
+        // Not back after a relaunch, but when it is added again.
+        world.reopen()
+        await world.refresh()
+        #expect(world.model.anime.first?.files.count == 1)
+        world.model.add([URL(fileURLWithPath: path)])
+        await world.refresh()
+        #expect(world.model.anime.first?.files.count == 2)
+        world.model.removeFolder(world.mine.path)
+        await world.refresh()
+        #expect(world.model.folders.isEmpty)
+        // It was also added by itself.
+        #expect(world.model.anime.first?.files.count == 2)
+    }
+
+    @Test func unfinishedDownloadsAreLeftOut() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let streamed = try world.file("Mushishi - 01 [1080p].mkv"), kept = try world.file("Mushishi - 02 [1080p].mkv")
+        let abandoned = try world.file("Mushishi - 03 [1080p].mkv")
+        world.torrents = [world.video(streamed, progress: 0.5, mediaId: 1), world.video(kept, progress: 0.4, mediaId: 1, kept: true)]
+        world.left = [abandoned: .init(mediaId: 1, isComplete: false)]
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.path) == [kept])
+        #expect(world.model.progress == [kept: 0.4])
+        #expect(world.model.source(for: "al:1:2", isOffline: true) == nil)
+
+        // While its files are checked at launch, a finished one isn't taken for unfinished.
+        world.torrents = [world.video(streamed, progress: 1, mediaId: 1)]
+        await world.refresh()
+        world.torrents = [world.video(streamed, progress: 0, mediaId: 1, checking: true)]
+        await world.refresh()
+        #expect(world.model.source(for: "al:1:1", isOffline: false)?.sourceId == "abc:0")
+    }
+
+    @Test func aMissingDriveIsNotADeletedFile() async throws {
+        let world = try World()
+        let gone = "/Volumes/No Such Drive \(UUID().uuidString)/Anime"
+        let known = [gone + "/Mushishi - 01.mkv": LibraryRecord(root: gone, size: 5, added: .now, match: .init(mediaId: 1, episode: 1))]
+        let request = LibraryScanner.Request(folders: [gone, world.mine.path], files: [], skipped: [], known: known, namesKnown: [])
+        let result = await LibraryScanner.scan(request)
+        #expect(result.records == known)
+        #expect(result.unreachable == Set(known.keys))
+
+        let deleted = [world.mine.path + "/Mushishi - 01.mkv": LibraryRecord(root: world.mine.path, size: 5, added: .now)]
+        let second = await LibraryScanner.scan(.init(folders: [world.mine.path], files: [], skipped: [], known: deleted, namesKnown: []))
+        #expect(second.records.isEmpty)
+    }
+
+    @Test func aChoiceGoesForTheWholeShow() async throws {
+        let world = try World()
+        world.add(1, "Something Else Entirely")
+        let paths = try ["My Rip - 01.mkv", "My Rip - 02.mkv"].map { try world.file($0, in: world.mine) }
+        world.model.add([world.mine])
+        await world.refresh()
+        #expect(world.model.unidentified.count == 2)
+        // Tried a moment ago: not asked again.
+        let asked = await world.asked.titles.count
+        await world.refresh()
+        #expect(await world.asked.titles.count == asked)
+
+        world.model.choose(1, for: world.model.unidentified[0])
+        await world.model.identify()
+        #expect(world.model.anime.first?.files.map(\.path) == paths)
+        #expect(world.model.anime.first?.files.map(\.episode) == [1, 2])
+        // Also for the ones that come later.
+        try world.file("My Rip - 03.mkv", in: world.mine)
+        await world.refresh()
+        #expect(world.model.anime.first?.files.map(\.episode) == [1, 2, 3])
+        world.model.choose(nil, for: world.model.anime[0].files[0])
+        await world.refresh()
+        #expect(world.model.anime.isEmpty && world.model.unidentified.count == 3)
+    }
+
+    @Test func offlineItIsTriedAgainLater() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        try world.file("Mushishi - 01 [1080p].mkv")
+        await world.asked.setFails(true)
+        await world.refresh()
+        #expect(world.model.unidentified.count == 1)
+        await world.asked.setFails(false)
+        await world.refresh()
+        #expect(world.model.anime.first?.files.count == 1)
+    }
+
+    /// A private video's name is never sent anywhere.
+    @Test func privateVideosAreNotLookedUp() async throws {
+        let world = try World()
+        try world.file("holiday 2024.mp4", in: world.mine)
+        try world.file("IMG_4032.MOV", in: world.mine)
+        world.model.add([world.mine])
+        await world.refresh()
+        #expect(world.model.unidentified.count == 2)
+        #expect(await world.asked.titles.isEmpty)
+    }
+
+    // MARK: - Playing
+
+    @Test func theFilePlaysUnlessSomethingWasPicked() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        let path = try world.file("Mushishi - 01 [1080p].mkv")
+        await world.refresh()
+        #expect(world.model.source(for: "al:1:1", isOffline: false)?.url.path == path)
+        #expect(world.model.source(for: "al:1:2", isOffline: false) == nil)
+        world.hasPick = true
+        #expect(world.model.source(for: "al:1:1", isOffline: false) == nil)
+        #expect(world.model.source(for: "al:1:1", isOffline: true)?.url.path == path)
+        world.hasPick = false
+        // Another torrent for it was started after the file came.
+        world.unfinishedTorrent = Date().addingTimeInterval(60)
+        #expect(world.model.source(for: "al:1:1", isOffline: false) == nil)
+        world.unfinishedTorrent = .distantPast
+        #expect(world.model.source(for: "al:1:1", isOffline: false) != nil)
+        try FileManager.default.removeItem(atPath: path)
+        #expect(world.model.source(for: "al:1:1", isOffline: false) == nil)
+    }
+
+    @Test func aFilmPlaysByItsOwnPage() async throws {
+        let world = try World()
+        world.add(1, "Kimi no Na wa", episodes: 1)
+        world.media[1]?.format = "MOVIE"
+        let path = try world.file("[Group] Kimi no Na wa [BD 1080p].mkv")
+        await world.refresh()
+        #expect(world.model.source(for: "al:1", isOffline: false)?.url.path == path)
+    }
+
+    @Test func aFileByItselfPlays() {
+        let file = LocalFileID(path: "/tmp/a|b c.mkv")
+        #expect(LocalFileID(file.id) == file)
+        #expect(file.item.title == "a|b c.mkv" && file.source.url.path == "/tmp/a|b c.mkv")
+        #expect(LocalFileID("al:1:2") == nil)
+    }
+
+    @Test func episodesLeftToWatchAreCounted() async throws {
+        let world = try World()
+        world.add(1, "Mushishi", episodes: 26)
+        world.media[1]?.mediaListEntry = ALListEntry(id: 1, status: .current, progress: 2)
+        for n in 1...4 { try world.file("Mushishi - 0\(n) [1080p].mkv") }
+        world.history.setPlayed(true, "al:1:4")
+        await world.refresh()
+        #expect(world.model.anime.first?.unwatched == 1)
+    }
+}

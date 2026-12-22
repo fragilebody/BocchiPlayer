@@ -83,9 +83,27 @@ final class SourceResolver {
     /// The torrents played for `mediaId`, newest first.
     func torrents(for mediaId: Int) -> [ChosenTorrent] { chosen[mediaId] ?? [] }
 
+    /// The titles of the torrents played, with what for.
+    var pickedTitles: [(title: String, mediaId: Int)] {
+        chosen.flatMap { mediaId, torrents in torrents.map { ($0.title, mediaId) } }
+    }
+
     /// The next play of `episode` uses `result`.
     func override(_ result: TorrentResult, mediaId: Int, episode: Int) {
         overrides["\(mediaId):\(episode)"] = result
+    }
+
+    /// Whether a torrent was just picked for the next play of `episode`.
+    func hasPick(mediaId: Int, episode: Int) -> Bool { overrides["\(mediaId):\(episode)"] != nil }
+
+    /// The torrent a play of `episode` would go on with, when it still downloads that episode.
+    func unfinishedTorrent(for media: ALMedia, episode: Int, zip: AniZipData?) -> String? {
+        for known in torrents(for: media.id) {
+            guard let handle = torrents.engine.torrent(infoHash: known.hash), handle.hasMetadata,
+                  let file = mapFile(handle, media: media, episode: episode, zip: zip, numbered: true) else { continue }
+            return file.progress < 1 ? known.hash : nil
+        }
+        return nil
     }
 
     // MARK: - Searching

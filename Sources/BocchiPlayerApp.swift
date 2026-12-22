@@ -46,6 +46,7 @@ struct BocchiPlayerApp: App {
             let startsTorrents = true
             #endif
             if startsTorrents { TorrentManager.shared.start() }
+            LibraryModel.shared.start()
             AppNotifications.shared.setUp()
             ReleaseWatcher.shared.start()
             AppUpdater.shared.start()
@@ -176,7 +177,7 @@ struct BocchiPlayerApp: App {
         // `BOCCHI_MUTE=1` mutes the player (not saved), for measuring runs nobody listens to.
         if ProcessInfo.processInfo.environment["BOCCHI_MUTE"] != nil { AetherPlayer.shared.setMute(true) }
         if let path = ProcessInfo.processInfo.environment["BOCCHI_PLAY_FILE"], !path.isEmpty {
-            PlaybackManager.shared.startPlayback(item: AnimeServer.debugFileItem(path: path))
+            PlaybackManager.shared.startPlayback(item: LocalFileID(path: path).item)
         }
         // `BOCCHI_STOP_AFTER=<seconds>` closes the player then, for measuring what playback leaves behind.
         if let seconds = ProcessInfo.processInfo.environment["BOCCHI_STOP_AFTER"].flatMap(Double.init) {

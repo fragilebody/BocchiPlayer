@@ -26,6 +26,15 @@ enum SampleTorrents {
                                                  errorMessage: "No space left on device")),
     ]
 
+    static var videos: [TorrentManager.Video] {
+        rows.flatMap { row in
+            (files(of: row.hash) ?? []).map {
+                TorrentManager.Video(path: row.savePath.appendingPathComponent($0.path).path, hash: row.hash, index: $0.index, size: $0.size,
+                                     progress: $0.progress, mediaId: row.mediaId, isKept: row.keep, isChecking: false, added: Date())
+            }
+        }
+    }
+
     static func files(of hash: String) -> [TorrentFile]? {
         switch hash {
         case "sample-1":

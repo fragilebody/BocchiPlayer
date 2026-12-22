@@ -236,9 +236,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
 
     func item(id: String) async throws -> MediaItem {
         if let direct = DirectTorrentID(id) { return direct.item }
-        #if DEBUG
-        if let path = Self.debugFilePath(id) { return Self.debugFileItem(path: path) }
-        #endif
+        if let file = LocalFileID(id) { return file.item }
         guard let parsed = AnimeID(id) else { throw AnimeServerError.notFound }
         switch parsed {
         case .media(let mediaId):
@@ -367,11 +365,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
     // MARK: - Playback
 
     func playbackSource(for item: MediaItem, request: PlaybackRequest) async throws -> PlaybackSource {
-        #if DEBUG
-        if let path = Self.debugFilePath(item.id) {
-            return PlaybackSource(url: URL(fileURLWithPath: path), method: .directPlay, sourceId: item.id)
-        }
-        #endif
+        if let file = LocalFileID(item.id) { return file.source }
         if let direct = DirectTorrentID(item.id) {
             let handle = try await torrents.open(direct.source)
             let videos = TorrentService.videoFiles(in: handle.files)
@@ -402,6 +396,9 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, @unche
 
     /// The stop report only keeps the resume point here: AniList's progress moves on through `setPlayed`.
     var marksPlayedFromStopReport: Bool { false }
+
+    /// AniList has none; they are in `WatchHistory`.
+    var keepsResumePoints: Bool { true }
 
     /// Keeps the resume point. A movie's is kept under its one episode.
     private func record(_ report: PlaybackReport, saveWithin: TimeInterval) async {
@@ -437,19 +434,22 @@ nonisolated enum AnimeServerError: LocalizedError, Equatable {
     }
 }
 
-#if DEBUG
-extension AnimeServer {
-    /// Development: a local video played as is (`file|<path>`), for measuring the player without
-    /// the torrent engine (`BOCCHI_PLAY_FILE`).
-    nonisolated static func debugFilePath(_ id: String) -> String? {
-        id.hasPrefix("file|") ? String(id.dropFirst(5)) : nil
+/// A video on disk played by itself, not as an anime's episode: `file|<path>`. Nothing about it is
+/// kept, on AniList or here.
+nonisolated struct LocalFileID: Equatable {
+    var path: String
+
+    init(path: String) { self.path = path }
+
+    init?(_ id: String) {
+        guard id.hasPrefix("file|") else { return nil }
+        path = String(id.dropFirst(5))
     }
 
-    nonisolated static func debugFileItem(path: String) -> MediaItem {
-        MediaItem(id: "file|" + path, title: (path as NSString).lastPathComponent, kind: .movie)
-    }
+    var id: String { "file|" + path }
+    var item: MediaItem { MediaItem(id: id, title: (path as NSString).lastPathComponent, kind: .movie) }
+    var source: PlaybackSource { PlaybackSource(url: URL(fileURLWithPath: path), method: .directPlay, sourceId: id) }
 }
-#endif
 
 /// A torrent opened directly (a magnet link, a .torrent file), not through an anime's page:
 /// `bt|<file index>|<magnet>`.

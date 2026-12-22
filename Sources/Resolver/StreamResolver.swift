@@ -127,6 +127,9 @@ final class StreamResolver {
         }
     }
 
+    /// Whether a stream was just picked for the next play of `episode`.
+    func hasPick(mediaId: Int, episode: Int) -> Bool { overrides["\(mediaId):\(episode)"] != nil }
+
     /// The next play of `episode` uses `candidate`, and the anime streams from its provider, subbed or
     /// dubbed as `candidate` is, after that.
     func override(_ candidate: StreamCandidate, mediaId: Int, episode: Int) {

@@ -327,6 +327,36 @@ final class TorrentManager: ObservableObject {
         tick()
     }
 
+    /// A torrent's video, for the Library.
+    struct Video: Equatable, Sendable {
+        var path: String
+        var hash: String
+        var index: Int
+        var size: Int64
+        var progress: Double
+        var mediaId: Int?
+        var isKept: Bool
+        /// Its progress isn't known yet: the files are being checked.
+        var isChecking: Bool
+        var added: Date
+    }
+
+    /// The videos of every torrent that knows its files.
+    var videos: [Video] {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BOCCHI_SAMPLE_TORRENTS"] != nil { return SampleTorrents.videos }
+        #endif
+        return service.engine.torrents.filter(\.hasMetadata).flatMap { handle in
+            let entry = library.entries[handle.infoHash]
+            let state = handle.status.state
+            return TorrentService.videoFiles(in: handle.files).map { file in
+                Video(path: handle.url(of: file).path, hash: handle.infoHash, index: file.index, size: file.size, progress: file.progress,
+                      mediaId: entry?.mediaId, isKept: entry?.keep ?? false,
+                      isChecking: state == .checkingFiles || state == .checkingResumeData, added: entry?.added ?? .distantPast)
+            }
+        }
+    }
+
     /// What the torrent has on disk: its folder or file. Empty while nothing is there.
     func itemsOnDisk(of hash: String) -> [URL] {
         guard let handle = service.engine.torrent(infoHash: hash) else { return [] }
