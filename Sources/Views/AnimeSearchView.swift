@@ -125,7 +125,6 @@ final class AnimeSearchModel: ObservableObject {
 struct AnimeSearchView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @StateObject private var model = AnimeSearchModel()
-    @FocusState private var isSearchFocused: Bool
     @Environment(\.isPageCovered) private var isCovered
     @State private var isShowingFilters = false
 
@@ -152,9 +151,7 @@ struct AnimeSearchView: View {
             .padding(AppConstants.Layout.contentPadding)
         }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .searchable(text: $navigation.searchText, placement: .toolbar, prompt: "Search anime")
-        .searchFocused($isSearchFocused)
-        .takesFindFocus($isSearchFocused)
+        .pageSearch(text: $navigation.searchText, prompt: "Search anime")
         .navigationTitle("Search")
         .toolbar { if !isCovered { toolbar } }
         .task(id: SearchKey(text: navigation.searchText, filters: navigation.searchFilters)) {

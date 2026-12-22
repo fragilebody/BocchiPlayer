@@ -18,7 +18,6 @@ struct WatchlistView: View {
     @State private var isShowingFilters = false
     /// One order for every list.
     @AppStorage("watchlistSort") private var sort = WatchlistSort.default
-    @FocusState private var isFilterFocused: Bool
     private let watchlist = WatchlistModel.shared
 
     var body: some View {
@@ -34,9 +33,7 @@ struct WatchlistView: View {
                 .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
                 .navigationTitle(status.label)
                 .navigationSubtitle(subtitle(all: all.count, shown: shown.count))
-                .searchable(text: $filters.text, placement: .toolbar, prompt: "Filter by title")
-                .searchFocused($isFilterFocused)
-                .takesFindFocus($isFilterFocused)
+                .pageSearch(text: $filters.text, prompt: "Filter by title")
                 .toolbar { if !isCovered { toolbar(years: WatchlistFilters.years(in: all)) } }
                 .onChange(of: status) { filters = WatchlistFilters() }
                 // AniList is only asked when the kept lists are too old.
@@ -121,9 +118,30 @@ struct WatchlistView: View {
 }
 
 extension View {
-    /// Edit ▸ Find… puts the cursor in this page's search field, also when it opened the page.
-    func takesFindFocus(_ isFocused: FocusState<Bool>.Binding) -> some View {
-        modifier(FindFocus(isFocused: isFocused))
+    /// A search field in the toolbar while this page is on top. Edit ▸ Find… puts the cursor in it,
+    /// also when that opened the page.
+    func pageSearch(text: Binding<String>, prompt: LocalizedStringKey) -> some View {
+        modifier(PageSearch(text: text, prompt: prompt))
+    }
+}
+
+private struct PageSearch: ViewModifier {
+    @Binding var text: String
+    let prompt: LocalizedStringKey
+    @Environment(\.isPageCovered) private var isCovered
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        // The field hangs off a view of its own, as in KitaPlayer: taking it off the page while an
+        // anime is open over it would rebuild the page, and lose its place.
+        content.background {
+            if !isCovered {
+                Color.clear
+                    .searchable(text: $text, placement: .toolbar, prompt: prompt)
+                    .searchFocused($isFocused)
+                    .modifier(FindFocus(isFocused: $isFocused))
+            }
+        }
     }
 }
 

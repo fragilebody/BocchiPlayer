@@ -134,6 +134,24 @@ import Testing
         #expect(!later.contains("Aired") && !later.contains("Watched"))
     }
 
+    @Test func aCardOpensItsEpisodeOrTheLatestOut() {
+        var show = media(1)
+        func airs(_ episode: Int, inHours hours: Double) {
+            show.nextAiringEpisode = ALNextAiring(episode: episode, airingAt: Int(now.addingTimeInterval(hours * 3600).timeIntervalSince1970))
+        }
+        airs(12, inHours: 24)
+        #expect(slot(show, episode: 11).episodeToOpen(now: now) == 11)
+        #expect(slot(show, episode: 12, hours: 24).episodeToOpen(now: now) == 11)
+        // Two weeks ahead; and asked before episode 12 came out.
+        #expect(slot(show, episode: 13, hours: 192).episodeToOpen(now: now) == 11)
+        airs(12, inHours: -1)
+        #expect(slot(show, episode: 13, hours: 167).episodeToOpen(now: now) == 12)
+        airs(1, inHours: 24)
+        #expect(slot(show, episode: 1, hours: 24).episodeToOpen(now: now) == nil)
+        // A dub comes without the Japanese airings, which are ahead of it.
+        #expect(slot(media(2), episode: 6, hours: 24).episodeToOpen(now: now) == 6)
+    }
+
     @Test func onlyWhatIsSeenOrNotFollowedIsDimmed() {
         let followed = media(1, status: .current, progress: 4), other = media(2)
         #expect(!slot(followed).isDimmed(isWatched: false, now: now))

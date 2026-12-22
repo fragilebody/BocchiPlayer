@@ -216,6 +216,16 @@ struct ScheduleSlot: Identifiable, Hashable {
         return parts.joined(separator: " · ")
     }
 
+    /// The episode its anime's page opens at: this one, or the latest out when it hasn't aired (the
+    /// page has only what is out).
+    func episodeToOpen(now: Date = Date()) -> Int? {
+        guard let episode, date > now, let next = media.nextAiringEpisode else { return episode }
+        // The next episode may have come out since AniList was asked.
+        let isOut = next.airingAt.map { TimeInterval($0) <= now.timeIntervalSince1970 } ?? false
+        let latest = min(episode - 1, isOut ? next.episode : next.episode - 1)
+        return latest > 0 ? latest : nil
+    }
+
     /// Nothing left to do about it: watched, or out and not on the user's lists.
     func isDimmed(isWatched: Bool, now: Date = Date()) -> Bool {
         isWatched || (date <= now && media.mediaListEntry?.status == nil)
@@ -342,7 +352,7 @@ private struct ScheduleCard: View {
     var body: some View {
         DayCard(media: slot.media, detail: slot.detail(isWatched: isWatched), status: slot.media.mediaListEntry?.status,
                 isDimmed: slot.isDimmed(isWatched: isWatched)) {
-            BocchiNavigation.shared.show(slot.media)
+            BocchiNavigation.shared.show(slot.media, episode: slot.episodeToOpen())
         } menu: {
             if canPlay, slot.date <= Date() {
                 let episode = slot.episode ?? 1
@@ -387,7 +397,7 @@ struct NewEpisodesStrip: View {
                         .buttonStyle(.plain)
                         .help(release.magnet != nil || release.episodeId != nil ? "Play" : "Show")
                         .contextMenu {
-                            if let mediaId = release.mediaId { Button("Show Anime") { BocchiNavigation.shared.show(mediaId: mediaId) } }
+                            if let mediaId = release.mediaId { Button("Show Anime") { show(release, mediaId: mediaId) } }
                             if let magnet = release.magnet {
                                 Button("Copy Magnet Link") {
                                     NSPasteboard.general.clearContents()
@@ -408,7 +418,12 @@ struct NewEpisodesStrip: View {
     private func open(_ release: ReleaseWatcher.Release) {
         if let magnet = release.magnet { BocchiRouter.shared.play(magnet: magnet) }
         else if let episodeId = release.episodeId { BocchiRouter.shared.play(episodeId: episodeId) }
-        else if let mediaId = release.mediaId { BocchiNavigation.shared.show(mediaId: mediaId) }
+        else if let mediaId = release.mediaId { show(release, mediaId: mediaId) }
+    }
+
+    private func show(_ release: ReleaseWatcher.Release, mediaId: Int) {
+        if let episode = release.episode { BocchiNavigation.shared.show(mediaId: mediaId, episode: episode) }
+        else { BocchiNavigation.shared.show(mediaId: mediaId) }
     }
 }
 

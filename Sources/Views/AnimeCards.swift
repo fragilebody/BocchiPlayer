@@ -106,9 +106,9 @@ struct AnimeCardCaption: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let titleFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
-    private static let detailFont = NSFont.preferredFont(forTextStyle: .caption1)
-    private static let lineHeights: (title: CGFloat, detail: CGFloat) = {
+    static let titleFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .medium)
+    static let detailFont = NSFont.preferredFont(forTextStyle: .caption1)
+    static let lineHeights: (title: CGFloat, detail: CGFloat) = {
         let layout = NSLayoutManager()
         return (layout.defaultLineHeight(for: titleFont).rounded(.up), layout.defaultLineHeight(for: detailFont).rounded(.up))
     }()
@@ -132,20 +132,25 @@ struct AnimeCardCaption: View {
                 }
             }
             // AppKit's drawing, as a `Text` on screen uses: the canvas's own comes out lighter.
-            context.withCGContext { cg in
-                NSGraphicsContext.saveGraphicsState()
-                defer { NSGraphicsContext.restoreGraphicsState() }
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
-                NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-                    // A little over the lines' height: a line that doesn't quite fit isn't drawn.
-                    Self.draw(title, Self.titleFont, .labelColor,
-                              in: CGRect(x: 0, y: 0, width: size.width, height: 2 * Self.lineHeights.title + 3))
-                    Self.draw(subtitle, Self.detailFont, .secondaryLabelColor,
-                              in: CGRect(x: 0, y: Self.detailTop, width: detailWidth, height: Self.lineHeights.detail + 3))
-                }
+            Self.withAppKit(context, colorScheme) {
+                // A little over the lines' height: a line that doesn't quite fit isn't drawn.
+                Self.draw(title, Self.titleFont, .labelColor,
+                          in: CGRect(x: 0, y: 0, width: size.width, height: 2 * Self.lineHeights.title + 3))
+                Self.draw(subtitle, Self.detailFont, .secondaryLabelColor,
+                          in: CGRect(x: 0, y: Self.detailTop, width: detailWidth, height: Self.lineHeights.detail + 3))
             }
         }
         .frame(width: width, height: Self.height)
+    }
+
+    /// Runs `draw` with AppKit drawing into `context`, in the window's colors.
+    static func withAppKit(_ context: GraphicsContext, _ colorScheme: ColorScheme, _ draw: () -> Void) {
+        context.withCGContext { cg in
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+            NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance(draw)
+        }
     }
 
     /// Breaks lines as `Text` does: no word left alone on the second.
@@ -155,9 +160,14 @@ struct AnimeCardCaption: View {
         return style
     }()
 
-    private static func draw(_ text: String, _ font: NSFont, _ color: NSColor, in rect: CGRect) {
+    static func draw(_ text: String, _ font: NSFont, _ color: NSColor, in rect: CGRect) {
         NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
             .draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    /// Whether `text` needs more than one line of `width`.
+    static func wraps(_ text: String, _ font: NSFont, width: CGFloat) -> Bool {
+        NSAttributedString(string: text, attributes: [.font: font]).size().width > width
     }
 
     /// The card as VoiceOver reads it.

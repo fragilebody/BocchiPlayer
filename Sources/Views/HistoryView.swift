@@ -18,7 +18,6 @@ struct HistoryView: View {
     @State private var model = HistoryModel()
     @State private var filter = ""
     @State private var isConfirmingClear = false
-    @FocusState private var isFilterFocused: Bool
 
     var body: some View {
         let days = HistoryDay.grouped(model.rows, matching: filter)
@@ -37,9 +36,7 @@ struct HistoryView: View {
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .navigationTitle("History")
         .navigationSubtitle(subtitle(shown: days.reduce(0) { $0 + $1.rows.count }))
-        .searchable(text: $filter, placement: .toolbar, prompt: "Filter by title")
-        .searchFocused($isFilterFocused)
-        .takesFindFocus($isFilterFocused)
+        .pageSearch(text: $filter, prompt: "Filter by title")
         .toolbar {
             if !isCovered {
                 ToolbarItem(placement: .primaryAction) {

@@ -169,10 +169,14 @@ final class BocchiNavigation: ObservableObject {
     }
 
     /// Opens an anime's page with one of its episodes selected (a film has just its page).
-    func show(_ media: ALMedia, episode: Int) {
-        guard !media.isMovie else { return show(media) }
-        appState.showDetail(for: MediaItem(id: AnimeID.episode(media.id, episode).string, title: "", kind: .episode,
-                                           seriesId: AnimeID.media(media.id).string))
+    func show(_ media: ALMedia, episode: Int?) {
+        guard !media.isMovie, let episode else { return show(media) }
+        show(mediaId: media.id, episode: episode)
+    }
+
+    func show(mediaId: Int, episode: Int) {
+        appState.showDetail(for: MediaItem(id: AnimeID.episode(mediaId, episode).string, title: "", kind: .episode,
+                                           seriesId: AnimeID.media(mediaId).string))
     }
 
     /// Search, with one genre picked.

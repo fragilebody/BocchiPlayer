@@ -87,27 +87,13 @@ struct DayCard<MenuItems: View>: View {
     @State private var isHovered = false
 
     var body: some View {
+        let title = media.title.display(titleLanguage)
         Button(action: action) {
             HStack(spacing: 12) {
                 AnimeCover(media: media)
                     .frame(width: 56, height: 84)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(media.title.display(titleLanguage))
-                        .font(.subheadline.weight(.medium)).lineLimit(2)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    if let status {
-                        Label(status.label, systemImage: status.systemImage).font(.caption2).foregroundStyle(.tint)
-                    }
-                    if let progress {
-                        ProgressView(value: min(max(progress, 0), 1))
-                            .progressViewStyle(.linear)
-                            .controlSize(.mini)
-                            .frame(maxWidth: 140)
-                            .accessibilityHidden(true)
-                    }
-                }
-                Spacer(minLength: 0)
+                DayCardCaption(title: title, detail: detail, status: status, progress: progress)
             }
             .padding(8)
             .background(.quaternary.opacity(isHovered ? 0.8 : 0.4), in: RoundedRectangle(cornerRadius: AppConstants.Layout.cardCornerRadius))
@@ -117,6 +103,63 @@ struct DayCard<MenuItems: View>: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu { menu() }
+        .accessibilityLabel([title, detail, status?.label].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// A day card's lines, centered beside the cover. Drawn in one piece, as the posters' are
+/// (`AnimeCardCaption`): dozens come into view each second of scrolling.
+private struct DayCardCaption: View {
+    let title: String
+    let detail: String
+    let status: ALListStatus?
+    let progress: Double?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private typealias Caption = AnimeCardCaption
+    private static let spacing: CGFloat = 4
+    private static let statusFont = NSFont.preferredFont(forTextStyle: .caption2)
+    private static var statusIcons: [ALListStatus: NSImage] = [:]
+
+    var body: some View {
+        Canvas { context, size in
+            let titleLines: CGFloat = Caption.wraps(title, Caption.titleFont, width: size.width) ? 2 : 1
+            let titleHeight = titleLines * Caption.lineHeights.title
+            let detailHeight = Caption.lineHeights.detail
+            var height = titleHeight + Self.spacing + detailHeight
+            if status != nil { height += Self.spacing + detailHeight }
+            if progress != nil { height += 2 * Self.spacing + 4 }
+            var y = ((size.height - height) / 2).rounded()
+            Caption.withAppKit(context, colorScheme) {
+                Caption.draw(title, Caption.titleFont, .labelColor, in: CGRect(x: 0, y: y, width: size.width, height: titleHeight + 3))
+                y += titleHeight + Self.spacing
+                Caption.draw(detail, Caption.detailFont, .secondaryLabelColor, in: CGRect(x: 0, y: y, width: size.width, height: detailHeight + 3))
+                y += detailHeight + Self.spacing
+                if let status {
+                    if let icon = Self.icon(status) {
+                        icon.draw(in: CGRect(x: 0, y: y + ((detailHeight - icon.size.height) / 2).rounded(), width: icon.size.width, height: icon.size.height),
+                                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                    }
+                    Caption.draw(status.label, Self.statusFont, .controlAccentColor, in: CGRect(x: 18, y: y, width: size.width - 18, height: detailHeight + 3))
+                    y += detailHeight + Self.spacing
+                }
+            }
+            if let progress {
+                let track = CGRect(x: 0, y: y + Self.spacing, width: min(size.width, 140), height: 4)
+                context.fill(Capsule().path(in: track), with: .color(.primary.opacity(0.12)))
+                let done = max(track.height, track.width * min(max(progress, 0), 1))
+                context.fill(Capsule().path(in: CGRect(origin: track.origin, size: CGSize(width: done, height: track.height))), with: .color(.accentColor))
+            }
+        }
+        .frame(height: 84)
+    }
+
+    private static func icon(_ status: ALListStatus) -> NSImage? {
+        if let made = statusIcons[status] { return made }
+        let look = NSImage.SymbolConfiguration(textStyle: .caption2).applying(.init(paletteColors: [.controlAccentColor]))
+        let icon = NSImage(systemSymbolName: status.systemImage, accessibilityDescription: nil)?.withSymbolConfiguration(look)
+        statusIcons[status] = icon
+        return icon
     }
 }
 
