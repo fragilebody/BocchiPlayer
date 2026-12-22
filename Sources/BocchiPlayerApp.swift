@@ -22,6 +22,13 @@ struct BocchiPlayerApp: App {
         ServerRegistry.register(.anilist) { AnimeServer() }
         // First, so the engine's lines from launch on reach its log file.
         BocchiDiagnostics.install()
+        #if DEBUG
+        // `KITA_CACHE=<folder>` (`AppConstants.Offline`) also for macOS's cache, which Clear Cache empties.
+        if ProcessInfo.processInfo.environment["KITA_CACHE"]?.isEmpty == false {
+            URLCache.shared = URLCache(memoryCapacity: 4 << 20, diskCapacity: 64 << 20,
+                                       directory: AppConstants.Offline.cacheFolder.appendingPathComponent("HTTP", isDirectory: true))
+        }
+        #endif
 
         if !AppConstants.isRunningTests {
             Task.detached(priority: .utility) {

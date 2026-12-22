@@ -441,10 +441,18 @@ private struct LibraryDetailsLoader: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.task(id: Key(id: anime.id, unwatched: anime.unwatched, isKnown: anime.media != nil, watchState: appState.watchStateRevision)) {
-            guard let media = anime.media else { return }
-            let loaded = await LibraryActions.details(of: media)
-            if !Task.isCancelled { details = loaded }
-        }
+        content
+            .task(id: Key(id: anime.id, unwatched: anime.unwatched, isKnown: anime.media != nil, watchState: appState.watchStateRevision)) {
+                await load()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .animeDataChanged)) { note in
+                if note.object as? Int == anime.id { Task { await load() } }
+            }
+    }
+
+    private func load() async {
+        guard let media = anime.media else { return }
+        let loaded = await LibraryActions.details(of: media)
+        if !Task.isCancelled { details = loaded }
     }
 }

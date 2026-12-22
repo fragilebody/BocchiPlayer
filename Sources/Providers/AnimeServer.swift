@@ -214,7 +214,8 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         let media = try await catalog.media(id)
         // The newest episode out: ani.zip and TMDB are asked again sooner while they have nothing for it.
         let latest = media.playableEpisodeCount > 0 ? media.playableEpisodeCount : nil
-        async let zip = catalog.aniZip.data(anilistId: media.id, malId: media.idMal, needing: latest)
+        async let zip = catalog.aniZip.data(anilistId: media.id, malId: media.idMal, needing: latest,
+                                            waitingAtMost: BocchiConstants.Cache.homeEpisodeDataWait)
         async let tmdb = TMDBMetadata.details(for: media, mappings: catalog.aniZip.kept(anilistId: media.id)?.mappings,
                                               needing: latest, waitingAtMost: BocchiConstants.TMDB.wait)
         return AniListMapper.episodes(media, zip: await zip, tmdb: await tmdb, language: language, history: history.snapshot)
@@ -247,9 +248,10 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
     /// ones AniList has would only be replaced a moment later.
     func knownPage(id: String) -> KnownPage? {
         guard case .media(let mediaId) = AnimeID(id), let media = catalog.inMemory(mediaId) else { return nil }
-        let zip = catalog.aniZip.inMemory(anilistId: mediaId)
+        let aniZip = catalog.aniZip.inMemory(anilistId: mediaId)
+        let zip = aniZip ?? nil
         let tmdb = TMDBMetadata.inMemory(mediaId)
-        let isComplete = (tmdb != nil || !TMDBClient.shared.isEnabled) && (zip != nil || media.playableEpisodeCount == 0)
+        let isComplete = (tmdb != nil || !TMDBClient.shared.isEnabled) && (aniZip != nil || media.playableEpisodeCount == 0)
         let snapshot = history.snapshot
         var item = AniListMapper.item(media, language: language, history: snapshot, mappings: zip?.mappings, tmdb: tmdb ?? nil)
         var episodes = media.isMovie ? [] : AniListMapper.episodes(media, zip: zip, tmdb: tmdb ?? nil, language: language, history: snapshot)
@@ -259,6 +261,15 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             for index in episodes.indices { episodes[index].artwork = [:] }
         }
         return KnownPage(item: item, episodes: episodes, isComplete: isComplete)
+    }
+
+    /// View ▸ Refresh on an anime's page: ani.zip's and TMDB's data too, for as long as a page waits.
+    @concurrent static func renewDetails(of media: ALMedia, catalog: AnimeCatalog = .shared) async {
+        async let zip = catalog.aniZip.data(anilistId: media.id, malId: media.idMal, policy: .refresh,
+                                            waitingAtMost: BocchiConstants.Cache.preloadWait)
+        async let tmdb = TMDBMetadata.details(for: media, mappings: catalog.aniZip.kept(anilistId: media.id)?.mappings,
+                                              policy: .refresh, waitingAtMost: BocchiConstants.Cache.preloadWait)
+        _ = await (zip, tmdb)
     }
 
     func setPlayed(_ played: Bool, itemId: String) async throws {
@@ -345,14 +356,27 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
     // MARK: - Artwork
 
     func artworkURL(for item: MediaItem, kind: ArtworkKind, pixelWidth: Int) -> URL? {
-        let token: String?
+        Self.artworkToken(for: item, kind: kind).flatMap { Self.imageURL($0, pixelWidth: pixelWidth) }
+    }
+
+    private static func artworkToken(for item: MediaItem, kind: ArtworkKind) -> String? {
         switch kind {
-        case .logo: token = item.artwork[.logo]
-        case .thumb: token = item.artwork[.thumb] ?? item.artwork[.backdrop] ?? item.artwork[.poster]
-        case .backdrop: token = item.artwork[.backdrop] ?? item.artwork[.thumb]
-        case .poster: token = item.artwork[.poster]
+        case .logo: item.artwork[.logo]
+        case .thumb: item.artwork[.thumb] ?? item.artwork[.backdrop] ?? item.artwork[.poster]
+        case .backdrop: item.artwork[.backdrop] ?? item.artwork[.thumb]
+        case .poster: item.artwork[.poster]
         }
-        return token.flatMap { Self.imageURL($0, pixelWidth: pixelWidth) }
+    }
+
+    /// An episode without a picture of its own shows its anime's artwork: kept once for the anime, not
+    /// once for each episode.
+    func artworkSource(for item: MediaItem, kind: ArtworkKind) -> ArtworkSource {
+        guard let token = Self.artworkToken(for: item, kind: kind) else { return ArtworkSource(ownerId: item.id, kind: kind, tag: nil) }
+        let anime = item.kind == .episode ? item.seriesId ?? item.id : item.id
+        for shared in [ArtworkKind.backdrop, .poster] where item.artwork[shared] == token {
+            return ArtworkSource(ownerId: anime, kind: shared, tag: token)
+        }
+        return ArtworkSource(ownerId: item.id, kind: kind, tag: token)
     }
 
     func personImageURL(for person: MediaPerson, pixelWidth: Int) -> URL? {

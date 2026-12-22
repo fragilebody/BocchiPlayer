@@ -21,7 +21,7 @@ nonisolated final class TMDBClient: Sendable {
     static let shared = TMDBClient()
 
     private let token: String?
-    private let session: URLSession
+    let session: URLSession
     private let folder: URL?
     private let now: @Sendable () -> Date
     private let memory = OSAllocatedUnfairLock(initialState: [String: (value: any Sendable, fetched: Date)]())
@@ -32,7 +32,7 @@ nonisolated final class TMDBClient: Sendable {
         var value: Value
     }
 
-    init(token: String? = TMDBClient.configuredToken, session: URLSession = .shared,
+    init(token: String? = TMDBClient.configuredToken, session: URLSession = .uncached,
          folder: URL? = TMDBClient.defaultFolder, now: @escaping @Sendable () -> Date = { Date() }) {
         self.token = token
         self.session = session
@@ -62,28 +62,39 @@ nonisolated final class TMDBClient: Sendable {
 
     // MARK: - Requests
 
+    /// How a kept answer may be used, and who to tell when a newer one comes in after it was.
+    struct Use: Sendable {
+        var policy: CachePolicy = .fresh
+        /// Any kept answer at once, renewed in the background when old.
+        var prefersKept = false
+        /// Only what is kept, however old; TMDB isn't asked.
+        var keptOnly = false
+        /// Called when renewing brought something else.
+        var renewed: @Sendable () -> Void = {}
+    }
+
     /// A series with its pictures and cast.
-    func show(_ id: Int, preferKept: Bool = false) async -> TMDBShow? {
+    func show(_ id: Int, _ use: Use = Use()) async -> TMDBShow? {
         await value("tv-\(id)", path: "/3/tv/\(id)",
                     query: ["append_to_response": "images,aggregate_credits", "include_image_language": "en,ja,null"],
-                    preferKept: preferKept) { _ in BocchiConstants.Cache.tmdb }
+                    use: use) { _ in BocchiConstants.Cache.tmdb }
     }
 
     /// A season's episodes. One still airing (or only just finished) is asked again sooner.
     /// - Parameter episode: An episode (TMDB's number) the caller needs: a kept season without its
-    ///   name is asked again after `missingEpisodeRetry`, and waited for even with `preferKept`.
-    func season(_ number: Int, of show: Int, preferKept: Bool = false, needing episode: Int? = nil) async -> TMDBSeason? {
-        await value("tv-\(show)-s\(number)", path: "/3/tv/\(show)/season/\(number)", query: [:], preferKept: preferKept,
+    ///   name is asked again after `missingEpisodeRetry`, and waited for even with `prefersKept`.
+    func season(_ number: Int, of show: Int, _ use: Use = Use(), needing episode: Int? = nil) async -> TMDBSeason? {
+        await value("tv-\(show)-s\(number)", path: "/3/tv/\(show)/season/\(number)", query: [:], use: use,
                     keptIsMissing: { (season: TMDBSeason) in Self.lacks(season, episode: episode) }) { (season: TMDBSeason) in
             Self.maxAge(of: season, now: self.now(), needing: episode)
         }
     }
 
     /// A film with its pictures and cast.
-    func movie(_ id: Int, preferKept: Bool = false) async -> TMDBMovie? {
+    func movie(_ id: Int, _ use: Use = Use()) async -> TMDBMovie? {
         await value("movie-\(id)", path: "/3/movie/\(id)",
                     query: ["append_to_response": "images,credits", "include_image_language": "en,ja,null"],
-                    preferKept: preferKept) { _ in BocchiConstants.Cache.tmdb }
+                    use: use) { _ in BocchiConstants.Cache.tmdb }
     }
 
     static func maxAge(of season: TMDBSeason, now: Date, needing episode: Int? = nil) -> TimeInterval {
@@ -111,19 +122,23 @@ nonisolated final class TMDBClient: Sendable {
     }
 
     /// The kept answer while it is young enough, else TMDB's, else the kept one however old.
-    /// - Parameters:
-    ///   - preferKept: Any kept answer at once, refreshed in the background when old.
-    ///   - keptIsMissing: Whether an old kept answer lacks what the caller came for, so it waits for
-    ///     TMDB's even with `preferKept`.
-    private func value<Value: Codable & Sendable>(_ key: String, path: String, query: [String: String], preferKept: Bool,
+    /// - Parameter keptIsMissing: Whether an old kept answer lacks what the caller came for, so it waits
+    ///   for TMDB's even with `prefersKept`.
+    private func value<Value: Codable & Equatable & Sendable>(_ key: String, path: String, query: [String: String], use: Use,
                                                   keptIsMissing: (Value) -> Bool = { _ in false },
                                                   maxAge: @escaping @Sendable (Value) -> TimeInterval) async -> Value? {
         guard token != nil else { return nil }
         let kept: (value: Value, fetched: Date)? = keptValue(key)
-        if let kept, now().timeIntervalSince(kept.fetched) < maxAge(kept.value) { return kept.value }
-        if let kept, preferKept, !keptIsMissing(kept.value) {
-            Task.detached(priority: .utility) { _ = await self.fetchShared(key, path: path, query: query) as Value? }
-            return kept.value
+        if use.keptOnly { return kept?.value }
+        if use.policy == .fresh, let kept {
+            if now().timeIntervalSince(kept.fetched) < maxAge(kept.value) { return kept.value }
+            if use.prefersKept, !keptIsMissing(kept.value) {
+                Task.detached(priority: .utility) {
+                    let new: Value? = await self.fetchShared(key, path: path, query: query)
+                    if let new, new != kept.value { use.renewed() }
+                }
+                return kept.value
+            }
         }
         return await fetchShared(key, path: path, query: query) ?? kept?.value
     }

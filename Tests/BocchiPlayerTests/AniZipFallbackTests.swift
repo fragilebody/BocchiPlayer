@@ -14,6 +14,8 @@ import Testing
 /// ani.zip as it answered for Dragon Ball Super: Beerus (AniList 206814, AniDB 19859) in November 2026.
 final class StubAniZip: URLProtocol {
     nonisolated(unsafe) static let asked = OSAllocatedUnfairLock(initialState: [String]())
+    /// Seconds before it answers.
+    nonisolated(unsafe) static let delay = OSAllocatedUnfairLock(initialState: 0.0)
 
     static func body(for query: String) -> String {
         if query.hasPrefix("anidb_id=19859") {
@@ -30,20 +32,25 @@ final class StubAniZip: URLProtocol {
         Self.asked.withLock { $0.append(query) }
         let status = query.contains("_id=40404") ? 404 : query.contains("_id=50300") ? 503 : 200
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(Self.body(for: query).utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let respond = {
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data(Self.body(for: query).utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        let delay = Self.delay.withLock { $0 }
+        if delay > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: respond) } else { respond() }
     }
 
     override func stopLoading() {}
 }
 
 @Suite(.serialized) struct AniZipFallbackTests {
-    private func client(aniDB: Int?, now: @escaping @Sendable () -> Date = { Date() }) -> AniZipClient {
+    func client(aniDB: Int?, now: @escaping @Sendable () -> Date = { Date() },
+                changed: @escaping @Sendable (Int) -> Void = { _ in }) -> AniZipClient {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubAniZip.self]
         StubAniZip.asked.withLock { $0.removeAll() }
-        return AniZipClient(session: URLSession(configuration: config), folder: nil, aniDBID: { _ in aniDB }, now: now)
+        return AniZipClient(session: URLSession(configuration: config), folder: nil, aniDBID: { _ in aniDB }, now: now, changed: changed)
     }
 
     /// An episode that came out after the kept answer (here 8, which ani.zip doesn't have yet) asks

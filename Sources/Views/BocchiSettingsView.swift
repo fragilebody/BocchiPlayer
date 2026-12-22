@@ -281,7 +281,7 @@ struct InterfaceSettingsTab: View {
     private func clearCache() {
         isClearing = true
         Task {
-            await Task.detached(priority: .utility) { BocchiCache.clear() }.value
+            await Task.detached(priority: .utility) { await BocchiCache.clear() }.value
             await measure()
             isClearing = false
         }

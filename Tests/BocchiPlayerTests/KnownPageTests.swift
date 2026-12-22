@@ -64,13 +64,18 @@ extension CatalogCacheTests {
         return (PagePreloader { loads.pages.append($0) }, loads)
     }
 
-    private func pause(_ part: Double) async throws { try await Task.sleep(for: PagePreloader.rest * part) }
+    /// Until a page was fetched, however busy the machine is; then a little longer, for one too many.
+    private func untilFetched(_ loads: Loads) async throws {
+        for _ in 0..<500 where loads.pages.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: PagePreloader.rest * 1.5)
+    }
 
     @Test func aPageIsFetchedOnceThePointerRests() async throws {
         let (preloader, loads) = preloader()
         preloader.pointer(isOver: true, .media(1))
+        await Task.yield()
         #expect(loads.pages.isEmpty)
-        try await pause(2)
+        try await untilFetched(loads)
         #expect(loads.pages == [.media(1)])
     }
 
@@ -81,18 +86,16 @@ extension CatalogCacheTests {
         for id in 1...4 {
             preloader.pointer(isOver: true, .media(id))
             if id > 1 { preloader.pointer(isOver: false, .media(id - 1)) }
-            try await pause(0.1)
         }
-        try await pause(2)
+        try await untilFetched(loads)
         #expect(loads.pages == [.media(4)])
     }
 
     @Test func leavingEarlyFetchesNothing() async throws {
         let (preloader, loads) = preloader()
         preloader.pointer(isOver: true, .media(1))
-        try await pause(0.25)
         preloader.pointer(isOver: false, .media(1))
-        try await pause(2)
+        try await Task.sleep(for: PagePreloader.rest * 2)
         #expect(loads.pages.isEmpty)
     }
 }

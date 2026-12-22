@@ -24,8 +24,18 @@ extension Notification.Name {
     /// An episode shown on Home came out generic ("Episode 11", the show's banner) and its title or
     /// picture has come in since (`AnimeServer.episodeItems`).
     nonisolated static let episodeDataChanged = Notification.Name("BocchiPlayer.episodeDataChanged")
+    /// ani.zip or TMDB had something new about an anime after a kept copy, or nothing, was shown of it.
+    /// `object` is the AniList id; an open page about it reads its data again.
+    nonisolated static let animeDataChanged = Notification.Name("BocchiPlayer.animeDataChanged")
     /// The signed-in AniList account, or what is known of it (its picture), changed.
     nonisolated static let viewerChanged = Notification.Name("BocchiPlayer.viewerChanged")
+}
+
+nonisolated extension NotificationCenter {
+    /// Posts `animeDataChanged`, on the main thread.
+    static func postAnimeDataChanged(_ mediaId: Int) {
+        Task { @MainActor in NotificationCenter.default.post(name: .animeDataChanged, object: mediaId) }
+    }
 }
 
 /// Whether a kept answer may be used.
@@ -196,13 +206,15 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         } received: { page, asked in
             self.remember(page.media, full: false, fetched: asked)
             return Page(media: page.media.map { self.current($0, asked: asked) }, hasNextPage: page.hasNextPage)
+        } shown: { page, fetched in
+            Page(media: self.shown(page.media, fetched: fetched), hasNextPage: page.hasNextPage)
         }
         return (result.media, result.hasNextPage)
     }
 
     /// The kept answer to a search, however old, without asking AniList.
     func cachedSearch(_ search: ALSearch, page: Int = 1, perPage: Int = 50) -> [ALMedia]? {
-        kept(searchKey(search, page: page, perPage: perPage), as: Page.self)?.value.media
+        kept(searchKey(search, page: page, perPage: perPage), as: Page.self).map { shown($0.value.media, fetched: $0.fetched) }
     }
 
     private func searchKey(_ search: ALSearch, page: Int, perPage: Int) -> String {
@@ -223,13 +235,18 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         } received: { lists, asked in
             self.remember(lists.values.flatMap { $0 }, full: false, fetched: asked)
             return self.withNewerChanges(lists, asked: asked)
+        } shown: { lists, fetched in
+            self.rememberKept(lists.values.flatMap { $0 }, fetched: fetched)
+            return lists
         }
         return stored.compactMapKeys(ALListStatus.init(rawValue:))
     }
 
     /// The kept lists, however old, without asking AniList.
     func cachedLists() -> [ALListStatus: [ALMedia]]? {
-        keptLists()?.value.compactMapKeys(ALListStatus.init(rawValue:))
+        guard let lists = keptLists() else { return nil }
+        rememberKept(lists.value.values.flatMap { $0 }, fetched: lists.fetched)
+        return lists.value.compactMapKeys(ALListStatus.init(rawValue:))
     }
 
     /// Episodes airing in a span. A week that is over is kept for a day; the current one for an hour.
@@ -243,6 +260,12 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             return entries.map { entry in
                 var entry = entry
                 entry.media = self.current(entry.media, asked: asked)
+                return entry
+            }
+        } shown: { entries, fetched in
+            zip(entries, self.shown(entries.map(\.media), fetched: fetched)).map { entry, media in
+                var entry = entry
+                entry.media = media
                 return entry
             }
         }
@@ -341,6 +364,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             return entry.media
         }
         patchLists(mediaId, changed: changed, change)
+        patchAnswers(mediaId, change)
         NotificationCenter.default.post(name: .animeChanged, object: mediaId)
     }
 
@@ -365,6 +389,19 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             lists[status.rawValue, default: []].insert(entry, at: 0)
         }
         store(key, lists, fetched: stored.fetched)
+    }
+
+    /// The same for the kept searches and schedules it is in, so they are right after a launch too.
+    private func patchAnswers(_ mediaId: Int, _ change: (inout ALMedia) -> Void) {
+        for (key, kept) in memory.withLock({ $0 }) {
+            if var page = kept.value as? Page, let index = page.media.firstIndex(where: { $0.id == mediaId }) {
+                change(&page.media[index])
+                store(key, page, fetched: kept.fetched)
+            } else if var entries = kept.value as? [ALScheduleEntry], entries.contains(where: { $0.media.id == mediaId }) {
+                for index in entries.indices where entries[index].media.id == mediaId { change(&entries[index].media) }
+                store(key, entries, fetched: kept.fetched)
+            }
+        }
     }
 
     /// Forgets the signed-in user's kept answers (sign-out).
@@ -404,11 +441,13 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     /// The kept answer for `key`, while young enough; else AniList's (shared with anyone already
     /// asking), kept with `received` run on it; else, when AniList fails, the kept one however old.
+    /// A kept answer is returned as `shown` makes it: list state can have changed since.
     private func query<T: Codable & Sendable>(_ key: String, maxAge: TimeInterval, policy: CachePolicy,
                                               fetch: @escaping @Sendable () async throws -> T,
-                                              received: @escaping @Sendable (T, Date) -> T) async throws -> T {
+                                              received: @escaping @Sendable (T, Date) -> T,
+                                              shown: (T, Date) -> T) async throws -> T {
         if policy == .fresh, let hit = kept(key, as: T.self), now().timeIntervalSince(hit.fetched) < maxAge {
-            return hit.value
+            return shown(hit.value, hit.fetched)
         }
         do {
             return try await shared(key, fetch) { value, asked in
@@ -417,7 +456,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
                 return value
             }
         } catch {
-            if !(error is CancellationError), let hit = kept(key, as: T.self) { return hit.value }
+            if !(error is CancellationError), let hit = kept(key, as: T.self) { return shown(hit.value, hit.fetched) }
             throw error
         }
     }
@@ -485,6 +524,19 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         media.mediaListEntry = newer.media.mediaListEntry
         media.isFavourite = newer.media.isFavourite ?? media.isFavourite
         return media
+    }
+
+    /// Entries of a kept answer as they are shown: with the newest list state.
+    private func shown(_ media: [ALMedia], fetched: Date) -> [ALMedia] {
+        rememberKept(media, fetched: fetched)
+        return media.map { current($0, asked: fetched) }
+    }
+
+    /// Entries of a kept answer nothing newer is known about: after a launch, all of them. A page opened
+    /// from a card starts with what is known (`AnimeServer.knownPage`).
+    private func rememberKept(_ media: [ALMedia], fetched: Date) {
+        let unknown = known.withLock { known in media.filter { known[$0.id].map { $0.fetched < fetched } ?? true } }
+        if !unknown.isEmpty { remember(unknown, full: false, fetched: fetched) }
     }
 
     /// The lists asked for at `asked`, with the entries changed since where they belong now.

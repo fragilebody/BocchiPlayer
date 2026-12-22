@@ -154,7 +154,8 @@ final class SourceResolver {
     }
 
     func playbackSource(for media: ALMedia, episode: Int) async throws -> PlaybackSource {
-        let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal)
+        let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode,
+                                                        waitingAtMost: BocchiConstants.Cache.playbackDataWait)
         let key = "\(media.id):\(episode)"
 
         if let picked = overrides.removeValue(forKey: key) {

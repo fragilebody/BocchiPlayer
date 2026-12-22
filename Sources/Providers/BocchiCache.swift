@@ -3,11 +3,13 @@
 //  BocchiPlayer
 //
 //  Everything kept while browsing, measured and cleared together for Settings: AniList's, ani.zip's
-//  and TMDB's answers, HTTP responses, and artwork. Watch history, the AniList sign-in, torrents and
+//  and TMDB's answers, the pages made of them (`OfflineStore`), HTTP responses, and artwork. Changes
+//  waiting to be sent to AniList stay. Watch history, the AniList sign-in, torrents and
 //  the anime id list (needed for skip segments and TMDB) are not part of it.
 //
 
 import Foundation
+import os
 import KitaCore
 
 nonisolated enum BocchiCache {
@@ -15,15 +17,21 @@ nonisolated enum BocchiCache {
     static func sizes() -> (metadata: Int, artwork: Int) {
         let folders = [AnimeCatalog.defaultFolder, AniZipClient.defaultFolder, TMDBClient.defaultFolder].compactMap { $0 }
         let metadata = folders.reduce(0) { $0 + size(of: $1) } + URLCache.shared.currentDiskUsage
+            + (OfflineStore.shared?.sizeOnDisk() ?? 0)
         return (metadata, ImageStore.shared.sizeOnDisk())
     }
 
-    static func clear() {
+    static func clear() async {
         AnimeCatalog.shared.clearCache()
         AniZipClient.shared.clearCache()
         TMDBClient.shared.clearCache()
         TMDBMetadata.forget()
         HomeBannerPictures.forget()
+        do {
+            try await OfflineStore.shared?.clearCache()
+        } catch {
+            Log.offline.error("Could not clear the kept pages: \(error.localizedDescription, privacy: .public)")
+        }
         URLCache.shared.removeAllCachedResponses()
         ImageStore.shared.removeAll(keepingPinned: true)
     }

@@ -33,11 +33,13 @@ enum BocchiConstants {
         static let schedule: TimeInterval = 6 * 3600
         static let pastSchedule: TimeInterval = 3 * 24 * 3600
         static let aniZip: TimeInterval = 24 * 3600
-        /// An ani.zip answer without AniDB's id (`AniZipClient.maxAge`).
+        /// An ani.zip answer without AniDB's id, or that it has nothing (`AniZipClient.maxAge`).
         static let aniZipUnlinked: TimeInterval = 3600
-        /// How long the home rows wait for ani.zip's episode pictures and titles not kept yet.
+        /// How long pages and the home rows wait for ani.zip's episode pictures and titles not kept yet.
         static let homeEpisodeDataWait: Duration = .seconds(3)
-        /// How long a page fetched ahead (`PagePreloader`) waits for ani.zip and TMDB before it goes on to the pictures.
+        /// How long finding a torrent waits for ani.zip's ids, which some sources search by.
+        static let playbackDataWait: Duration = .seconds(10)
+        /// How long a page fetched ahead (`PagePreloader`), or refreshed, waits for ani.zip and TMDB before it goes on to the pictures.
         static let preloadWait: Duration = .seconds(10)
         /// How soon ani.zip or TMDB are asked again for an episode their kept answer has nothing
         /// for (it came out since): often enough to pick it up, without asking on every visit for

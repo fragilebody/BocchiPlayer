@@ -80,25 +80,33 @@ nonisolated struct AniZipData: Codable, Hashable, Sendable {
     var hasZeroEpisode: Bool { episodes?["0"] != nil }
 }
 
+/// Episode data, kept in memory and on disk by how old it is (`maxAge`), also "it has none". An old copy
+/// is used at once and renewed in the background; everyone asking for the same anime shares one request.
 nonisolated final class AniZipClient: Sendable {
     static let shared = AniZipClient()
 
-    private let session: URLSession
+    let session: URLSession
     private let folder: URL?
-    private let cache = OSAllocatedUnfairLock(initialState: [Int: (data: AniZipData, fetched: Date)]())
+    private let cache = OSAllocatedUnfairLock(initialState: [Int: Kept]())
+    private let inFlight = OSAllocatedUnfairLock(initialState: [Int: Task<AniZipData?, any Error>]())
     /// An AniList entry's AniDB id from elsewhere (Fribb's anime-lists, `AnimeIDMap`).
     private let aniDBID: @Sendable (Int) async -> Int?
     private let now: @Sendable () -> Date
+    /// Told of an anime whose data came in, or changed, after a caller was answered without it.
+    private let changed: @Sendable (Int) -> Void
 
-    private struct Kept: Codable { var fetched: Date; var data: AniZipData }
+    /// `data` is nil when ani.zip has none.
+    private struct Kept: Codable { var fetched: Date; var data: AniZipData? }
 
-    init(session: URLSession = .shared, folder: URL? = AniZipClient.defaultFolder,
+    init(session: URLSession = .uncached, folder: URL? = AniZipClient.defaultFolder,
          aniDBID: @escaping @Sendable (Int) async -> Int? = { await AnimeIDMap.shared.aniDBID(aniList: $0) },
-         now: @escaping @Sendable () -> Date = { Date() }) {
+         now: @escaping @Sendable () -> Date = { Date() },
+         changed: @escaping @Sendable (Int) -> Void = { NotificationCenter.postAnimeDataChanged($0) }) {
         self.session = session
         self.folder = folder
         self.aniDBID = aniDBID
         self.now = now
+        self.changed = changed
         if let folder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
     }
 
@@ -106,19 +114,30 @@ nonisolated final class AniZipClient: Sendable {
         AnimeCatalog.defaultFolder?.deletingLastPathComponent().appendingPathComponent("AniZip", isDirectory: true)
     }
 
-    /// Episode data for an AniList id (falling back to the MAL id). Nil when ani.zip has none.
-    /// Kept in memory and on disk for `BocchiConstants.Cache.aniZip`; the kept copy is also used
-    /// when ani.zip can't be reached.
-    /// - Parameter episode: An episode the caller needs: a kept copy without its title is asked
-    ///   again sooner (`isFresh`).
-    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil) async -> AniZipData? {
-        (try? await answer(anilistId: anilistId, malId: malId, needing: episode)) ?? nil
+    // MARK: - Asking
+
+    /// Episode data for an AniList id (falling back to the MAL id). Nil when ani.zip has none, or can't be
+    /// reached and nothing is kept. A kept copy comes at once, however old; the new one is there the next time.
+    /// - Parameter episode: An episode the caller needs. A kept copy without its title is asked again sooner
+    ///   (`isFresh`), and then waited for.
+    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil, policy: CachePolicy = .fresh) async -> AniZipData? {
+        if policy == .fresh, let kept = keptCopy(anilistId), kept.data != nil, !Self.lacks(kept.data, episode: episode) {
+            if !isFresh(kept, needing: episode) { renew(anilistId, malId, shown: kept.data) }
+            return kept.data
+        }
+        return (try? await answer(anilistId: anilistId, malId: malId, needing: episode, policy: policy)) ?? nil
     }
 
-    /// `data`, waiting no longer than `limit`; then the kept copy, however old. The answer still
-    /// comes in for the next time.
-    func data(anilistId: Int, malId: Int?, waitingAtMost limit: Duration) async -> AniZipData? {
-        await withTimeLimit(limit) { await self.data(anilistId: anilistId, malId: malId) } ?? kept(anilistId: anilistId)
+    /// `data`, waiting no longer than `limit`; then the kept copy, however old. An open page hears of the
+    /// answer when it comes in after all.
+    func data(anilistId: Int, malId: Int?, needing episode: Int? = nil, policy: CachePolicy = .fresh,
+              waitingAtMost limit: Duration) async -> AniZipData? {
+        if let answer = await withTimeLimit(limit, { await self.data(anilistId: anilistId, malId: malId, needing: episode, policy: policy) }) {
+            return answer
+        }
+        let kept = kept(anilistId: anilistId)
+        renew(anilistId, malId, shown: kept)
+        return kept
     }
 
     /// ani.zip didn't answer, or not in a way that says anything about the anime.
@@ -127,12 +146,45 @@ nonisolated final class AniZipClient: Sendable {
         var errorDescription: String? { "ani.zip: \(underlying.localizedDescription)" }
     }
 
-    /// `data`, telling "it has none" (nil) from "it couldn't be reached" (an error).
-    func answer(anilistId: Int, malId: Int?, needing episode: Int? = nil) async throws -> AniZipData? {
-        let kept = cache.withLock({ $0[anilistId] }) ?? readKept(anilistId)
-        if let kept, Self.isFresh(kept.data, fetched: kept.fetched, now: now(), needing: episode) {
-            return kept.data
+    /// ani.zip's answer, unless the kept one is still fresh. Tells "it has none" (nil) from "it couldn't be
+    /// reached" (an error; with an old copy kept, that copy).
+    func answer(anilistId: Int, malId: Int?, needing episode: Int? = nil, policy: CachePolicy = .fresh) async throws -> AniZipData? {
+        let kept = keptCopy(anilistId)
+        if policy == .fresh, let kept, isFresh(kept, needing: episode) { return kept.data }
+        do {
+            return try await shared(anilistId, malId)
+        } catch {
+            if let data = kept?.data { return data }
+            throw error
         }
+    }
+
+    /// Asks again in the background, and tells when that brings something else than what was `shown`.
+    private func renew(_ anilistId: Int, _ malId: Int?, shown: AniZipData?) {
+        Task.detached(priority: .utility) {
+            guard let new = try? await self.shared(anilistId, malId), new != shown else { return }
+            self.changed(anilistId)
+        }
+    }
+
+    /// One request for everyone asking about the anime meanwhile. It goes on when a caller stops waiting.
+    private func shared(_ anilistId: Int, _ malId: Int?) async throws -> AniZipData? {
+        let task = inFlight.withLock { tasks in
+            if let running = tasks[anilistId] { return running }
+            let task = Task.detached(priority: .userInitiated) {
+                defer { self.inFlight.withLock { _ = $0.removeValue(forKey: anilistId) } }
+                // Once it had data, "none" is a hiccup.
+                let data = try await self.ask(anilistId, malId) ?? self.kept(anilistId: anilistId)
+                self.keep(anilistId, data)
+                return data
+            }
+            tasks[anilistId] = task
+            return task
+        }
+        return try await task.value
+    }
+
+    private func ask(_ anilistId: Int, _ malId: Int?) async throws -> AniZipData? {
         var failure: Error?
         func fetch(_ query: String) async -> AniZipData? {
             do { return try await self.fetch(query) } catch { failure = error; return nil }
@@ -148,34 +200,35 @@ nonisolated final class AniZipClient: Sendable {
             if full.mappings?.mal_id == nil { full.mappings?.mal_id = malId ?? result?.mappings?.mal_id }
             result = full
         }
-        guard let result else {
-            if let kept { return kept.data }
-            if let failure { throw Unavailable(underlying: failure) }
-            return nil
-        }
-        let fetched = now()
-        cache.withLock { $0[anilistId] = (result, fetched) }
-        if let url = folder?.appendingPathComponent("\(anilistId).json"),
-           let encoded = try? JSONEncoder().encode(Kept(fetched: fetched, data: result)) {
-            try? encoded.write(to: url, options: .atomic)
-        }
+        if result == nil, let failure { throw Unavailable(underlying: failure) }
         return result
     }
 
+    // MARK: - Keeping
+
     /// How long an answer is kept. One without AniDB's id is asked for again sooner: ani.zip or the
     /// anime-lists may link the entry any day.
-    static func maxAge(_ data: AniZipData) -> TimeInterval {
-        data.mappings?.anidb_id == nil ? BocchiConstants.Cache.aniZipUnlinked : BocchiConstants.Cache.aniZip
+    static func maxAge(_ data: AniZipData?) -> TimeInterval {
+        data?.mappings?.anidb_id == nil ? BocchiConstants.Cache.aniZipUnlinked : BocchiConstants.Cache.aniZip
     }
 
     /// Whether a kept answer can be used as it is: younger than `maxAge`, and when an episode is
     /// needed, with that episode's title or younger than `missingEpisodeRetry`. An episode that has
     /// just come out is missing from the copy kept before it aired; ani.zip may have it now.
-    static func isFresh(_ data: AniZipData, fetched: Date, now: Date, needing episode: Int?) -> Bool {
+    static func isFresh(_ data: AniZipData?, fetched: Date, now: Date, needing episode: Int?) -> Bool {
         let age = now.timeIntervalSince(fetched)
         guard age < maxAge(data) else { return false }
-        if let episode, data.episode(episode)?.bestTitle == nil { return age < BocchiConstants.Cache.missingEpisodeRetry }
-        return true
+        return !lacks(data, episode: episode) || age < BocchiConstants.Cache.missingEpisodeRetry
+    }
+
+    /// Whether `data` has episodes, but no title for this one.
+    private static func lacks(_ data: AniZipData?, episode: Int?) -> Bool {
+        guard let episode, let data else { return false }
+        return data.episode(episode)?.bestTitle == nil
+    }
+
+    private func isFresh(_ kept: Kept, needing episode: Int?) -> Bool {
+        Self.isFresh(kept.data, fetched: kept.fetched, now: now(), needing: episode)
     }
 
     /// Forgets every kept answer, in memory and on disk.
@@ -187,19 +240,31 @@ nonisolated final class AniZipClient: Sendable {
     }
 
     /// The kept copy, however old, without asking ani.zip.
-    func kept(anilistId: Int) -> AniZipData? {
-        (cache.withLock({ $0[anilistId] }) ?? readKept(anilistId))?.data
-    }
+    func kept(anilistId: Int) -> AniZipData? { keptCopy(anilistId)?.data }
 
-    /// The copy in memory, for a page being opened: `kept` may read a file.
-    func inMemory(anilistId: Int) -> AniZipData? { cache.withLock { $0[anilistId]?.data } }
+    /// The answer in memory, also "it has none", for a page being opened: `kept` may read a file. Nil when
+    /// it hasn't been asked for.
+    func inMemory(anilistId: Int) -> AniZipData?? { cache.withLock { $0[anilistId].map(\.data) } }
 
-    private func readKept(_ anilistId: Int) -> (data: AniZipData, fetched: Date)? {
-        guard let url = folder?.appendingPathComponent("\(anilistId).json"), let raw = try? Data(contentsOf: url),
+    private func keptCopy(_ anilistId: Int) -> Kept? {
+        if let kept = cache.withLock({ $0[anilistId] }) { return kept }
+        guard let url = file(anilistId), let raw = try? Data(contentsOf: url),
               let kept = try? JSONDecoder().decode(Kept.self, from: raw) else { return nil }
-        cache.withLock { $0[anilistId] = (kept.data, kept.fetched) }
-        return (kept.data, kept.fetched)
+        // Not over an answer that came in meanwhile.
+        return cache.withLock { cache in
+            if let newer = cache[anilistId] { return newer }
+            cache[anilistId] = kept
+            return kept
+        }
     }
+
+    private func keep(_ anilistId: Int, _ data: AniZipData?) {
+        let kept = Kept(fetched: now(), data: data)
+        cache.withLock { $0[anilistId] = kept }
+        if let url = file(anilistId), let encoded = try? JSONEncoder().encode(kept) { try? encoded.write(to: url, options: .atomic) }
+    }
+
+    private func file(_ anilistId: Int) -> URL? { folder?.appendingPathComponent("\(anilistId).json") }
 
     /// - Returns: Nil when ani.zip has nothing for `query`, or nothing that can be read.
     private func fetch(_ query: String) async throws -> AniZipData? {

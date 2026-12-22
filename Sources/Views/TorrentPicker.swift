@@ -54,7 +54,8 @@ final class TorrentPickerPresenter: ObservableObject {
         Task {
             defer { isSearching = false }
             do {
-                let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal)
+                let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode,
+                                                                waitingAtMost: BocchiConstants.Cache.playbackDataWait)
                 let search = try await SourceResolver.shared.search(media: media, episode: episode, zip: zip)
                 let picked = try await pick(media: media, episode: episode, search: search, autoplay: false)
                 SourceResolver.shared.override(picked, mediaId: media.id, episode: episode)

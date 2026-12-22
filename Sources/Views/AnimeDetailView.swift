@@ -115,6 +115,8 @@ struct AnimeDetailView: View {
                 seenRefresh = navigation.refreshToken
                 await anime.load(policy: .refresh)
                 await model.load()
+                if let media = anime.media { await AnimeServer.renewDetails(of: media) }
+                await model.load()
                 return
             }
             async let page: Void = model.load()
@@ -124,6 +126,10 @@ struct AnimeDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
             guard let id = note.object as? Int, id == anime.mediaId else { return }
             anime.refreshFromCatalog()
+            Task { await model.load() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .animeDataChanged)) { note in
+            guard let id = note.object as? Int, id == anime.mediaId else { return }
             Task { await model.load() }
         }
     }

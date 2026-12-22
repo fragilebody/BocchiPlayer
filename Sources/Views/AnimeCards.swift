@@ -86,8 +86,14 @@ struct AnimePosterCard: View {
     }
 
     private var nextAiringLabel: String? {
-        guard let next = media.nextAiringEpisode, let seconds = next.timeUntilAiring else { return nil }
-        return "Ep \(next.episode) in \(Self.shortDuration(seconds))"
+        Self.airingLabel(media.nextAiringEpisode, now: Date())
+    }
+
+    /// From when it airs: the time left in AniList's answer is from when that was fetched, hours ago maybe.
+    static func airingLabel(_ next: ALNextAiring?, now: Date) -> String? {
+        guard let next, let airingAt = next.airingAt else { return nil }
+        let seconds = airingAt - Int(now.timeIntervalSince1970)
+        return seconds > 0 ? "Ep \(next.episode) in \(shortDuration(seconds))" : nil
     }
 
     static func shortDuration(_ seconds: Int) -> String {
