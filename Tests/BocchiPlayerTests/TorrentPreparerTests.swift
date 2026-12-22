@@ -128,12 +128,25 @@ import KitaCore
         try await session.wait { seeding.status.state == .seeding }
 
         let picked = Self.result(seeding.infoHash, "Batch")
-        session.preparer.prepare(picked)
+        // For the next episode at first, and then in the picker.
+        session.preparer.prepare(picked, between: ("al:1:1", "al:1:2"))
         let handle = try #require(session.service.engine.torrent(infoHash: seeding.infoHash))
         handle.connectPeer(host: "127.0.0.1", port: seeder.listenPort)
         try await session.wait { handle.hasMetadata }
         try await Task.sleep(for: .milliseconds(700))
         #expect(handle.status.totalDownloaded == 0 && handle.status.peers == 1)
+        // Its peers hear that we want data only once the picker counts down, and no longer when that stops.
+        session.preparer.setIsAboutToPlay(true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(handle.askedPeers == 0)
+        session.preparer.prepare(picked)
+        session.preparer.setIsAboutToPlay(true)
+        try await session.wait { handle.readyPeers == 1 }
+        session.preparer.setIsAboutToPlay(false)
+        try await session.wait { handle.askedPeers == 0 }
+        session.preparer.setIsAboutToPlay(true)
+        try await session.wait { handle.readyPeers == 1 }
+        #expect(handle.status.totalDownloaded == 0)
         #expect(try FileManager.default.contentsOfDirectory(atPath: session.downloads.path).isEmpty)
 
         session.preparer.take(picked)

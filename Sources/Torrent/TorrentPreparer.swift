@@ -6,6 +6,10 @@
 //  and the next episode's near the end of the one playing. It only connects and gets the file list, so
 //  nothing is downloaded or written to disk for a torrent nobody chose. Playing then starts at once.
 //
+//  In the last seconds of the countdown its peers are also told that we want data (`setIsAboutToPlay`): a
+//  busy one takes 10 to 20 seconds to give us an upload slot. Never for the next episode, as the slot would
+//  be kept from others for minutes.
+//
 //  One torrent at a time. Until it is chosen it is not one of the user's: `TorrentService.torrents`, and
 //  with it the Torrents page, the sharing limits and what is kept for the next launch, leave it out.
 //
@@ -50,10 +54,19 @@ final class TorrentPreparer {
         }
     }
 
+    /// Whether the picker's torrent plays in a few seconds, unless the user steps in.
+    func setIsAboutToPlay(_ isAboutToPlay: Bool) {
+        guard isForNext == nil, let hash = service.preparedHash else { return }
+        service.engine.torrent(infoHash: hash)?.setEarlyInterest(isAboutToPlay)
+    }
+
     /// `result` was chosen: if it was prepared it goes on as the user's, otherwise what was is left.
     func take(_ result: TorrentResult) {
         let hash = Self.hash(of: result, magnet: TorrentRanker.magnet(for: result, trackers: []))
         guard service.preparedHash == hash else { return drop() }
+        if let handle = service.engine.torrent(infoHash: hash) {
+            Log.playback.notice("Chosen after preparing it: \(handle.status.peers) peers, \(handle.readyPeers) of them ready to send")
+        }
         service.preparedHash = nil
         isForNext = nil
     }

@@ -172,9 +172,20 @@ struct TorrentPickerSheet: View {
         .onChange(of: search.best?.id, initial: true) {
             if followsBest { selection = search.best?.id }
             // It plays in a few seconds: by then it has peers.
-            if counting, let best = search.best { TorrentPreparer.shared.prepare(best) }
+            if counting, let best = search.best {
+                TorrentPreparer.shared.prepare(best)
+                TorrentPreparer.shared.setIsAboutToPlay(isAboutToPlay)
+            }
+        }
+        .onChange(of: isAboutToPlay) {
+            // Choosing one ends the countdown as well, and that one is about to play.
+            guard TorrentPickerPresenter.shared.request?.id == request.id else { return }
+            TorrentPreparer.shared.setIsAboutToPlay(isAboutToPlay)
         }
     }
+
+    /// The seconds are counting down, and nobody has stepped in.
+    private var isAboutToPlay: Bool { counting && !waitsForSources }
 
     private var waitsForSources: Bool { !search.allAnswered && patience > 0 }
 
