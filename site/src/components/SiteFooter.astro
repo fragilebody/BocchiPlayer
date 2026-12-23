@@ -1,0 +1,30 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+---
+
+{/* The front page's footer. */}
+<footer class="site-footer not-content">
+	<a href="https://github.com/fragilebody/BocchiPlayer"><Icon name="github" size="1.1rem" /> GitHub</a>
+</footer>
+
+<style>
+	.site-footer {
+		display: flex;
+		justify-content: center;
+		margin-top: 4rem;
+		padding-top: 1.5rem;
+		border-top: 1px solid var(--sl-color-hairline);
+	}
+	a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.25rem;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+		text-decoration: none;
+	}
+	a:hover {
+		color: var(--sl-color-white);
+	}
+</style>

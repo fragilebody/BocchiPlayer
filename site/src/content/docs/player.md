@@ -5,7 +5,7 @@ description: Upscaling, subtitles, skipping intros, Picture in Picture, screensh
 
 ## Upscaling
 
-Choose an upscaler in **Video ▸ Upscaling**, also while a video plays. They double the size of SDR video up to 1080p.
+Choose an upscaler in **Video ▸ Upscaling**. You can switch between them while watching. They double the size of SDR video up to 1080p.
 
 | Upscaler | What it does |
 |---|---|
