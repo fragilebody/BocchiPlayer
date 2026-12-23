@@ -43,6 +43,7 @@ jobs:
           path: _monorepo/BocchiPlayer
           ref: ${{ github.event.release.tag_name }}
 
+      # Comes from cache-torrentkit.yml: keep the path and key the same there.
       - name: Restore cached TorrentKitCore.xcframework
         id: cache-torrentkit
         uses: actions/cache@v4

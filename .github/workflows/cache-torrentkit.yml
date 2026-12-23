@@ -1,0 +1,57 @@
+name: Cache TorrentKit
+
+# Releases can only use caches made on main, not those of another tag. Run this after TorrentKit changed.
+# The schedule keeps the cache: GitHub deletes one that wasn't used for 7 days.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1,4"
+
+permissions:
+  contents: read
+
+concurrency: cache-torrentkit
+
+jobs:
+  cache:
+    runs-on: xcode-27
+    steps:
+      - name: Check required secrets
+        env:
+          MONOREPO_TOKEN: ${{ secrets.MONOREPO_TOKEN }}
+          MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
+        run: |
+          if [[ -z "$MONOREPO_TOKEN" || -z "$MONOREPO_REPO" ]]; then
+            echo "ERROR: Configure MONOREPO_TOKEN and MONOREPO_REPO in repository Actions secrets." >&2
+            exit 1
+          fi
+
+      - name: Configure git credentials for private dependencies
+        env:
+          MONOREPO_TOKEN: ${{ secrets.MONOREPO_TOKEN }}
+        run: |
+          git config --global --add url."https://x-access-token:${MONOREPO_TOKEN}@github.com/".insteadOf "git@github-fragilebody:"
+          git config --global --add url."https://x-access-token:${MONOREPO_TOKEN}@github.com/".insteadOf "ssh://git@github-fragilebody/"
+          git config --global --add url."https://x-access-token:${MONOREPO_TOKEN}@github.com/".insteadOf "git@github.com:"
+
+      - name: Checkout build workspace
+        env:
+          MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
+          MONOREPO_BRANCH: ${{ vars.MONOREPO_BRANCH || 'main' }}
+        run: git clone --depth 1 --branch "$MONOREPO_BRANCH" "git@github-fragilebody:${MONOREPO_REPO}.git" _monorepo
+
+      - name: Restore cached TorrentKitCore.xcframework
+        id: cache-torrentkit
+        uses: actions/cache@v4
+        with:
+          path: _monorepo/Packages/TorrentKit/Frameworks/TorrentKitCore.xcframework
+          key: torrentkit-macos15-arm64-${{ hashFiles('_monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh', '_monorepo/Packages/TorrentKit/scripts/patches/**', '_monorepo/Packages/TorrentKit/Wrapper/**') }}
+
+      - name: Build TorrentKitCore.xcframework (on cache miss)
+        if: steps.cache-torrentkit.outputs.cache-hit != 'true'
+        run: |
+          brew install cmake ninja openssl@3
+          _monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh >/tmp/torrentkit-build.log 2>&1 || {
+            tail -n 50 /tmp/torrentkit-build.log >&2
+            exit 1
+          }
