@@ -15,9 +15,10 @@ jobs:
         env:
           MONOREPO_TOKEN: ${{ secrets.MONOREPO_TOKEN }}
           MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: |
-          if [[ -z "$MONOREPO_TOKEN" || -z "$MONOREPO_REPO" ]]; then
-            echo "ERROR: Configure MONOREPO_TOKEN and MONOREPO_REPO in repository Actions secrets." >&2
+          if [[ -z "$MONOREPO_TOKEN" || -z "$MONOREPO_REPO" || -z "$TMDB_TOKEN" ]]; then
+            echo "ERROR: Configure MONOREPO_TOKEN, MONOREPO_REPO and TMDB_TOKEN in repository Actions secrets." >&2
             exit 1
           fi
 
@@ -60,6 +61,12 @@ jobs:
             exit 1
           }
 
+      - name: Add the TMDB token
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: plutil -create xml1 Secrets.plist && plutil -insert TMDBReadAccessToken -string "$TMDB_TOKEN" Secrets.plist
+        working-directory: _monorepo/BocchiPlayer/Sources/Config
+
       - name: Build and audit Release DMG
         id: build
         env:
@@ -67,7 +74,7 @@ jobs:
         run: |
           VERSION="${RELEASE_TAG#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          _monorepo/scripts/release-bocchi.sh --version "$VERSION" --quiet
+          _monorepo/scripts/release-bocchi.sh --version "$VERSION" --include-tmdb-secrets --quiet
           DMG="_monorepo/dist/BocchiPlayer-${VERSION}-arm64.dmg"
           (cd _monorepo/dist && shasum -a 256 "BocchiPlayer-${VERSION}-arm64.dmg" > "BocchiPlayer-${VERSION}-arm64.dmg.sha256")
           echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
