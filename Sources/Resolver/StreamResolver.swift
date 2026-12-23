@@ -226,15 +226,16 @@ final class StreamResolver {
 
     /// For `AnimeServer`, which runs off the main actor.
     static func resolve(media: ALMedia, episode: Int, request: PlaybackRequest) async throws -> PlaybackSource {
-        BufferingStatus.begin(.init(generation: request.generation))
-        return try await shared.playbackSource(for: media, episode: episode)
+        let attempt = BufferingStatus.Attempt(generation: request.generation)
+        BufferingStatus.begin(attempt)
+        return try await shared.playbackSource(for: media, episode: episode, attempt: attempt)
     }
 
     static func wantsStream(mediaId: Int, episode: Int) -> Bool {
         shared.wantsStream(mediaId: mediaId, episode: episode)
     }
 
-    func playbackSource(for media: ALMedia, episode: Int) async throws -> PlaybackSource {
+    func playbackSource(for media: ALMedia, episode: Int, attempt: BufferingStatus.Attempt) async throws -> PlaybackSource {
         if let picked = overrides.removeValue(forKey: "\(media.id):\(episode)") {
             Log.playback.notice("Streaming \(media.id) episode \(episode) from the pick: \(picked.providerName, privacy: .public) \(picked.server, privacy: .public)")
             return await picked.playbackSource()
@@ -260,7 +261,10 @@ final class StreamResolver {
             } catch {
                 problems.append("\(provider.manifest.name): \(ExtensionRuntime.describe(error))")
             }
-            PlayerEventLog.shared.add(.warning, "\(provider.manifest.name) had no stream that works.", detail: problems.last)
+            // The user may play something else by now, with a log of its own.
+            if attempt.isCurrent {
+                PlayerEventLog.shared.add(.warning, "\(provider.manifest.name) had no stream that works.", detail: problems.last)
+            }
         }
         PlaybackManager.shared.preparationMessage = nil
         Log.playback.error("No stream for \(media.id) episode \(episode): \(problems.joined(separator: "; "), privacy: .public)")
