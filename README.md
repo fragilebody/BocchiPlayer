@@ -4,6 +4,8 @@ A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI,
 
 ![example screenshot](example.webp)
 
+Guides are in [`site/`](site/src/content/docs).
+
 ## Features
 
 - AniList Integration:

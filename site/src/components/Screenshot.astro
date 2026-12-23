@@ -1,0 +1,19 @@
+---
+import { screenshot, widths } from '../lib/screenshot';
+
+interface Props {
+	alt: string;
+}
+
+const largest = widths[widths.length - 1];
+const { info } = await screenshot(largest);
+---
+
+<img
+	src={`/screenshot-${largest}.webp`}
+	srcset={widths.map((width) => `/screenshot-${width}.webp ${width}w`).join(', ')}
+	sizes="(min-width: 72rem) 67.5rem, 100vw"
+	width={info.width}
+	height={info.height}
+	alt={Astro.props.alt}
+/>

@@ -1,0 +1,48 @@
+---
+title: BocchiPlayer
+description: A native macOS player for anime, with BitTorrent streaming, AniList, styled subtitles and real-time upscaling.
+template: splash
+editUrl: false
+hero:
+  tagline: A native macOS player for anime. Streams over BitTorrent and keeps your AniList up to date.
+  image:
+    file: ../../../../Sources/AppIcon.icon/Assets/Bocchi.svg
+    alt: ''
+  actions:
+    - text: Download
+      link: https://github.com/fragilebody/BocchiPlayer/releases/latest
+      icon: down-arrow
+    - text: Get started
+      link: /install/
+      variant: secondary
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import Screenshot from '../../components/Screenshot.astro';
+
+<Screenshot alt="BocchiPlayer's Home page, with a featured anime, the next episodes to watch and a planning list" />
+
+<CardGrid>
+	<Card title="Streams torrents" icon="rocket">
+		Plays episodes over BitTorrent while they download. Online streams work too.
+	</Card>
+	<Card title="Works with AniList" icon="list-format">
+		Browse what's airing, manage your lists, and have your progress updated as you watch.
+	</Card>
+	<Card title="Styled subtitles" icon="comment">
+		ASS and SSA subtitles look the way they were made, also in Picture in Picture.
+	</Card>
+	<Card title="Real-time upscaling" icon="magnifier">
+		ArtCNN and Tomori upscale video up to 1080p while it plays.
+	</Card>
+	<Card title="Made for the Mac" icon="laptop">
+		Written in Swift, SwiftUI and Metal, with hardware decoding and HDR.
+	</Card>
+	<Card title="Your own videos" icon="open-book">
+		Add files and folders to the Library, and it finds which anime they belong to.
+	</Card>
+</CardGrid>
+
+Needs a Mac with Apple silicon and macOS 15 or later. Free and open source under the MIT License.
+
+BocchiPlayer comes without any sources for anime or other media. You [add your own](/sources/).

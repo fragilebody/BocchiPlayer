@@ -1,0 +1,9 @@
+dist/
+.astro/
+.cloudflare/
+.wrangler/
+node_modules/
+npm-debug.log*
+.env*
+.dev.vars*
+.DS_Store
