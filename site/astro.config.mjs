@@ -13,11 +13,12 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'BocchiPlayer',
-			description: 'A native macOS player for anime, with BitTorrent streaming and AniList.',
+			description: 'A native macOS player for anime, with BitTorrent and online streaming, and AniList.',
 			logo: { src: '../Sources/AppIcon.icon/Assets/Bocchi.svg', alt: '' },
 			social: [{ icon: 'github', label: 'GitHub', href: repository }],
 			editLink: { baseUrl: `${repository}/edit/main/site/` },
 			customCss: ['./src/styles/custom.css'],
+			components: { Search: './src/components/Search.astro' },
 			head: site
 				? [
 						{ tag: 'meta', attrs: { property: 'og:image', content: `${site}/social.png` } },

@@ -1,10 +1,10 @@
 ---
 title: BocchiPlayer
-description: A native macOS player for anime, with BitTorrent streaming, AniList, styled subtitles and real-time upscaling.
+description: A native macOS player for anime, with BitTorrent and online streaming, AniList, styled subtitles and real-time upscaling.
 template: splash
 editUrl: false
 hero:
-  tagline: A native macOS player for anime. Streams over BitTorrent and keeps your AniList up to date.
+  tagline: A native macOS player for anime. Streams torrents and online sources, and keeps your AniList up to date.
   actions:
     - text: Download
       link: https://github.com/fragilebody/BocchiPlayer/releases/latest
@@ -21,7 +21,10 @@ import Screenshot from '../../components/Screenshot.astro';
 
 <CardGrid>
 	<Card title="Streams torrents" icon="rocket">
-		Plays episodes over BitTorrent while they download. Online streams work too.
+		Plays episodes over BitTorrent while they download, and picks the best torrent for you.
+	</Card>
+	<Card title="Streams online" icon="laptop">
+		Or plays them straight from online sources, through Seanime extensions. No torrents involved.
 	</Card>
 	<Card title="Works with AniList" icon="list-format">
 		Browse what's airing, manage your lists, and have your progress updated as you watch.
@@ -29,11 +32,8 @@ import Screenshot from '../../components/Screenshot.astro';
 	<Card title="Styled subtitles" icon="comment">
 		ASS and SSA subtitles look the way they were made, also in Picture in Picture.
 	</Card>
-	<Card title="Real-time upscaling" icon="magnifier">
-		ArtCNN and Tomori upscale video up to 1080p while it plays.
-	</Card>
-	<Card title="Made for the Mac" icon="laptop">
-		Written in Swift, SwiftUI and Metal, with hardware decoding and HDR.
+	<Card title="A sharper picture" icon="magnifier">
+		Hardware decoding, HDR, and real-time upscaling with ArtCNN and Tomori.
 	</Card>
 	<Card title="Your own videos" icon="open-book">
 		Add files and folders to the Library, and it finds which anime they belong to.

@@ -1,0 +1,50 @@
+---
+// The search with a link to the guides beside it: this part of the header is there at every width.
+import Default from '@astrojs/starlight/components/Search.astro';
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+<div class="bar">
+	<Default />
+	<a href="/install/" class:list={{ current: hasSidebar }}>Docs</a>
+</div>
+
+<style>
+	.bar {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	a {
+		padding: 0.375rem 0.75rem;
+		border-radius: 0.5rem;
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+		font-weight: 500;
+		text-decoration: none;
+	}
+
+	a:hover,
+	.current {
+		color: var(--sl-color-white);
+	}
+
+	a:hover {
+		background: var(--site-selected);
+	}
+
+	@media (max-width: 49.99rem) {
+		a {
+			order: -1;
+		}
+	}
+
+	@media (min-width: 50rem) {
+		a {
+			margin-inline-start: auto;
+		}
+	}
+</style>

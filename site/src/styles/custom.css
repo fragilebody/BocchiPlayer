@@ -1,6 +1,6 @@
 /*
 	Deep blue-black in the dark, cool white in the light. The colour on the front page comes from the
-	screenshot's artwork. Pink is muted, and only on small things: links, the current page and the focus ring.
+	screenshot's artwork. Pink is only on small things: links, the current page and the focus ring.
 */
 :root {
 	--sl-color-gray-1: hsl(240, 10%, 94%);
@@ -11,9 +11,9 @@
 	--sl-color-gray-6: hsl(240, 10%, 11%);
 	--sl-color-black: hsl(240, 14%, 6%);
 
-	--sl-color-accent-low: hsl(345, 10%, 19%);
-	--sl-color-accent: hsl(345, 22%, 50%);
-	--sl-color-accent-high: hsl(345, 32%, 78%);
+	--sl-color-accent-low: hsl(342, 25%, 19%);
+	--sl-color-accent: hsl(342, 65%, 60%);
+	--sl-color-accent-high: hsl(342, 85%, 79%);
 
 	--sl-color-bg-nav: hsl(240, 14%, 6%, 0.72);
 	--sl-color-bg-sidebar: hsl(240, 12%, 8%);
@@ -36,9 +36,9 @@
 	--sl-color-gray-7: hsl(240, 15%, 97%);
 	--sl-color-black: hsl(240, 25%, 98.5%);
 
-	--sl-color-accent-low: hsl(345, 20%, 92%);
-	--sl-color-accent: hsl(345, 25%, 45%);
-	--sl-color-accent-high: hsl(345, 30%, 35%);
+	--sl-color-accent-low: hsl(342, 60%, 94%);
+	--sl-color-accent: hsl(340, 65%, 50%);
+	--sl-color-accent-high: hsl(340, 65%, 42%);
 
 	--sl-color-bg-nav: hsl(240, 25%, 98.5%, 0.78);
 	--sl-color-bg-sidebar: hsl(240, 18%, 96.5%);
