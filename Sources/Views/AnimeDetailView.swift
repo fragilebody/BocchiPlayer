@@ -120,7 +120,7 @@ struct AnimeDetailView: View {
                 .hideSharedToolbarBackground()
             }
         }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .clearWindowToolbar()
         .onChange(of: model.isFilled, initial: true) { _, isFilled in
             if isFilled, !isCovered { appState.pageSlide.ready() }
         }

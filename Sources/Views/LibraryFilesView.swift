@@ -42,7 +42,7 @@ struct LibraryFilesView: View {
         // The header has it.
         .toolbar(removing: .title)
         // As on the anime's page: coming back from there, the bar would flash over its artwork.
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .clearWindowToolbar()
         // Everything it lists is in memory.
         .onAppear { appState.pageSlide.ready() }
         // Its last file is gone, or belongs to another anime now.

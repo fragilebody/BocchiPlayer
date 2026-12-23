@@ -223,7 +223,7 @@ struct AnimeHomeView: View {
         .navigationTitle("Home")
         // The banner's picture and the rows run up behind the toolbar, which has only its buttons.
         .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .clearWindowToolbar()
         .task(id: HomeReloadKey(server: appState.serverID, isOffline: reachability.isOffline,
                                 revision: appState.watchStateRevision, sections: settings.homeSections,
                                 refresh: navigation.refreshToken)) {
