@@ -43,8 +43,9 @@ export function Detail({ route }: { route: Route }) {
 
 	const overview = (isSeries && focus?.overview) || details?.description;
 	const minutes = focus?.minutes || details?.minutes || 0;
+	// Can take the focus itself: Safari doesn't give it to a clicked button, and the arrow keys need it.
 	return (
-		<div class={isScrolled ? 'detail scrolled' : 'detail'} onKeyDown={onKeyDown}>
+		<div class={isScrolled ? 'detail scrolled' : 'detail'} tabIndex={-1} onKeyDown={onKeyDown}>
 			<header class="toolbar">
 				<div class="toolbar-title">
 					<strong>{card.title}</strong>
@@ -102,7 +103,7 @@ export function Detail({ route }: { route: Route }) {
 				</div>
 
 				<div class="action-bar">
-					<button type="button" class="pill" onClick={() => note('list')}>
+					<button type="button" class="pill" aria-disabled="true">
 						<Icon name={card.entry?.status ?? 'plus'} size={14} />
 						{card.entry ? statusNames[card.entry.status] : 'Add to List'}
 						<Icon name="down" size={12} />
@@ -112,7 +113,7 @@ export function Detail({ route }: { route: Route }) {
 							Progress {progress}/{card.episodes ?? '?'}
 						</span>
 					)}
-					<button type="button" class={card.entry?.score ? 'rate rated' : 'rate'} onClick={() => note('list')}>
+					<button type="button" class={card.entry?.score ? 'rate rated' : 'rate'} aria-disabled="true">
 						<Icon name="star" size={13} isFilled={!!card.entry?.score} />
 						{card.entry?.score || 'Rate'}
 					</button>
@@ -180,9 +181,8 @@ export function Detail({ route }: { route: Route }) {
 }
 
 function RoundButton({ icon, isOn, kind, label }: { icon: 'COMPLETED' | 'heart'; isOn: boolean; kind: string; label: string }) {
-	const { note } = useStore();
 	return (
-		<button type="button" class={`circle glass ${kind}${isOn ? ' on' : ''}`} title={label} aria-label={label} onClick={() => note('list')}>
+		<button type="button" class={`circle glass ${kind}${isOn ? ' on' : ''}`} title={label} aria-label={label} aria-disabled="true">
 			<Icon name={icon} size={20} isFilled={isOn} />
 		</button>
 	);

@@ -12,13 +12,15 @@ hero:
     - text: Download
       link: https://github.com/fragilebody/BocchiPlayer/releases/latest
       icon: down-arrow
+      attrs:
+        target: _blank
+        rel: noopener
     - text: Get started
       link: /install/
       variant: secondary
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
-import Credits from '../../components/Credits.astro';
 import Demo from '../../components/Demo.astro';
 
 <Demo
@@ -50,5 +52,3 @@ import Demo from '../../components/Demo.astro';
 Needs a Mac with Apple silicon and macOS 15 or later.
 
 BocchiPlayer comes without any sources for anime or other media. You [add your own](/sources/).
-
-<Credits />

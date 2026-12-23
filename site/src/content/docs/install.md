@@ -5,7 +5,7 @@ description: Download BocchiPlayer, open it for the first time, and keep it up t
 
 You need a Mac with **Apple silicon** and **macOS 15 (Sequoia)** or later.
 
-1. Download the latest `.dmg` from [GitHub](https://github.com/fragilebody/BocchiPlayer/releases/latest).
+1. Download the latest `.dmg` from <a href="https://github.com/fragilebody/BocchiPlayer/releases/latest" target="_blank" rel="noopener">GitHub</a>.
 2. Open it and drag **BocchiPlayer** into **Applications**.
 3. Open Terminal and run:
 

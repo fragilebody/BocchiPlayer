@@ -709,6 +709,8 @@
 	display: flex;
 	gap: 16px;
 	overflow-x: auto;
+	/* At its end the browser doesn't go to another page. */
+	overscroll-behavior-x: contain;
 	/* Room for the growing card, its shadow and the selection's ring. */
 	margin: -10px 0;
 	padding: 10px 24px 10px calc(var(--left) + 24px);
@@ -1512,6 +1514,24 @@
 	opacity: 0.4;
 }
 
+/* In the middle of the page, above the row of days, while there is room beside the buttons. */
+.bocchi-demo .stage {
+	container-type: inline-size;
+}
+
+.bocchi-demo .weeks {
+	position: absolute;
+	left: calc((var(--left) + 100%) / 2);
+	transform: translateX(-50%);
+}
+
+@container (max-width: 61rem) {
+	.bocchi-demo .app:not(.no-sidebar) .weeks {
+		position: static;
+		transform: none;
+	}
+}
+
 .bocchi-demo .weeks,
 .bocchi-demo .segments,
 .bocchi-demo .on-lists {
@@ -1553,6 +1573,10 @@
 	height: 29px;
 	padding: 0 11px;
 	border-radius: 15px;
+}
+
+.bocchi-demo .segments button:disabled {
+	opacity: 0.35;
 }
 
 .bocchi-demo .segments button[aria-pressed='true'] {
@@ -1677,6 +1701,234 @@
 	align-items: center;
 	height: 56px;
 	color: var(--text-2);
+}
+
+.bocchi-demo .detail {
+	outline: none;
+}
+
+/* The Library */
+.bocchi-demo .album {
+	display: flex;
+	gap: 24px;
+	margin-bottom: 40px;
+}
+
+.bocchi-demo .album-cover {
+	flex: none;
+	width: 130px;
+	height: 195px;
+}
+
+.bocchi-demo .album-body {
+	flex: 1;
+	min-width: 0;
+}
+
+.bocchi-demo .app .album-body h3 {
+	font-size: 17px;
+	font-weight: 700;
+}
+
+.bocchi-demo .album-facts {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	margin: 2px 0 10px;
+	color: var(--text-2);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.bocchi-demo .file {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 7px 0;
+	border-top: 1px solid rgb(var(--ink) / 0.09);
+}
+
+.bocchi-demo .file.large {
+	gap: 18px;
+	padding: 12px 0;
+}
+
+.bocchi-demo .file.large:last-child {
+	border-bottom: 1px solid rgb(var(--ink) / 0.09);
+}
+
+.bocchi-demo .still {
+	flex: none;
+	width: 80px;
+	height: 45px;
+	border-radius: 6px;
+}
+
+.bocchi-demo .large .still {
+	width: 160px;
+	height: 90px;
+}
+
+.bocchi-demo .still-play {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgb(0 0 0 / 0.35);
+	color: #fff;
+	opacity: 0;
+}
+
+.bocchi-demo .file:hover .still-play,
+.bocchi-demo .still:focus-visible .still-play {
+	opacity: 1;
+}
+
+.bocchi-demo .still-bar {
+	position: absolute;
+	inset: auto auto 0 0;
+	height: 3px;
+	background: var(--accent-fill);
+}
+
+.bocchi-demo .file-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.bocchi-demo .file-title,
+.bocchi-demo .file-overview {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.bocchi-demo .large .file-title {
+	font-weight: 700;
+}
+
+.bocchi-demo .file-overview {
+	margin-top: 2px;
+	color: var(--text-2);
+	font-size: 12px;
+}
+
+.bocchi-demo .file-facts {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	color: var(--text-2);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.bocchi-demo .file-size {
+	min-width: 62px;
+	text-align: right;
+}
+
+.bocchi-demo .unwatched {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	min-width: 22px;
+	padding: 4px 6px;
+	border-radius: 11px;
+	background: rgb(0 0 0 / 0.65);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 14px;
+	text-align: center;
+}
+
+.bocchi-demo .scroll.files {
+	padding: 60px 32px 32px calc(var(--left) + 32px);
+}
+
+.bocchi-demo .files-header {
+	display: flex;
+	align-items: flex-end;
+	gap: 28px;
+	margin-bottom: 28px;
+}
+
+.bocchi-demo .files-cover {
+	flex: none;
+	width: 176px;
+	height: 264px;
+	box-shadow: 0 4px 20px rgb(0 0 0 / 0.2);
+}
+
+.bocchi-demo .files-text {
+	max-width: 640px;
+}
+
+.bocchi-demo .app .files-text h3 {
+	margin-bottom: 4px;
+	font-size: 26px;
+	font-weight: 700;
+	line-height: 1.2;
+}
+
+.bocchi-demo .files-text p {
+	color: var(--text-2);
+	line-height: 1.5;
+}
+
+.bocchi-demo .app .files-overview {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	line-clamp: 3;
+	margin: 10px 0 16px;
+}
+
+.bocchi-demo .files-actions {
+	display: flex;
+	gap: 10px;
+}
+
+.bocchi-demo .bordered {
+	padding: 6px 14px;
+	border-radius: 14px;
+	background: rgb(var(--ink) / 0.1);
+}
+
+/* Torrents */
+.bocchi-demo .torrents {
+	position: absolute;
+	inset: 52px 0 0 var(--left);
+	display: flex;
+	flex-direction: column;
+}
+
+.bocchi-demo .torrent-columns {
+	display: grid;
+	grid-template-columns: minmax(180px, 1fr) 110px 80px 80px 80px 60px 60px;
+	margin: 0 10px;
+	border-bottom: 1px solid rgb(var(--ink) / 0.09);
+	color: var(--text-2);
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.bocchi-demo .torrent-columns span {
+	padding: 7px 8px;
+}
+
+.bocchi-demo .torrent-columns span + span {
+	border-left: 1px solid rgb(var(--ink) / 0.09);
+}
+
+.bocchi-demo .torrent-rows {
+	flex: 1;
+	margin: 4px 10px 10px;
+	background: repeating-linear-gradient(transparent 0 40px, rgb(var(--ink) / 0.045) 40px 80px);
+	border-radius: 6px;
 }
 
 /* Why something doesn't work here */

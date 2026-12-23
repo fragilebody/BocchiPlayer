@@ -3,13 +3,14 @@ import { useContext, useEffect, useState } from 'preact/hooks';
 import type { Card, Details, HomeData, ListStatus } from '../types';
 import type { Filters } from './filters';
 
-export type Section = 'home' | 'search' | 'schedule' | 'history' | ListStatus;
+export type Section = 'home' | 'search' | 'schedule' | 'history' | 'torrents' | 'library' | ListStatus;
 
-/** An anime's page that is open. The same anime can be open twice, so each has its own key. */
+/** An anime's page that is open, or its files in the Library. The same can be open twice, so each has its own key. */
 export interface Route {
 	key: number;
 	id: number;
 	episode?: number;
+	isFiles?: boolean;
 }
 
 export interface SearchState {
@@ -18,8 +19,8 @@ export interface SearchState {
 	sort: string;
 }
 
-/** Why something doesn't work here. */
-export type Note = 'play' | 'sources' | 'list' | 'dub';
+/** Why something doesn't work here. What would change a list just does nothing (the user's choice). */
+export type Note = 'play' | 'sources';
 
 export interface Store extends HomeData {
 	card: (id: number) => Card;
@@ -29,6 +30,8 @@ export interface Store extends HomeData {
 	go: (section: Section) => void;
 	/** Opens an anime's page. */
 	show: (id: number, episode?: number) => void;
+	/** Opens an anime's files in the Library. */
+	showFiles: (id: number) => void;
 	search: SearchState;
 	setSearch: (change: Partial<SearchState>) => void;
 	/** Search with these filters, with a way back to here. */

@@ -17,7 +17,7 @@ interface Slot {
 
 /** What airs in a week, day by day (`ScheduleView`). */
 export function Schedule() {
-	const { cards, now, note, show } = useStore();
+	const { cards, now, show } = useStore();
 	const [week, setWeek] = useState(0);
 	const [onListOnly, setOnListOnly] = useState(false);
 	const [inView, setInView] = useState(0);
@@ -85,7 +85,7 @@ export function Schedule() {
 					<button type="button" aria-pressed="true">
 						Subbed
 					</button>
-					<button type="button" aria-pressed="false" onClick={() => note('dub')}>
+					<button type="button" aria-pressed="false" aria-disabled="true">
 						Dubbed
 					</button>
 				</div>
@@ -142,7 +142,7 @@ const topInset = 88;
 
 /** What was played, latest first (`HistoryView`). */
 export function History() {
-	const { history, card, now, note, show } = useStore();
+	const { history, card, now, show } = useStore();
 	const [text, setText] = useState('');
 	const today = dayStart(new Date(now ?? 0));
 	const shown = history.filter((viewing) => matchesText(card(viewing.id), text));
@@ -157,7 +157,7 @@ export function History() {
 	return (
 		<>
 			<Toolbar title="History" detail={shown.length === history.length ? `${history.length} episodes` : `${shown.length} of ${history.length} episodes`}>
-				<button type="button" class="round glass" title="Clear History…" aria-label="Clear History…" onClick={() => note('list')}>
+				<button type="button" class="round glass" title="Clear History…" aria-label="Clear History…" aria-disabled="true">
 					<Icon name="trash" size={16} />
 				</button>
 				<SearchField prompt="Filter by title" text={text} onText={setText} />

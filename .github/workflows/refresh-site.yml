@@ -5,7 +5,8 @@ name: Refresh Website
 on:
   workflow_dispatch:
   schedule:
-    - cron: "23 7 * * 1"
+    # About every two weeks: cron can't count weeks.
+    - cron: "23 7 1,15 * *"
 
 permissions: {}
 

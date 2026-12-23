@@ -50,7 +50,14 @@ export function SearchField({ prompt, text, onText }: { prompt: string; text: st
 }
 
 /** A toolbar button with a panel under it. */
-export function Popover({ label, icon, isWide, children }: { label: string; icon: ComponentChildren; isWide?: boolean; children: (close: () => void) => ComponentChildren }) {
+export interface PopoverProps {
+	label: string;
+	icon: ComponentChildren;
+	isWide?: boolean;
+	children: (close: () => void) => ComponentChildren;
+}
+
+export function Popover({ label, icon, isWide, children }: PopoverProps) {
 	const [isOpen, setOpen] = useState(false);
 	const place = useRef<HTMLDivElement>(null);
 	const id = useId();
@@ -91,6 +98,18 @@ export function Row({ children, class: name = '', centered }: { children: Compon
 		row.current.scrollTo({ left: wanted, behavior: row.current.dataset.centered ? 'smooth' : 'instant' });
 		row.current.dataset.centered = 'yes';
 	}, [centered]);
+	useEffect(() => {
+		// Safari goes a page back or forward once a row is at its end; `overscroll-behavior` alone doesn't always stop it.
+		const onWheel = (event: WheelEvent) => {
+			const { scrollLeft, clientWidth, scrollWidth } = row.current!;
+			const isSideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+			const isAtEnd = event.deltaX < 0 ? scrollLeft <= 0 : scrollLeft + clientWidth >= scrollWidth - 1;
+			if (isSideways && isAtEnd) event.preventDefault();
+		};
+		const current = row.current!;
+		current.addEventListener('wheel', onWheel, { passive: false });
+		return () => current.removeEventListener('wheel', onWheel);
+	}, []);
 	return (
 		<div
 			class={`row ${name}`}

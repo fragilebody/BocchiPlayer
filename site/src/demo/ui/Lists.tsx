@@ -152,7 +152,14 @@ const Pick = ({ label, value, choices, onPick }: { label: string; value?: string
 	</label>
 );
 
-function SortButton({ choices, sort, onSort, order }: { choices: Choice[]; sort: string; onSort: (sort: string) => void; order?: [boolean, (isAscending: boolean) => void] }) {
+interface SortButtonProps {
+	choices: Choice[];
+	sort: string;
+	onSort: (sort: string) => void;
+	order?: [isAscending: boolean, setAscending: (isAscending: boolean) => void];
+}
+
+export function SortButton({ choices, sort, onSort, order }: SortButtonProps) {
 	const item = (label: string, isOn: boolean, pick: () => void, close: () => void) => (
 		<button
 			key={label}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { HomeData, ListStatus } from '../types';
 import { History, Schedule } from './Days';
 import { Detail } from './Detail';
@@ -6,6 +6,7 @@ import { noFilters } from './filters';
 import { listStatuses, statusNames } from './format';
 import { Home } from './Home';
 import type { IconName } from './icons';
+import { Files, Library, Torrents } from './Library';
 import { List, Search } from './Lists';
 import { Icon } from './parts';
 import { loadDetails, StoreContext, type Note, type Route, type SearchState, type Section, type Store } from './store';
@@ -60,6 +61,18 @@ export default function App({ data, avatar, download }: Props) {
 		return () => document.removeEventListener('pointerdown', outside);
 	}, [isActive]);
 
+	// Once it scrolls, a swipe to the side in it doesn't take the browser to another page (Safari).
+	useEffect(() => {
+		const current = root.current;
+		if (!isActive || !current) return;
+		const onWheel = (event: WheelEvent) => {
+			const isInRow = (event.target as Element).closest('.row');
+			if (!isInRow && Math.abs(event.deltaX) > Math.abs(event.deltaY)) event.preventDefault();
+		};
+		current.addEventListener('wheel', onWheel, { passive: false });
+		return () => current.removeEventListener('wheel', onWheel);
+	}, [isActive]);
+
 	useEffect(() => {
 		if (!isSliding) return;
 		const timer = setTimeout(() => {
@@ -78,11 +91,15 @@ export default function App({ data, avatar, download }: Props) {
 		const turn = ++opening.current;
 		await Promise.race([loadDetails(id).catch(() => {}), new Promise((done) => setTimeout(done, waitTime))]);
 		// Something else was clicked meanwhile.
-		if (turn !== opening.current) return;
-		setLeaving(null);
-		setPath((path) => [...path, { key: ++lastKey, id, episode }]);
-		setSliding(true);
+		if (turn === opening.current) push({ id, episode });
 	}, []);
+	const push = (route: Omit<Route, 'key'>) => {
+		opening.current++;
+		setLeaving(null);
+		setPath((path) => [...path, { key: ++lastKey, ...route }]);
+		setSliding(true);
+	};
+	const showFiles = useCallback((id: number) => push({ id, isFiles: true }), []);
 	const go = useCallback((section: Section) => {
 		opening.current++;
 		setSection(section);
@@ -120,8 +137,8 @@ export default function App({ data, avatar, download }: Props) {
 	}
 
 	const store = useMemo<Store>(
-		() => ({ ...data, card: (id) => cards.get(id)!, now, section, go, show, search, setSearch, openSearch, openList, note: setNote }),
-		[data, cards, now, section, search, go, show, setSearch, openSearch, openList],
+		() => ({ ...data, card: (id) => cards.get(id)!, now, section, go, show, showFiles, search, setSearch, openSearch, openList, note: setNote }),
+		[data, cards, now, section, search, go, show, showFiles, setSearch, openSearch, openList],
 	);
 
 	const pages = leaving ? [...path, leaving] : path;
@@ -144,10 +161,7 @@ export default function App({ data, avatar, download }: Props) {
 				aria-label="Demo of BocchiPlayer"
 				onPointerDown={() => setActive(true)}
 				onPointerLeave={(event) => event.pointerType === 'mouse' && !(event.buttons & 1) && setActive(false)}
-				onKeyDown={(event) => {
-					if (event.key === 'Tab') setActive(true);
-					if (event.key === 'Escape' && note) setNote(null);
-				}}
+				onKeyDown={(event) => event.key === 'Tab' && setActive(true)}
 			>
 				<div class="stage" inert={!!note}>
 					<div class={stance(-1)} inert={!isFront(-1)}>
@@ -159,13 +173,17 @@ export default function App({ data, avatar, download }: Props) {
 							<Schedule />
 						) : section === 'history' ? (
 							<History />
+						) : section === 'torrents' ? (
+							<Torrents />
+						) : section === 'library' ? (
+							<Library />
 						) : (
 							<List key={section} status={section} />
 						)}
 					</div>
 					{pages.map((route, index) => (
 						<div key={route.key} class={stance(index)} inert={!isFront(index)}>
-							<Detail route={route} />
+							{route.isFiles ? <Files id={route.id} /> : <Detail route={route} />}
 						</div>
 					))}
 				</div>
@@ -205,7 +223,7 @@ interface SidebarProps {
 	isHidden: boolean;
 }
 
-/** The sidebar (`SidebarView`). Torrents and Library have no page here. */
+/** The sidebar (`SidebarView`). */
 function Sidebar({ section, avatar, go, counts, isHidden }: SidebarProps) {
 	const [isOpen, setOpen] = useState(true);
 	const item = (own: Section, icon: IconName, label: string, badge?: number) => (
@@ -227,14 +245,8 @@ function Sidebar({ section, avatar, go, counts, isHidden }: SidebarProps) {
 				</button>
 				{isOpen && listStatuses.map((status) => item(status, status, statusNames[status], counts[status]))}
 				<div class="group">Downloads</div>
-				<div class="item still">
-					<Icon name="torrents" size={17} />
-					<span>Torrents</span>
-				</div>
-				<div class="item still">
-					<Icon name="library" size={17} />
-					<span>Library</span>
-				</div>
+				{item('torrents', 'torrents', 'Torrents')}
+				{item('library', 'library', 'Library')}
 			</div>
 			<div class="account">
 				<img src={avatar} alt="" width="24" height="24" />
@@ -250,18 +262,21 @@ function Sidebar({ section, avatar, go, counts, isHidden }: SidebarProps) {
 const notes: Record<Note, [title: string, text: string]> = {
 	play: ['Playback needs the app', 'This is a demo in your browser. Download BocchiPlayer to play episodes.'],
 	sources: ['Sources need the app', 'In the app, this is where you choose a torrent or an online stream.'],
-	list: ['This is a demo account', 'In the app, your changes go to your own AniList.'],
-	dub: ['Only subbed airings here', 'The app also shows when English dubs come out.'],
 };
 
 function NoteSheet({ note, download, onClose }: { note: Note; download: string; onClose: () => void }) {
 	const [title, text] = notes[note];
 	const close = useRef<HTMLButtonElement>(null);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const before = document.activeElement as HTMLElement | null;
 		close.current?.focus({ preventScroll: true });
 		return () => before?.focus({ preventScroll: true });
 	}, []);
+	useLayoutEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+		document.addEventListener('keydown', onKeyDown);
+		return () => document.removeEventListener('keydown', onKeyDown);
+	}, [onClose]);
 	return (
 		<div class="sheet-place" onClick={(event) => event.target === event.currentTarget && onClose()}>
 			<div class="sheet" role="dialog" aria-modal="true" aria-label={title}>
@@ -271,7 +286,9 @@ function NoteSheet({ note, download, onClose }: { note: Note; download: string; 
 					<button type="button" ref={close} onClick={onClose}>
 						Close
 					</button>
-					<a href={download}>Download</a>
+					<a href={download} target="_blank" rel="noopener">
+						Download
+					</a>
 				</div>
 			</div>
 		</div>

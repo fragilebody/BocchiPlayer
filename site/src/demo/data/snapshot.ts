@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { onDisk } from '../library';
 import type { Airing, Chart, Season } from '../types';
 import * as anilist from './anilist';
 import { artwork, tmdbPlaces, zip, zipTitle, type Artwork } from './extras';
@@ -7,10 +8,10 @@ import { mapLimited } from './http';
 import { cacheFolder } from './pictures';
 
 /** Goes up when the shape below changes: older copies are then left alone. */
-const version = 1;
+const version = 2;
 /** Builds within this time share one copy, and ask nobody. */
 const maxAge = 24 * 3600 * 1000;
-/** The most episodes shown of one anime, the newest. */
+/** The most episodes shown of one anime, the newest. The Library's need their first. */
 const maxEpisodes = 26;
 
 export interface SnapshotEpisode {
@@ -48,7 +49,7 @@ function playable(media: anilist.Media, airings: Airing[]): number {
 
 async function ask(): Promise<Snapshot> {
 	const charts = await anilist.charts();
-	const found = await anilist.media([...new Set(Object.values(charts).flat())]);
+	const found = await anilist.media([...new Set([...Object.values(charts).flat(), ...onDisk.map(({ id }) => id)])]);
 	if (found.length < 30) throw new Error(`AniList has only ${found.length} anime`);
 	const airings = await anilist.airings(found.filter((media) => media.status !== 'FINISHED').map((media) => media.id));
 	let failures = 0;
@@ -59,7 +60,7 @@ async function ask(): Promise<Snapshot> {
 		const pictures = await artwork(places?.get(media.id), more).catch(failed);
 		const own = airings.get(media.id) ?? [];
 		const aired = playable(media, own);
-		const first = Math.max(1, aired - maxEpisodes + 1);
+		const first = onDisk.some(({ id }) => id === media.id) ? 1 : Math.max(1, aired - maxEpisodes + 1);
 		return {
 			media,
 			aired,

@@ -1,3 +1,4 @@
+import { onDisk } from '../library';
 import type { ListEntry, Viewing } from '../types';
 import type { Snapshot, SnapshotAnime } from './snapshot';
 
@@ -26,6 +27,13 @@ function chance(id: number, purpose: string): number {
 export function account({ charts, anime }: Snapshot): Account {
 	const all = new Map(anime.map((one) => [one.media.id, one]));
 	const entries = new Map<number, ListEntry>();
+	// The Library's: the first is being watched and has its last episode on disk left, the others are done.
+	onDisk.forEach(({ id, count }, index) => {
+		const one = all.get(id);
+		if (!one) return;
+		if (index === 0) entries.set(id, { status: 'CURRENT', progress: count - 1, score: 0, updated: 0, started: 6 });
+		else entries.set(id, { status: 'COMPLETED', progress: one.aired, score: 10, updated: 30, started: 60, completed: 30 });
+	});
 
 	function pick(ids: number[], count: number, isRight: (one: SnapshotAnime) => boolean, entry: (one: SnapshotAnime) => ListEntry) {
 		ids.map((id) => all.get(id))
@@ -40,7 +48,7 @@ export function account({ charts, anime }: Snapshot): Account {
 	const isFinished = (one: SnapshotAnime) => one.media.status === 'FINISHED';
 	const hasPictures = (one: SnapshotAnime) => one.episodes.filter((episode) => episode.image).length >= 3;
 
-	pick(charts.airingNow, 6, (one) => isSeries(one) && one.aired >= 3 && one.aired <= 60 && hasPictures(one), (one) => ({
+	pick(charts.airingNow, 5, (one) => isSeries(one) && one.aired >= 3 && one.aired <= 60 && hasPictures(one), (one) => ({
 		status: 'CURRENT',
 		progress: Math.max(1, one.aired - Math.floor(chance(one.media.id, 'behind') * 3)),
 		score: 0,
@@ -55,7 +63,7 @@ export function account({ charts, anime }: Snapshot): Account {
 		started: 500,
 		completed: 420,
 	}));
-	pick(charts.popular, 10, isFinished, (one) => ({
+	pick(charts.popular, 9, isFinished, (one) => ({
 		status: 'COMPLETED',
 		progress: one.media.episodes ?? one.aired,
 		score: score(one),

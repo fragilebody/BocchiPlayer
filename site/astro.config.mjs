@@ -24,7 +24,7 @@ export default defineConfig({
 				{ tag: 'meta', attrs: { property: 'og:image', content: `${site}/social.png` } },
 				{ tag: 'meta', attrs: { name: 'twitter:image', content: `${site}/social.png` } },
 			],
-			sidebar: ['install', 'first-steps', 'sources', 'player', 'shortcuts', 'troubleshooting'],
+			sidebar: ['install', 'first-steps', 'sources', 'player', 'shortcuts', 'troubleshooting', 'credits'],
 		}),
 	],
 });
