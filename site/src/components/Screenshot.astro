@@ -1,19 +1,66 @@
 ---
-import { screenshot, widths } from '../lib/screenshot';
+import { appWindow, glowWidth, widths } from '../lib/screenshot';
 
 interface Props {
 	alt: string;
 }
 
-const largest = widths[widths.length - 1];
-const { info } = await screenshot(largest);
+const { width, height, radius } = appWindow;
+const corner = `${(radius / width) * 100}% / ${(radius / height) * 100}%`;
 ---
 
-<img
-	src={`/screenshot-${largest}.webp`}
-	srcset={widths.map((width) => `/screenshot-${width}.webp ${width}w`).join(', ')}
-	sizes="(min-width: 72rem) 67.5rem, 100vw"
-	width={info.width}
-	height={info.height}
-	alt={Astro.props.alt}
-/>
+<div class="screenshot not-content" style={{ '--corner': corner }}>
+	<img class="glow" src={`/screenshot-${glowWidth}.webp`} alt="" aria-hidden="true" />
+	<img
+		class="window"
+		src={`/screenshot-${widths[widths.length - 1]}.webp`}
+		srcset={widths.map((w) => `/screenshot-${w}.webp ${w}w`).join(', ')}
+		sizes="(min-width: 76rem) 72rem, 100vw"
+		width={width}
+		height={height}
+		alt={Astro.props.alt}
+		fetchpriority="high"
+	/>
+</div>
+
+<style>
+	.screenshot {
+		position: relative;
+		isolation: isolate;
+	}
+
+	img {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.window {
+		border-radius: var(--corner);
+		box-shadow:
+			0 0 0 1px hsl(0 0% 100% / 0.1),
+			0 1.5rem 4rem -1rem hsl(240 30% 3% / 0.7);
+	}
+
+	/* The artwork's own colours, spilling onto the page. */
+	.glow {
+		position: absolute;
+		inset: -6% 0 auto;
+		z-index: -1;
+		height: 100%;
+		transform: scale(1.12, 1.05);
+		filter: blur(70px) saturate(1.5);
+		opacity: 0.5;
+		pointer-events: none;
+	}
+
+	:global([data-theme='light']) .window {
+		box-shadow:
+			0 0 0 1px hsl(240 10% 10% / 0.12),
+			0 1.5rem 3.5rem -1rem hsl(240 20% 20% / 0.4);
+	}
+
+	:global([data-theme='light']) .glow {
+		opacity: 0.35;
+	}
+</style>
