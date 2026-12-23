@@ -260,6 +260,7 @@ final class StreamResolver {
             } catch {
                 problems.append("\(provider.manifest.name): \(ExtensionRuntime.describe(error))")
             }
+            PlayerEventLog.shared.add(.warning, "\(provider.manifest.name) had no stream that works.", detail: problems.last)
         }
         PlaybackManager.shared.preparationMessage = nil
         Log.playback.error("No stream for \(media.id) episode \(episode): \(problems.joined(separator: "; "), privacy: .public)")

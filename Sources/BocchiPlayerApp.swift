@@ -22,6 +22,7 @@ struct BocchiPlayerApp: App {
         ServerRegistry.register(.anilist) { AnimeServer() }
         // First, so the engine's lines from launch on reach its log file.
         BocchiDiagnostics.install()
+        PlaybackOrigin.install()
         FullRateScrolling.install()
         // No window tabs: macOS adds a tab bar and its menu items ("Show Tab Bar", "Show All Tabs") by itself.
         NSWindow.allowsAutomaticWindowTabbing = false

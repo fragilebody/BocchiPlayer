@@ -334,6 +334,7 @@ enum BufferingStatus {
     static func offerAnother(_ episode: (media: ALMedia, number: Int), insteadOf hash: String) {
         guard PlaybackManager.shared.preparationAction == nil else { return }
         Log.playback.notice("Nothing from the torrent for \(patience.components.seconds) s: offering another")
+        PlayerEventLog.shared.add(.warning, "The torrent gave nothing for \(patience.components.seconds) s.")
         PlaybackManager.shared.preparationAction = .init(title: "Try Another Torrent") {
             TorrentPickerPresenter.shared.choose(media: episode.media, episode: episode.number, insteadOf: hash)
         }

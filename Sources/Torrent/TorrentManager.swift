@@ -213,6 +213,10 @@ final class TorrentManager: ObservableObject {
             }
         case .error(let hash, let message):
             Log.playback.error("Torrent \(hash ?? "-", privacy: .public): \(message, privacy: .public)")
+            // Others may be downloading beside it.
+            if let hash, hash == playingStream?.hash {
+                PlayerEventLog.shared.add(.error, "The torrent reported an error.", detail: message)
+            }
         }
     }
 
@@ -277,8 +281,10 @@ final class TorrentManager: ObservableObject {
         let now = Date()
         switch stallWatch.update(hash: row?.hash, rate: status?.downloadRate ?? 0, done: done, now: now) {
         case .stalled?:
+            PlayerEventLog.shared.add(.warning, "The torrent has sent no data for \(Int(TorrentStallWatch.threshold)) s.", detail: status.map(Self.describe))
             if let row { Log.playback.error("Torrent \(row.hash, privacy: .public) stalled: no data for \(Int(TorrentStallWatch.threshold)) s, \(Self.describe(row.status), privacy: .public)") }
         case .resumed?:
+            PlayerEventLog.shared.add(.info, "The torrent sends data again.", detail: status.map(Self.describe))
             if let row { Log.playback.notice("Torrent \(row.hash, privacy: .public) data again: \(Self.describe(row.status), privacy: .public)") }
         case nil:
             break
