@@ -132,6 +132,11 @@ struct BocchiPlayerApp: App {
     private func signInAtLaunch() {
         guard !appState.isAuthenticated, !AppConstants.isRunningTests else { return }
         #if DEBUG
+        // `BOCCHI_SAMPLE_ACCOUNT=<file>`: a made-up account for this launch (`SampleAccount`).
+        if let sample = SampleAccount.current {
+            appState.useSessionForThisLaunch(kind: .anilist, session: sample.session, token: BocchiConstants.guestToken)
+            return
+        }
         // `BOCCHI_GUEST=1`: a guest for this launch, so that what plays leaves the AniList account alone.
         if ProcessInfo.processInfo.environment["BOCCHI_GUEST"] != nil {
             appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession, token: BocchiConstants.guestToken)

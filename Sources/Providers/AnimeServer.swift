@@ -54,6 +54,13 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             catalog.viewer = nil
             return
         }
+        #if DEBUG
+        // Its picture is known, and the user's own settings aren't adjusted to it.
+        if let sample = SampleAccount.current {
+            catalog.viewer = sample.viewer
+            return
+        }
+        #endif
         catalog.restoreViewer(id: id, name: session.userName)
         // The avatar and preferences may have changed since.
         Task { [catalog] in

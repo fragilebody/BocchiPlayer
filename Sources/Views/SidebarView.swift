@@ -118,7 +118,7 @@ private struct SidebarFooter: View {
                 HStack(spacing: 10) {
                     picture
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isGuest ? "Guest" : settings.session?.userName ?? "AniList")
+                        Text(isGuest ? "Guest" : accountName ?? "AniList")
                             .font(.subheadline)
                             .fontWeight(.medium)
                         Text(isGuest ? "Not signed in" : "AniList")
@@ -141,6 +141,13 @@ private struct SidebarFooter: View {
             avatar = Self.avatarRequest
         }
         .onChange(of: appState.serverID, initial: true) { avatar = Self.avatarRequest }
+    }
+
+    private var accountName: String? {
+        #if DEBUG
+        if let sample = SampleAccount.current { return sample.name }
+        #endif
+        return settings.session?.userName
     }
 
     private static var avatarRequest: ArtworkRequest? {

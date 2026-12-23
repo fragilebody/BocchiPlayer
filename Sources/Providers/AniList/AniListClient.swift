@@ -129,6 +129,9 @@ nonisolated final class AniListClient: Sendable {
 
     /// Sends `query` and decodes its `data`, off the caller's actor (list and page answers are large).
     @concurrent func request<T: Decodable>(_ query: String, variables: [String: GQLValue] = [:], as: T.Type = T.self) async throws -> T {
+        #if DEBUG
+        if SampleAccount.current != nil, query.contains("mutation") { throw AniListError.graphQL(["The sample account can't be changed."]) }
+        #endif
         var request = URLRequest(url: BocchiConstants.AniList.graphQL, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -202,6 +205,14 @@ nonisolated final class AniListClient: Sendable {
 
     // MARK: - Queries
 
+    /// AniList's answer carries the user's list state already; a sample account's comes from its file.
+    private func listed(_ media: ALMedia) -> ALMedia {
+        #if DEBUG
+        if let sample = SampleAccount.current { return sample.listed(media) }
+        #endif
+        return media
+    }
+
     func viewer() async throws -> ALViewer {
         struct R: Decodable { var Viewer: ALViewer }
         return try await request(AniListQueries.viewer, as: R.self).Viewer
@@ -209,7 +220,7 @@ nonisolated final class AniListClient: Sendable {
 
     func media(id: Int) async throws -> ALMedia {
         struct R: Decodable { var Media: ALMedia }
-        return try await request(AniListQueries.media, variables: ["id": .int(id)], as: R.self).Media
+        return listed(try await request(AniListQueries.media, variables: ["id": .int(id)], as: R.self).Media)
     }
 
     func page(_ search: ALSearch, page: Int = 1, perPage: Int = 50) async throws -> (media: [ALMedia], hasNextPage: Bool, total: Int?) {
@@ -221,10 +232,13 @@ nonisolated final class AniListClient: Sendable {
         variables["page"] = .int(page)
         variables["perPage"] = .int(perPage)
         let r = try await request(AniListQueries.page, variables: variables, as: R.self)
-        return (r.Page.media, r.Page.pageInfo?.hasNextPage ?? false, r.Page.pageInfo?.total)
+        return (r.Page.media.map(listed), r.Page.pageInfo?.hasNextPage ?? false, r.Page.pageInfo?.total)
     }
 
     func userLists(userId: Int) async throws -> [ALListGroup] {
+        #if DEBUG
+        if let sample = SampleAccount.current { return try await sample.lists(from: self) }
+        #endif
         struct R: Decodable {
             struct Collection: Decodable { var lists: [ALListGroup]? }
             var MediaListCollection: Collection?
@@ -246,7 +260,11 @@ nonisolated final class AniListClient: Sendable {
                 // AniList leaves out both ends: one second earlier, or an episode at `from` is in neither week.
                 "page": .int(page), "from": .int(Int(from.timeIntervalSince1970) - 1), "to": .int(Int(to.timeIntervalSince1970)),
             ], as: R.self)
-            all += r.Page.airingSchedules
+            all += r.Page.airingSchedules.map { entry in
+                var entry = entry
+                entry.media = listed(entry.media)
+                return entry
+            }
             guard r.Page.pageInfo?.hasNextPage == true else { break }
             page += 1
         }
@@ -254,6 +272,9 @@ nonisolated final class AniListClient: Sendable {
     }
 
     func notifications() async throws -> [ALNotification] {
+        #if DEBUG
+        if SampleAccount.current != nil { return [] }
+        #endif
         struct R: Decodable {
             struct Page: Decodable { var notifications: [ALNotification?] }
             var Page: Page
