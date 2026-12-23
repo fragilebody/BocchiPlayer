@@ -148,8 +148,9 @@ nonisolated final class TorrentService: @unchecked Sendable {
         func time() -> String { (ContinuousClock.now - began).formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 1))) }
         return .init {
             let index = await warmUp.index()
-            Log.playback.notice("\(index == nil ? "Could not tell the file's structure" : "The file's structure was known", privacy: .public) after \(time(), privacy: .public)")
-            return index != nil
+            let isKnown = index?.knowsAttachments == true
+            Log.playback.notice("\(isKnown ? "The file's structure was known" : "Could not tell the file's structure", privacy: .public) after \(time(), privacy: .public)")
+            return isKnown
         } fonts: {
             guard let attachments = await warmUp.attachments() else {
                 // Also when the player was closed before they came.
