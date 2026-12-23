@@ -2,9 +2,8 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-// The site's address. Shared links and the sitemap need it; also set `domains` in cloudflare.config.ts.
-/** @type {string | undefined} */
-const site = undefined;
+// The site's address, for shared links and the sitemap. Also in cloudflare.config.ts (`domains`).
+const site = 'https://bocchiplayer.holo.ovh';
 
 const repository = 'https://github.com/fragilebody/BocchiPlayer';
 
@@ -19,12 +18,10 @@ export default defineConfig({
 			editLink: { baseUrl: `${repository}/edit/main/site/` },
 			customCss: ['./src/styles/custom.css'],
 			components: { Search: './src/components/Search.astro' },
-			head: site
-				? [
-						{ tag: 'meta', attrs: { property: 'og:image', content: `${site}/social.png` } },
-						{ tag: 'meta', attrs: { name: 'twitter:image', content: `${site}/social.png` } },
-					]
-				: [],
+			head: [
+				{ tag: 'meta', attrs: { property: 'og:image', content: `${site}/social.png` } },
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: `${site}/social.png` } },
+			],
 			sidebar: ['install', 'first-steps', 'sources', 'player', 'shortcuts', 'troubleshooting'],
 		}),
 	],

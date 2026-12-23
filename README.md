@@ -4,7 +4,7 @@ A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI,
 
 ![example screenshot](example.webp)
 
-Guides are in [`site/`](site/src/content/docs).
+Website and guides: [bocchiplayer.holo.ovh](https://bocchiplayer.holo.ovh)
 
 ## Features
 
