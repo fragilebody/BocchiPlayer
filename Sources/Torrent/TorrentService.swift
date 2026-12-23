@@ -83,9 +83,22 @@ nonisolated final class TorrentService: @unchecked Sendable {
         return engine.torrents.filter { $0.infoHash != prepared }
     }
 
+    /// Adds a torrent for the user, or finds the one already added.
+    func add(_ source: TorrentSource) throws -> TorrentHandle {
+        let handle = try engine.add(source, savePath: downloadFolder)
+        adopt(handle)
+        return handle
+    }
+
+    /// One that was only prepared is the user's once it is added, opened or played, whatever for. It would be
+    /// removed as not wanted otherwise.
+    private func adopt(_ handle: TorrentHandle) {
+        state.withLock { if $0.preparedHash == handle.infoHash { $0.preparedHash = nil } }
+    }
+
     /// Adds a torrent (or finds the one already added) and waits for its file list.
     func open(_ source: TorrentSource) async throws -> TorrentHandle {
-        let handle = try engine.add(source, savePath: downloadFolder)
+        let handle = try add(source)
         try await handle.waitForMetadata(timeout: BocchiConstants.Torrent.metadataTimeout)
         return handle
     }
@@ -112,6 +125,7 @@ nonisolated final class TorrentService: @unchecked Sendable {
     ///   - startSeconds: Where the player will start: that part is fetched first.
     func playbackSource(for handle: TorrentHandle, file: TorrentFile, downloadOthers: Bool = false,
                         startSeconds: Double = 0) throws -> PlaybackSource {
+        adopt(handle)
         let url = handle.url(of: file)
         let sourceId = "\(handle.infoHash):\(file.index)"
         if file.progress >= 1, FileManager.default.fileExists(atPath: url.path), !Self.forcesStreaming {

@@ -87,8 +87,11 @@ nonisolated enum TorrentRanker {
     /// The best first, the order Best shows and automatic play picks from. What counts, in turn: the preferred
     /// audio language (else dual audio), enough seeders to play well, the preferred quality, the preferred release
     /// groups, the user's order of the sources, what the source marks as best, and the seeders.
-    /// - Parameter sources: The sources' ids, the preferred first.
-    static func ranked(_ results: [TorrentResult], preferences: SourcePreferences, sources: [String] = []) -> [TorrentResult] {
+    /// - Parameters:
+    ///   - sources: The sources' ids, the preferred first.
+    ///   - avoiding: Info-hashes of torrents that gave nothing. They come after all others.
+    static func ranked(_ results: [TorrentResult], preferences: SourcePreferences, sources: [String] = [],
+                       avoiding: Set<String> = []) -> [TorrentResult] {
         let language = languageName(preferences.audioLanguage).lowercased()
         let groups = preferences.releaseGroups.map { $0.lowercased() }
         /// Smaller is better, the first difference decides.
@@ -99,7 +102,8 @@ nonisolated enum TorrentRanker {
                 audio = title.contains(language) ? -2 : title.contains("dual") ? -1 : 0
             }
             let group = groups.isEmpty ? nil : Anitomy.parse(r.title).releaseGroup?.lowercased()
-            return [audio,
+            return [!avoiding.isEmpty && avoiding.contains(infoHash(of: r)) ? 1 : 0,
+                    audio,
                     r.seeders > 9 ? 0 : r.seeders > 1 ? 1 : r.seeders > 0 ? 2 : 3,
                     isOtherResolution(title, than: preferences.resolution) ? 1 : 0,
                     group.flatMap { group in groups.firstIndex { group.contains($0) } } ?? groups.count,
@@ -126,6 +130,11 @@ nonisolated enum TorrentRanker {
         let value = String(match.1)
         if value.count == 40 { return value.lowercased() }
         return base32ToHex(value)
+    }
+
+    /// The info-hash of `r` as the torrent session writes it.
+    static func infoHash(of r: TorrentResult) -> String {
+        infoHash(fromMagnet: magnet(for: r, trackers: [])) ?? r.hash.lowercased()
     }
 
     static func base32ToHex(_ s: String) -> String? {

@@ -30,6 +30,8 @@ final class SourceSearch: ObservableObject {
     @Published private(set) var allAnswered = false
     /// Puts batches before single episodes.
     var batchesFirst = false { didSet { rank() } }
+    /// Info-hashes that go last: torrents that gave nothing.
+    var avoiding: Set<String> { didSet { if avoiding != oldValue { rank() } } }
 
     var best: TorrentResult? { results.first { $0.seeders > 0 } }
 
@@ -41,12 +43,15 @@ final class SourceSearch: ObservableObject {
     private var unanswered: Set<Int>
     private var task: Task<Void, Never>?
     private var firstResult: CheckedContinuation<Void, Never>?
-    private var isCancelled = false
+    /// It was cut short: what some sources found is missing.
+    private(set) var isCancelled = false
 
     /// Starts asking.
     /// - Parameter count: Gives results their live seeder counts; the trackers' when nil.
-    init(_ sources: [any TorrentSearchSource], _ request: TorrentSearchRequest, count: (([TorrentResult]) async -> [TorrentResult])? = nil) {
+    init(_ sources: [any TorrentSearchSource], _ request: TorrentSearchRequest, avoiding: Set<String> = [],
+         count: (([TorrentResult]) async -> [TorrentResult])? = nil) {
         self.sources = sources
+        self.avoiding = avoiding
         self.request = request
         self.count = count ?? Self.countedByTrackers
         found = sources.map { _ in [] }
@@ -74,7 +79,7 @@ final class SourceSearch: ObservableObject {
     func untilComplete() async { await task?.value }
 
     /// What still comes in is ignored: a torrent was picked, or the picker closed.
-    func cancel() { isCancelled = true }
+    func cancel() { if !isComplete { isCancelled = true } }
 
     private func ask(_ index: Int) async {
         let source = sources[index]
@@ -100,7 +105,8 @@ final class SourceSearch: ObservableObject {
     }
 
     private func rank() {
-        var ranked = TorrentRanker.ranked(TorrentRanker.dedupe(found.flatMap { $0 }), preferences: request.preferences, sources: sources.map(\.id))
+        var ranked = TorrentRanker.ranked(TorrentRanker.dedupe(found.flatMap { $0 }), preferences: request.preferences, sources: sources.map(\.id),
+                                          avoiding: avoiding)
         if batchesFirst { ranked = ranked.filter(\.isBatch) + ranked.filter { !$0.isBatch } }
         results = ranked
         guard best != nil else { return }

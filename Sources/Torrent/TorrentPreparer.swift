@@ -35,7 +35,7 @@ final class TorrentPreparer {
     /// - Parameter items: For the next episode: the item playing and the next one.
     func prepare(_ result: TorrentResult, between items: (playing: String, next: String)? = nil) {
         let magnet = TorrentRanker.magnet(for: result, trackers: TrackerScraper.defaultTrackers)
-        let hash = Self.hash(of: result, magnet: magnet)
+        let hash = TorrentRanker.infoHash(of: result)
         if service.preparedHash == hash {
             isForNext = items
             return
@@ -62,13 +62,18 @@ final class TorrentPreparer {
 
     /// `result` was chosen: if it was prepared it goes on as the user's, otherwise what was is left.
     func take(_ result: TorrentResult) {
-        let hash = Self.hash(of: result, magnet: TorrentRanker.magnet(for: result, trackers: []))
+        let hash = TorrentRanker.infoHash(of: result)
         guard service.preparedHash == hash else { return drop() }
         if let handle = service.engine.torrent(infoHash: hash) {
             Log.playback.notice("Chosen after preparing it: \(handle.status.peers) peers, \(handle.readyPeers) of them ready to send")
         }
         service.preparedHash = nil
         isForNext = nil
+    }
+
+    /// `result` was chosen, but nobody waits for it any more.
+    func leave(_ result: TorrentResult) {
+        if service.preparedHash == TorrentRanker.infoHash(of: result) { drop() }
     }
 
     /// Leaves the swarm. The torrent wrote nothing, but another may have files of the same name there.
@@ -89,10 +94,6 @@ final class TorrentPreparer {
         // Also once the next episode plays, from something else then.
         if current == isForNext.playing || (current == isForNext.next && !isPlaying) { return }
         drop()
-    }
-
-    private static func hash(of result: TorrentResult, magnet: String) -> String {
-        TorrentRanker.infoHash(fromMagnet: magnet) ?? result.hash.lowercased()
     }
 }
 

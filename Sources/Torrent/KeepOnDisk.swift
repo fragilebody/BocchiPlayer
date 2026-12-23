@@ -25,7 +25,7 @@ enum KeepOnDisk {
                 if !media.isMovie { search.batchesFirst = true }
                 let picked = try await presenter.pick(media: media, episode: 1, search: search, autoplay: false)
                 let magnet = TorrentRanker.magnet(for: picked, trackers: TrackerScraper.defaultTrackers)
-                let handle = try TorrentService.shared.engine.add(.magnet(magnet), savePath: TorrentService.shared.downloadFolder)
+                let handle = try TorrentService.shared.add(.magnet(magnet))
                 TorrentLibrary.shared.note(handle: handle, mediaId: media.id, title: picked.title, keep: true)
                 SourceResolver.shared.rememberKept(handle: handle, magnet: magnet, result: picked, mediaId: media.id)
                 handle.resume()

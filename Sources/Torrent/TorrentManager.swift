@@ -203,8 +203,8 @@ final class TorrentManager: ObservableObject {
             Log.playback.notice("Torrent \(hash, privacy: .public) metadata: \(self.displayName(hash), privacy: .public), \(handle?.files.count ?? 0) files")
             handle?.requestResumeData()
         case .finished(let hash):
-            // "Has all it wants", said of one that wants nothing yet.
-            guard hash != service.preparedHash else { return }
+            // "Has all it wants", said of one that wants nothing yet: prepared, or chosen a moment ago.
+            guard hash != service.preparedHash, service.engine.torrent(infoHash: hash)?.selectsNothing != true else { return }
             Log.playback.notice("Torrent \(hash, privacy: .public) finished: \(self.displayName(hash), privacy: .public)")
             service.engine.torrent(infoHash: hash)?.requestResumeData()
             enforceSeedingLimit()
@@ -507,7 +507,7 @@ final class TorrentManager: ObservableObject {
         let handles = service.torrents
         let candidates = handles.compactMap { handle -> (hash: String, ratio: Double)? in
             let s = handle.status
-            guard (s.state == .seeding || s.state == .finished), !s.isPaused else { return nil }
+            guard Self.isDone(s), !s.isPaused else { return nil }
             return (handle.infoHash, s.ratio)
         }
         let toPause = Self.torrentsToPause(seeding: candidates, maxCount: countLimit, maxRatio: ratioLimit,
@@ -517,6 +517,12 @@ final class TorrentManager: ObservableObject {
             handle.pause()
             if handle.hasMetadata { handle.requestResumeData() }
         }
+    }
+
+    /// Has everything it was to download. One that nothing is selected of yet says "finished" too, and pausing
+    /// it would disconnect the peers it was just given.
+    nonisolated static func isDone(_ status: TorrentStatus) -> Bool {
+        status.state == .seeding || (status.state == .finished && status.totalWanted > 0)
     }
 
     /// Pure selection of active finished/seeding torrent hashes to pause:

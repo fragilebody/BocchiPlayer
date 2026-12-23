@@ -27,12 +27,17 @@ final class TorrentPickerPresenter: ObservableObject {
     @Published var request: Request?
     /// "Choose Torrent…" is searching.
     @Published var isSearching = false
+    private let preparer: TorrentPreparer
+
+    /// - Parameter preparer: What joins the swarm of the picker's best torrent (tests); the app's when nil.
+    init(preparer: TorrentPreparer? = nil) { self.preparer = preparer ?? .shared }
 
     /// Shows the picker and waits for a choice. Throws `CancellationError` when the user backs out.
     func pick(media: ALMedia, episode: Int, search: SourceSearch, autoplay: Bool) async throws -> TorrentResult {
         // The search is over once there is something to pick from.
         isSearching = false
-        if let pending = request { pending.completion(nil) }
+        // As if the user had closed the one still open: what it prepared goes with it.
+        finish(nil)
         let choice: TorrentResult? = await withCheckedContinuation { continuation in
             request = Request(media: media, episode: episode, search: search, autoplay: autoplay && search.best != nil) { result in
                 continuation.resume(returning: result)
@@ -45,17 +50,19 @@ final class TorrentPickerPresenter: ObservableObject {
     func finish(_ result: TorrentResult?) {
         guard let pending = request else { return }
         request = nil
-        pending.search.cancel()
+        // One that is kept goes on, for when the torrent picked gives nothing.
+        if !SourceResolver.shared.keeps(pending.search) { pending.search.cancel() }
         // One that was chosen goes on where preparing it got to.
-        if result == nil, pending.autoplay { TorrentPreparer.shared.drop() }
+        if result == nil, pending.autoplay { preparer.drop() }
         pending.completion(result)
     }
 
     /// "Choose Torrent…" on an anime's page: search, let the user pick, then play that episode.
-    /// - Parameter usingLastSearch: Pick from what was found for it a moment ago, if anything was.
-    func choose(media: ALMedia, episode: Int, usingLastSearch: Bool = false) {
+    /// - Parameter dead: The torrent that was to play and gives nothing. The user picks from what was found for
+    ///   the episode a moment ago, if anything was, and it goes last there.
+    func choose(media: ALMedia, episode: Int, insteadOf dead: String? = nil) {
         guard request == nil else { return }
-        let known = usingLastSearch ? SourceResolver.shared.keptSearch(mediaId: media.id, episode: episode) : nil
+        let known = dead == nil ? nil : SourceResolver.shared.keptSearch(mediaId: media.id, episode: episode)
         isSearching = known == nil
         Task {
             defer { isSearching = false }
@@ -67,8 +74,11 @@ final class TorrentPickerPresenter: ObservableObject {
                     let zip = await AnimeCatalog.shared.aniZip.data(anilistId: media.id, malId: media.idMal, needing: episode, needingIDs: true,
                                                                     waitingAtMost: BocchiConstants.Cache.playbackDataWait)
                     search = try await SourceResolver.shared.search(media: media, episode: episode, zip: zip)
+                    SourceResolver.shared.keep(search, mediaId: media.id, episode: episode)
                 }
+                if let dead { search.avoiding.insert(dead) }
                 let picked = try await pick(media: media, episode: episode, search: search, autoplay: false)
+                if let dead, TorrentRanker.infoHash(of: picked) != dead { SourceResolver.shared.giveUp(dead) }
                 SourceResolver.shared.override(picked, mediaId: media.id, episode: episode)
                 // The anime plays from torrents from now on, until a stream is picked for it.
                 StreamResolver.shared.setMode(.torrent, for: media.id)
@@ -171,18 +181,22 @@ struct TorrentPickerSheet: View {
         }
         .onChange(of: search.best?.id, initial: true) {
             if followsBest { selection = search.best?.id }
-            // It plays in a few seconds: by then it has peers.
-            if counting, let best = search.best {
+            // It plays in a few seconds: by then it has peers. (The search may go on while the sheet closes, and
+            // what is prepared then would stay unnoticed.)
+            if counting, isOpen, let best = search.best {
                 TorrentPreparer.shared.prepare(best)
                 TorrentPreparer.shared.setIsAboutToPlay(isAboutToPlay)
             }
         }
         .onChange(of: isAboutToPlay) {
             // Choosing one ends the countdown as well, and that one is about to play.
-            guard TorrentPickerPresenter.shared.request?.id == request.id else { return }
+            guard isOpen else { return }
             TorrentPreparer.shared.setIsAboutToPlay(isAboutToPlay)
         }
     }
+
+    /// Nothing was chosen yet, nor was it cancelled.
+    private var isOpen: Bool { TorrentPickerPresenter.shared.request?.id == request.id }
 
     /// The seconds are counting down, and nobody has stepped in.
     private var isAboutToPlay: Bool { counting && !waitsForSources }

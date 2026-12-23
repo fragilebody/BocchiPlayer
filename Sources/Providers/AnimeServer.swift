@@ -413,9 +413,9 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         let media = try await catalog.media(parsed.mediaId)
         let episode = parsed.episode ?? 1
         if await StreamResolver.wantsStream(mediaId: media.id, episode: episode) {
-            return try await StreamResolver.resolve(media: media, episode: episode)
+            return try await StreamResolver.resolve(media: media, episode: episode, request: request)
         }
-        return try await SourceResolver.resolve(media: media, episode: episode, startSeconds: request.startPositionSeconds)
+        return try await SourceResolver.resolve(media: media, episode: episode, request: request)
     }
 
     func reportStart(_ report: PlaybackReport) async {}

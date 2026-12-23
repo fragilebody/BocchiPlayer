@@ -225,8 +225,9 @@ final class StreamResolver {
     // MARK: - Playing
 
     /// For `AnimeServer`, which runs off the main actor.
-    static func resolve(media: ALMedia, episode: Int) async throws -> PlaybackSource {
-        try await shared.playbackSource(for: media, episode: episode)
+    static func resolve(media: ALMedia, episode: Int, request: PlaybackRequest) async throws -> PlaybackSource {
+        BufferingStatus.begin(.init(generation: request.generation))
+        return try await shared.playbackSource(for: media, episode: episode)
     }
 
     static func wantsStream(mediaId: Int, episode: Int) -> Bool {

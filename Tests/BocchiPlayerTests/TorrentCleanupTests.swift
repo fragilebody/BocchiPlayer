@@ -8,6 +8,7 @@
 import Foundation
 import Testing
 @testable import BocchiPlayer
+import TorrentKit
 
 @Suite struct TorrentCleanupTests {
     @Test func namesComeFromEachFilesTopFolderAndThePartFile() {
@@ -49,6 +50,14 @@ import Testing
         // Playing torrent and manually resumed torrents are spared from the ratio limit.
         #expect(TorrentManager.torrentsToPause(seeding: seeding, maxCount: 5, maxRatio: 2.0,
                                                playing: "b", resumed: ["c"]).isEmpty)
+    }
+
+    /// A torrent whose file list has just come says "finished" while nothing is selected of it.
+    @Test func oneThatWantsNothingYetIsNotDone() {
+        #expect(!TorrentManager.isDone(TorrentStatus(name: "a", state: .finished)))
+        #expect(TorrentManager.isDone(TorrentStatus(name: "a", state: .finished, totalWanted: 5)))
+        #expect(TorrentManager.isDone(TorrentStatus(name: "a", state: .seeding)))
+        #expect(!TorrentManager.isDone(TorrentStatus(name: "a", state: .downloading, totalWanted: 5)))
     }
 
     @Test func seedingCountLimitRunsAfterRatioLimit() {
