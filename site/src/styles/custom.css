@@ -3,6 +3,8 @@
 	screenshot's artwork. Pink is only on small things: links, the current page and the focus ring.
 */
 :root {
+	--sl-sidebar-width: 15rem;
+
 	--sl-color-gray-1: hsl(240, 10%, 94%);
 	--sl-color-gray-2: hsl(240, 7%, 78%);
 	--sl-color-gray-3: hsl(240, 5%, 60%);
