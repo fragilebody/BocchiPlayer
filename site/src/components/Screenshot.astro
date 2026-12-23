@@ -3,14 +3,18 @@ import { appWindow, glowWidth, widths } from '../lib/screenshot';
 
 interface Props {
 	alt: string;
+	/** It may stay hidden: fetched only once it shows. */
+	mayStayHidden?: boolean;
 }
 
+const { alt, mayStayHidden } = Astro.props;
+const loading = mayStayHidden ? 'lazy' : 'eager';
 const { width, height, radius } = appWindow;
 const corner = `${(radius / width) * 100}% / ${(radius / height) * 100}%`;
 ---
 
 <div class="screenshot not-content" style={{ '--corner': corner }}>
-	<img class="glow" src={`/screenshot-${glowWidth}.webp`} alt="" aria-hidden="true" />
+	<img class="glow" src={`/screenshot-${glowWidth}.webp`} alt="" aria-hidden="true" loading={loading} />
 	<img
 		class="window"
 		src={`/screenshot-${widths[widths.length - 1]}.webp`}
@@ -18,8 +22,9 @@ const corner = `${(radius / width) * 100}% / ${(radius / height) * 100}%`;
 		sizes="(min-width: 76rem) 72rem, 100vw"
 		width={width}
 		height={height}
-		alt={Astro.props.alt}
-		fetchpriority="high"
+		alt={alt}
+		loading={loading}
+		fetchpriority={mayStayHidden ? undefined : 'high'}
 	/>
 </div>
 

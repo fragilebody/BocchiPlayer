@@ -1,0 +1,25 @@
+name: Refresh Website
+
+# Has Cloudflare build the website again, which fetches the demo's anime anew (site/src/demo/data).
+# GitHub pauses the schedule after 60 days without activity in the repository.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 7 * * 1"
+
+permissions: {}
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start a build
+        env:
+          SITE_DEPLOY_HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+        run: |
+          if [[ -z "$SITE_DEPLOY_HOOK" ]]; then
+            echo "ERROR: Configure SITE_DEPLOY_HOOK in repository Actions secrets." >&2
+            exit 1
+          fi
+          # Without the answer, which could name the hook.
+          curl --fail --silent --show-error --retry 3 --output /dev/null --request POST "$SITE_DEPLOY_HOOK"

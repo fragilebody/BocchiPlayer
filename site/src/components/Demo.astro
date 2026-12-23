@@ -1,0 +1,39 @@
+---
+import icon from '../../../Sources/AppIcon.icon/Assets/Bocchi.svg';
+import { demo } from '../demo/data';
+import App from '../demo/ui/App';
+import '../demo/ui/demo.css';
+import { demoMedia } from '../demo/size';
+import Screenshot from './Screenshot.astro';
+
+interface Props {
+	/** What the picture shows, where there is no room for the demo. */
+	alt: string;
+	download: string;
+}
+
+const data = await demo(Astro.site);
+const glow = data?.home.banner[0]?.picture;
+---
+
+{
+	data ? (
+		<>
+			<div class="demo-picture">
+				<Screenshot alt={Astro.props.alt} mayStayHidden />
+			</div>
+			<div class="bocchi-demo not-content" data-pagefind-ignore>
+				<a class="skip-demo" href="#after-demo">
+					Skip the demo
+				</a>
+				{glow && <img class="demo-glow" src={glow} alt="" aria-hidden="true" loading="lazy" />}
+				<App client:media={demoMedia} data={data.home} avatar={icon.src} download={Astro.props.download} />
+				<p class="demo-note" id="after-demo" tabindex="-1">
+					A demo with sample lists. Click it to scroll inside.
+				</p>
+			</div>
+		</>
+	) : (
+		<Screenshot alt={Astro.props.alt} />
+	)
+}

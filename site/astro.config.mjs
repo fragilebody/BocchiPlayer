@@ -1,5 +1,6 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
+import preact from '@astrojs/preact';
 import starlight from '@astrojs/starlight';
 
 // The site's address, for shared links and the sitemap. Also in cloudflare.config.ts (`domains`).
@@ -10,6 +11,7 @@ const repository = 'https://github.com/fragilebody/BocchiPlayer';
 export default defineConfig({
 	site,
 	integrations: [
+		preact(),
 		starlight({
 			title: 'BocchiPlayer',
 			description: 'A native macOS player for anime, with BitTorrent and online streaming, and AniList.',

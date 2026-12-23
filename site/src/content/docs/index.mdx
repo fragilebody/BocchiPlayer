@@ -18,9 +18,13 @@ hero:
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
-import Screenshot from '../../components/Screenshot.astro';
+import Credits from '../../components/Credits.astro';
+import Demo from '../../components/Demo.astro';
 
-<Screenshot alt="BocchiPlayer's Home page, with a featured anime, the next episodes to watch and a planning list" />
+<Demo
+	download="https://github.com/fragilebody/BocchiPlayer/releases/latest"
+	alt="BocchiPlayer's Home page, with a featured anime, the next episodes to watch and a planning list"
+/>
 
 <CardGrid>
 	<Card title="Streams torrents" icon="rocket">
@@ -46,3 +50,5 @@ import Screenshot from '../../components/Screenshot.astro';
 Needs a Mac with Apple silicon and macOS 15 or later.
 
 BocchiPlayer comes without any sources for anime or other media. You [add your own](/sources/).
+
+<Credits />

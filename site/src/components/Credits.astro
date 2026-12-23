@@ -1,0 +1,48 @@
+---
+/** Where the demo's anime come from, with the notice and logo TMDB asks for. */
+---
+
+<div class="credits not-content">
+	<p>
+		The demo's anime come from <a href="https://anilist.co">AniList</a> and <a href="https://ani.zip">ani.zip</a>, with pictures from{' '}
+		<a href="https://www.themoviedb.org">TMDB</a> and <a href="https://thetvdb.com">TheTVDB</a>. This website uses TMDB and the TMDB APIs but is not{' '}
+		endorsed, certified, or otherwise approved by TMDB.
+	</p>
+	<img src="/tmdb.svg" alt="TMDB" width="92" height="12" loading="lazy" />
+</div>
+
+<style>
+	.credits {
+		display: flex;
+		align-items: center;
+		gap: 2rem;
+		margin-top: 2.5rem;
+		padding-top: 1.25rem;
+		border-top: 1px solid var(--sl-color-hairline);
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+		line-height: 1.6;
+	}
+
+	p {
+		margin: 0;
+	}
+
+	a {
+		color: inherit;
+	}
+
+	img {
+		flex: none;
+		width: 5.75rem;
+		height: auto;
+	}
+
+	@media (max-width: 40rem) {
+		.credits {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 1rem;
+		}
+	}
+</style>

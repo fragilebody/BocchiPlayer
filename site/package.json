@@ -12,8 +12,10 @@
     "deploy": "cf deploy ./dist"
   },
   "dependencies": {
+    "@astrojs/preact": "^6.1.7",
     "@astrojs/starlight": "^0.43.4",
     "astro": "^7.3.6",
+    "preact": "^11.3.0",
     "sharp": "^0.35.3"
   },
   "devDependencies": {

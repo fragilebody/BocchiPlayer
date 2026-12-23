@@ -1,0 +1,1741 @@
+/*
+	The demo of the app. Sizes and colors are the app's own (`AppConstants.Layout`, macOS's text
+	styles), one CSS pixel per point.
+*/
+.demo-picture {
+	display: contents;
+}
+
+.bocchi-demo {
+	display: none;
+}
+
+/* As `demoMedia` in ../size.ts. */
+@media (min-width: 60rem) and (min-height: 36rem) {
+	.demo-picture {
+		display: none;
+	}
+
+	.bocchi-demo {
+		display: block;
+	}
+}
+
+.bocchi-demo {
+	--text: rgb(255 255 255 / 0.87);
+	--text-2: rgb(255 255 255 / 0.56);
+	--text-3: rgb(255 255 255 / 0.28);
+	--ink: 255 255 255;
+	--accent: #0a84ff;
+	--accent-fill: #007aff;
+	--window: #1e1e1e;
+	--detail: rgb(17 17 20);
+	--detail-clear: rgb(17 17 20 / 0);
+	--side: rgb(38 38 39 / 0.8);
+	--side-edge: rgb(255 255 255 / 0.1);
+	--glass: rgb(62 62 64 / 0.62);
+	--glass-edge: rgb(255 255 255 / 0.13);
+	--panel: rgb(44 44 46 / 0.96);
+	--quaternary: rgb(255 255 255 / 0.1);
+	--rating: #ffd60a;
+	--left: 230px;
+
+	position: relative;
+	isolation: isolate;
+	margin: 0;
+}
+
+:root[data-theme='light'] .bocchi-demo {
+	--text: rgb(0 0 0 / 0.85);
+	--text-2: rgb(0 0 0 / 0.5);
+	--text-3: rgb(0 0 0 / 0.26);
+	--ink: 0 0 0;
+	--accent: #007aff;
+	--window: #fff;
+	--detail: #fff;
+	--detail-clear: rgb(255 255 255 / 0);
+	--side: rgb(234 234 236 / 0.76);
+	--side-edge: rgb(0 0 0 / 0.09);
+	--glass: rgb(255 255 255 / 0.72);
+	--glass-edge: rgb(0 0 0 / 0.1);
+	--panel: rgb(250 250 250 / 0.97);
+	--quaternary: rgb(0 0 0 / 0.07);
+	--rating: #996b00;
+}
+
+.skip-demo {
+	position: absolute;
+	top: 0.75rem;
+	left: 50%;
+	z-index: 10;
+	transform: translateX(-50%);
+	padding: 0.5rem 1rem;
+	border-radius: 0.5rem;
+	background: var(--sl-color-white);
+	color: var(--sl-color-black);
+	font-size: var(--sl-text-sm);
+	text-decoration: none;
+}
+
+.skip-demo:not(:focus-visible) {
+	opacity: 0;
+	pointer-events: none;
+}
+
+.demo-glow {
+	position: absolute;
+	inset: -5% 0 auto;
+	z-index: -1;
+	width: 100%;
+	height: 90%;
+	object-fit: cover;
+	transform: scale(1.1, 1.04);
+	filter: blur(70px) saturate(1.1);
+	opacity: 0.14;
+	pointer-events: none;
+}
+
+:root[data-theme='light'] .demo-glow {
+	opacity: 0.11;
+}
+
+.demo-note {
+	margin: 0.875rem 0 0;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-xs);
+	text-align: center;
+	outline: none;
+}
+
+/* The window */
+.bocchi-demo .app {
+	position: relative;
+	overflow: hidden;
+	height: clamp(30rem, calc(100svh - 6rem), 46.25rem);
+	border-radius: 16px;
+	background: var(--window);
+	box-shadow:
+		0 0 0 1px rgb(255 255 255 / 0.12),
+		0 1.5rem 4rem -1rem hsl(240 30% 3% / 0.7);
+	color: var(--text);
+	font: 400 13px/1.3 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+	-webkit-font-smoothing: antialiased;
+	user-select: none;
+	text-align: left;
+}
+
+:root[data-theme='light'] .bocchi-demo .app {
+	box-shadow:
+		0 0 0 1px hsl(240 10% 10% / 0.14),
+		0 1.5rem 3.5rem -1rem hsl(240 20% 20% / 0.4);
+}
+
+.bocchi-demo .app.no-sidebar {
+	--left: 0px;
+}
+
+.bocchi-demo .app :where(button, a, input, select) {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: inherit;
+	text-decoration: none;
+	cursor: default;
+}
+
+.bocchi-demo .app :where(h3, p, dl, dd, strong) {
+	margin: 0;
+	font-size: inherit;
+	line-height: inherit;
+	color: inherit;
+}
+
+.bocchi-demo .app :where(button, a, input, select):focus-visible {
+	outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+	outline-offset: 1px;
+}
+
+.bocchi-demo .app :is(.poster, .summary, .resume-open, .episode-open, .overview):focus-visible {
+	border-radius: 10px;
+	outline-offset: 3px;
+}
+
+.bocchi-demo .icon {
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.bocchi-demo .icon.filled {
+	fill: currentColor;
+}
+
+.bocchi-demo .glass {
+	border: 0.5px solid var(--glass-edge);
+	background: var(--glass);
+	backdrop-filter: blur(18px) saturate(1.5);
+	box-shadow: 0 1px 6px rgb(0 0 0 / 0.12);
+}
+
+.bocchi-demo .round {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border-radius: 18px;
+}
+
+.bocchi-demo .round.wide {
+	gap: 3px;
+	width: 48px;
+}
+
+.bocchi-demo .round:hover,
+.bocchi-demo .weeks button:hover:enabled {
+	background-color: color-mix(in srgb, var(--glass), rgb(var(--ink)) 9%);
+}
+
+.bocchi-demo :is(.window-buttons, .back) {
+	position: absolute;
+	top: 8px;
+	z-index: 4;
+}
+
+.bocchi-demo .window-buttons {
+	left: 19px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 203px;
+}
+
+.bocchi-demo .no-sidebar .window-buttons {
+	width: 114px;
+}
+
+.bocchi-demo .lights {
+	display: flex;
+	gap: 9px;
+}
+
+.bocchi-demo .lights i {
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	background: #ff5f57;
+	box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.15);
+}
+
+.bocchi-demo .lights i:nth-child(2) {
+	background: #febc2e;
+}
+
+.bocchi-demo .lights i:nth-child(3) {
+	background: #28c840;
+}
+
+.bocchi-demo .back {
+	left: calc(max(var(--left), 135px) + 8px);
+	transition: left 0.25s ease;
+}
+
+/* The sidebar. What scrolls runs on under it, and shines through. */
+.bocchi-demo .sidebar {
+	position: absolute;
+	inset: 0 auto 0 0;
+	z-index: 3;
+	display: flex;
+	flex-direction: column;
+	width: 230px;
+	border-right: 0.5px solid var(--side-edge);
+	background: var(--side);
+	backdrop-filter: blur(48px) saturate(1.7);
+	transition: transform 0.25s ease;
+}
+
+.bocchi-demo .no-sidebar .sidebar {
+	transform: translateX(-100%);
+}
+
+.bocchi-demo .items {
+	flex: 1;
+	overflow-y: hidden;
+	padding: 52px 10px 8px;
+	scrollbar-width: none;
+}
+
+.bocchi-demo [data-active] .items {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.bocchi-demo .item {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	width: 100%;
+	height: 32px;
+	padding: 0 10px;
+	border-radius: 8px;
+	font-weight: 500;
+}
+
+.bocchi-demo .item .icon {
+	color: var(--accent);
+}
+
+.bocchi-demo .item[aria-current] {
+	background: rgb(var(--ink) / 0.13);
+	font-weight: 600;
+}
+
+.bocchi-demo .item .count {
+	margin-left: auto;
+	color: var(--text-2);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.bocchi-demo .group {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 100%;
+	margin-top: 8px;
+	padding: 5px 6px 4px 4px;
+	color: var(--text-2);
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.bocchi-demo .group .icon {
+	opacity: 0;
+	transition: transform 0.15s;
+}
+
+.bocchi-demo .group:is(:hover, :focus-visible, :not(.open)) .icon {
+	opacity: 1;
+}
+
+.bocchi-demo .group.open .icon {
+	transform: rotate(90deg);
+}
+
+.bocchi-demo .account {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 12px;
+	font-size: 11px;
+	line-height: 1.35;
+}
+
+.bocchi-demo .account img {
+	border-radius: 50%;
+}
+
+.bocchi-demo .account :is(strong, span) {
+	display: block;
+}
+
+.bocchi-demo .account strong {
+	font-weight: 500;
+}
+
+.bocchi-demo .account span {
+	color: var(--text-2);
+	font-size: 10px;
+}
+
+/* Pages, one over the other */
+.bocchi-demo :is(.stage, .page, .detail) {
+	position: absolute;
+	inset: 0;
+}
+
+.bocchi-demo .page {
+	background: var(--window);
+}
+
+.bocchi-demo .page.covered {
+	visibility: hidden;
+}
+
+.bocchi-demo .page.entering {
+	animation: 0.35s cubic-bezier(0.3, 0.7, 0.2, 1) both demo-enter;
+}
+
+.bocchi-demo .page.drifting {
+	animation: 0.35s cubic-bezier(0.3, 0.7, 0.2, 1) both demo-drift;
+}
+
+.bocchi-demo .page.leaving {
+	animation: 0.35s cubic-bezier(0.3, 0.7, 0.2, 1) both reverse demo-leave;
+}
+
+.bocchi-demo .page.returning {
+	animation: 0.35s cubic-bezier(0.3, 0.7, 0.2, 1) both reverse demo-return;
+}
+
+@keyframes demo-enter {
+	from { transform: translateX(100%); }
+}
+@keyframes demo-leave {
+	from { transform: translateX(100%); }
+}
+@keyframes demo-drift {
+	to { transform: translateX(-25%); }
+}
+@keyframes demo-return {
+	to { transform: translateX(-25%); }
+}
+
+.bocchi-demo .scroll {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	scrollbar-width: none;
+}
+
+.bocchi-demo .scroll::-webkit-scrollbar,
+.bocchi-demo .row::-webkit-scrollbar {
+	display: none;
+}
+
+.bocchi-demo [data-active] .scroll {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.bocchi-demo .scroll.padded {
+	padding: 76px 24px 24px calc(var(--left) + 24px);
+}
+
+.bocchi-demo .toolbar {
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 52px;
+	padding: 0 8px 0 calc(max(var(--left), 135px) + 20px);
+	pointer-events: none;
+}
+
+/* What scrolls under the bar fades out. */
+.bocchi-demo .toolbar::before {
+	content: '';
+	position: absolute;
+	inset: 0 0 -14px;
+	z-index: -1;
+	background: linear-gradient(var(--window) 45%, color-mix(in srgb, var(--window), transparent));
+	mask-image: linear-gradient(#000 70%, transparent);
+	backdrop-filter: blur(6px);
+}
+
+.bocchi-demo .toolbar > * {
+	pointer-events: auto;
+}
+
+/* Room for the Back button. */
+.bocchi-demo .app:has(> .back) .page:not(.covered) .toolbar {
+	padding-left: calc(max(var(--left), 135px) + 56px);
+}
+
+.bocchi-demo .toolbar-title {
+	min-width: 0;
+	margin-right: auto;
+	line-height: 1.25;
+}
+
+.bocchi-demo .toolbar-title :is(strong, span) {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.bocchi-demo .toolbar-title strong {
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.bocchi-demo .toolbar-title span {
+	color: var(--text-2);
+	font-size: 11px;
+}
+
+.bocchi-demo .toolbar-items {
+	display: flex;
+	gap: 8px;
+}
+
+.bocchi-demo .search-field {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: clamp(170px, 24vw, 320px);
+	height: 36px;
+	padding: 0 11px;
+	border-radius: 18px;
+	color: var(--text-2);
+}
+
+.bocchi-demo .search-field input {
+	flex: 1;
+	min-width: 0;
+	color: var(--text);
+	cursor: text;
+}
+
+.bocchi-demo .app .search-field input:focus-visible {
+	outline: none;
+}
+
+.bocchi-demo .search-field:focus-within {
+	outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.bocchi-demo .search-field input::placeholder {
+	color: var(--text-2);
+	opacity: 1;
+}
+
+/* Panels under a button */
+.bocchi-demo .popover-place {
+	position: relative;
+}
+
+.bocchi-demo .popover {
+	position: absolute;
+	top: 44px;
+	right: -60px;
+	z-index: 5;
+	overflow-y: auto;
+	max-height: 27rem;
+	border: 0.5px solid var(--glass-edge);
+	border-radius: 14px;
+	background: var(--panel);
+	box-shadow: 0 10px 36px rgb(0 0 0 / 0.35);
+	scrollbar-width: none;
+}
+
+.bocchi-demo .filter-form {
+	width: 340px;
+	padding: 16px;
+}
+
+.bocchi-demo .form-group {
+	padding: 0 10px;
+	border-radius: 10px;
+	background: rgb(var(--ink) / 0.045);
+}
+
+.bocchi-demo .form-title {
+	margin: 14px 0 7px 10px;
+	font-weight: 600;
+}
+
+.bocchi-demo .field {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: 36px;
+}
+
+.bocchi-demo .field + .field {
+	border-top: 0.5px solid rgb(var(--ink) / 0.09);
+}
+
+.bocchi-demo .field select {
+	padding: 3px 4px;
+	border-radius: 6px;
+	color: var(--text-2);
+	text-align: right;
+}
+
+.bocchi-demo .field option {
+	background: Canvas;
+	color: CanvasText;
+}
+
+.bocchi-demo .field .switch {
+	position: relative;
+	width: 38px;
+	height: 18px;
+	border-radius: 9px;
+	background: rgb(var(--ink) / 0.18);
+	appearance: none;
+	transition: background 0.15s;
+}
+
+.bocchi-demo .field .switch::after {
+	content: '';
+	position: absolute;
+	inset: 2px auto 2px 2px;
+	width: 22px;
+	border-radius: 7px;
+	background: #fff;
+	transition: transform 0.15s;
+}
+
+.bocchi-demo .field .switch:checked {
+	background: var(--accent-fill);
+}
+
+.bocchi-demo .field .switch:checked::after {
+	transform: translateX(12px);
+}
+
+.bocchi-demo .form-group.genres {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 10px;
+}
+
+.bocchi-demo .genres button,
+.bocchi-demo .chip {
+	padding: 4px 11px;
+	border-radius: 20px;
+	background: var(--quaternary);
+}
+
+.bocchi-demo .genres button[aria-pressed='true'] {
+	background: var(--accent-fill);
+	color: #fff;
+}
+
+.bocchi-demo .menu {
+	min-width: 180px;
+	padding: 5px;
+}
+
+.bocchi-demo .menu-title {
+	padding: 6px 10px 3px;
+	color: var(--text-2);
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.bocchi-demo .menu-item {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	width: 100%;
+	padding: 4px 8px;
+	border-radius: 8px;
+}
+
+.bocchi-demo .menu-item span {
+	width: 14px;
+	line-height: 0;
+}
+
+.bocchi-demo .menu-item:is(:hover, :focus-visible) {
+	background: var(--accent-fill);
+	color: #fff;
+}
+
+.bocchi-demo .chips {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 20px;
+}
+
+.bocchi-demo .chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.bocchi-demo .link {
+	color: var(--accent);
+}
+
+.bocchi-demo .empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 400px;
+	color: var(--text-2);
+	text-align: center;
+}
+
+.bocchi-demo .empty strong {
+	color: var(--text);
+	font-size: 17px;
+	font-weight: 700;
+}
+
+/* Cards */
+.bocchi-demo .picture {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	border-radius: 10px;
+	background: var(--quaternary);
+	color: var(--text-3);
+	transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+
+.bocchi-demo .picture > img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.bocchi-demo :is(.poster, .summary, .playable):hover .picture {
+	transform: scale(1.03);
+	box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
+}
+
+.bocchi-demo .row {
+	display: flex;
+	gap: 16px;
+	overflow-x: auto;
+	/* Room for the growing card, its shadow and the selection's ring. */
+	margin: -10px 0;
+	padding: 10px 24px 10px calc(var(--left) + 24px);
+	scrollbar-width: none;
+}
+
+.bocchi-demo .row > * {
+	flex: none;
+}
+
+.bocchi-demo :is(.poster, .summary) {
+	display: block;
+	width: 140px;
+}
+
+.bocchi-demo .poster .picture {
+	height: 210px;
+}
+
+.bocchi-demo .poster-title {
+	display: -webkit-box;
+	overflow: hidden;
+	height: 28px;
+	margin-top: 8px;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 14px;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.bocchi-demo .poster-detail {
+	display: flex;
+	gap: 4px;
+	margin-top: 3px;
+	color: var(--text-2);
+	font-size: 10px;
+	line-height: 13px;
+	white-space: nowrap;
+}
+
+.bocchi-demo .poster-detail > :first-child {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.bocchi-demo .own-score {
+	color: var(--rating);
+}
+
+.bocchi-demo .list-mark {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	display: flex;
+	padding: 5px;
+	border-radius: 50%;
+	background: rgb(0 0 0 / 0.55);
+	color: #fff;
+}
+
+.bocchi-demo .airing {
+	position: absolute;
+	bottom: 6px;
+	left: 6px;
+	padding: 3px 6px;
+	border-radius: 10px;
+	background: rgb(0 0 0 / 0.65);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 13px;
+}
+
+.bocchi-demo .grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+	gap: 24px 20px;
+}
+
+.bocchi-demo .playable {
+	position: relative;
+}
+
+.bocchi-demo .play-mark {
+	position: absolute;
+	left: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	border-radius: 50%;
+	background: #fff;
+	color: rgb(0 0 0 / 0.75);
+	box-shadow: 0 0 5px rgb(0 0 0 / 0.4);
+	transform: translate(-50%, -50%);
+}
+
+.bocchi-demo .play-mark .icon {
+	transform: translateX(1px);
+}
+
+.bocchi-demo .playable:not(:hover, :has(:focus-visible)) .play-mark {
+	opacity: 0;
+}
+
+.bocchi-demo .playable .picture::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: rgb(0 0 0 / 0.38);
+	opacity: 0;
+	transition: opacity 0.15s;
+}
+
+.bocchi-demo .playable:hover .picture::after {
+	opacity: 1;
+}
+
+.bocchi-demo .resume {
+	width: 260px;
+}
+
+.bocchi-demo .resume .play-mark {
+	top: 73px;
+}
+
+.bocchi-demo .resume-open,
+.bocchi-demo .episode-open {
+	display: block;
+	width: 100%;
+}
+
+.bocchi-demo .resume .picture {
+	height: 146px;
+	margin-bottom: 8px;
+}
+
+.bocchi-demo .resume-bar {
+	position: absolute;
+	inset: auto 6px 12px;
+	height: 8px;
+	border-radius: 4px;
+	background: rgb(255 255 255 / 0.28);
+}
+
+.bocchi-demo :is(.resume-bar, .episode-bar, .day-bar) span {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--accent-fill);
+}
+
+.bocchi-demo :is(.resume-series, .resume-title, .episode-title, .episode-length, .summary-caption, .summary-detail) {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.bocchi-demo .resume-series {
+	color: var(--text-2);
+	font-size: 10px;
+}
+
+.bocchi-demo .resume-title {
+	margin-top: 2px;
+	font-size: 11px;
+	font-weight: 500;
+}
+
+/* Home */
+.bocchi-demo .banner {
+	position: relative;
+	overflow: hidden;
+	height: 400px;
+	color: #fff;
+}
+
+.bocchi-demo .no-banner {
+	height: 52px;
+}
+
+.bocchi-demo .banner > img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	opacity: 0;
+	transition: opacity 0.6s;
+}
+
+.bocchi-demo .banner > img.shown {
+	opacity: 1;
+}
+
+.bocchi-demo .banner::after {
+	content: '';
+	position: absolute;
+	/* A pixel further: at some zoom levels the color behind showed as a line. */
+	inset: 0 0 -1px;
+	background: linear-gradient(transparent 50%, rgb(0 0 0 / 0.85));
+}
+
+.bocchi-demo .banner-text {
+	position: absolute;
+	inset: auto 24px 24px calc(var(--left) + 24px);
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.bocchi-demo .banner-text > strong {
+	overflow: hidden;
+	font-size: 26px;
+	font-weight: 700;
+	line-height: 1.2;
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+
+.bocchi-demo .banner-facts {
+	color: rgb(255 255 255 / 0.8);
+	font-size: 12px;
+	white-space: pre-wrap;
+}
+
+.bocchi-demo .banner-text p {
+	display: -webkit-box;
+	overflow: hidden;
+	max-width: 640px;
+	color: rgb(255 255 255 / 0.75);
+	font-size: 12px;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.bocchi-demo .banner-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.bocchi-demo .prominent {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 28px;
+	padding: 0 14px;
+	border-radius: 14px;
+	background: var(--accent-fill);
+	color: #fff;
+	font-weight: 500;
+}
+
+.bocchi-demo .dots {
+	display: flex;
+}
+
+.bocchi-demo .dots button {
+	padding: 4px;
+	border-radius: 50%;
+}
+
+.bocchi-demo .dots button::before {
+	content: '';
+	display: block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: rgb(255 255 255 / 0.35);
+}
+
+.bocchi-demo .dots button[aria-current='true']::before {
+	background: rgb(255 255 255 / 0.9);
+}
+
+.bocchi-demo .shelves {
+	display: flex;
+	flex-direction: column;
+	gap: 32px;
+	padding: 32px 0 24px;
+}
+
+.bocchi-demo .app .shelf-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 0 14px calc(var(--left) + 24px);
+	font-size: 17px;
+	font-weight: 700;
+}
+
+.bocchi-demo .shelf-title .icon {
+	color: var(--text-2);
+	stroke-width: 3;
+}
+
+/* An anime's page */
+.bocchi-demo .detail,
+.bocchi-demo .page:has(> .detail) {
+	background: var(--detail);
+}
+
+.bocchi-demo .detail .toolbar::before {
+	background: color-mix(in srgb, var(--detail) 82%, transparent);
+	backdrop-filter: blur(24px) saturate(1.6);
+	mask: none;
+	inset: 0;
+	border-bottom: 0.5px solid var(--side-edge);
+	opacity: 0;
+	transition: opacity 0.15s;
+}
+
+.bocchi-demo .detail.scrolled .toolbar::before {
+	opacity: 1;
+}
+
+.bocchi-demo .detail:not(.scrolled) .toolbar-title {
+	color: #fff;
+	text-shadow: 0 0 3px rgb(0 0 0 / 0.6);
+}
+
+.bocchi-demo .hero {
+	position: relative;
+	display: flex;
+	align-items: end;
+	min-height: 459px;
+	margin-bottom: 30px;
+	padding: 120px 32px 8px calc(var(--left) + 32px);
+}
+
+.bocchi-demo .backdrop {
+	position: absolute;
+	inset: 0 0 auto;
+	height: 459px;
+	/* The last row of pixels is the page's, whatever the zoom. */
+	clip-path: inset(0 0 1px);
+	background: linear-gradient(to bottom left, color-mix(in srgb, var(--tint) 45%, var(--detail)), color-mix(in srgb, var(--tint) 15%, var(--detail)));
+}
+
+.bocchi-demo .backdrop img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: top;
+	animation: 0.25s demo-fade;
+}
+
+@keyframes demo-fade {
+	from { opacity: 0; }
+}
+
+.bocchi-demo .backdrop::before,
+.bocchi-demo .backdrop::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+}
+
+.bocchi-demo .backdrop::before {
+	z-index: 1;
+	background: linear-gradient(to right, color-mix(in srgb, var(--detail) 90%, transparent) var(--left), color-mix(in srgb, var(--detail) 55%, transparent) 44%, var(--detail-clear) 76%);
+}
+
+:root[data-theme='light'] .bocchi-demo .backdrop::before {
+	mask-image: linear-gradient(transparent 15%, #000 60%);
+}
+
+.bocchi-demo .backdrop::after {
+	z-index: 1;
+	inset: 0 0 -1px;
+	background:
+		linear-gradient(rgb(0 0 0 / 0.45), transparent 90px),
+		linear-gradient(var(--detail-clear) 20%, color-mix(in srgb, var(--detail) 70%, transparent) 62%, var(--detail));
+}
+
+.bocchi-demo .hero-text {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	align-items: flex-start;
+	max-width: 640px;
+	color: rgb(var(--ink));
+}
+
+.bocchi-demo .logo {
+	width: auto;
+	height: auto;
+	max-width: 340px;
+	max-height: 120px;
+	min-height: 0;
+	filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.5));
+}
+
+.bocchi-demo .app .name {
+	display: -webkit-box;
+	overflow: hidden;
+	font-size: 38px;
+	font-weight: 700;
+	line-height: 1.12;
+	letter-spacing: -0.015em;
+	text-shadow: 0 2px 12px color-mix(in srgb, var(--detail) 50%, transparent);
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+.bocchi-demo .eyebrow {
+	margin-bottom: 3px;
+	color: var(--accent);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 1.2px;
+	text-transform: uppercase;
+}
+
+.bocchi-demo .episode-name {
+	font-size: 17px;
+	font-weight: 600;
+}
+
+.bocchi-demo .facts {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: rgb(var(--ink) / 0.7);
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.bocchi-demo .badge {
+	padding: 1px 6px;
+	border: 1px solid rgb(var(--ink) / 0.45);
+	border-radius: 4px;
+	font-size: 10px;
+	font-weight: 600;
+}
+
+.bocchi-demo .rating .icon {
+	color: #ffcc00;
+	vertical-align: -1px;
+}
+
+.bocchi-demo .overview {
+	display: -webkit-box;
+	overflow: hidden;
+	color: rgb(var(--ink) / 0.82);
+	line-height: 1.45;
+	white-space: pre-line;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+.bocchi-demo .overview.expanded {
+	display: block;
+}
+
+.bocchi-demo .hero-actions {
+	display: flex;
+	gap: 12px;
+	margin-top: 4px;
+}
+
+.bocchi-demo .play {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	overflow: hidden;
+	min-width: 186px;
+	height: 44px;
+	padding: 0 18px;
+	border-radius: 22px;
+	background: var(--accent-fill);
+	color: #fff;
+	font-weight: 700;
+}
+
+.bocchi-demo .play:hover:enabled,
+.bocchi-demo .prominent:hover {
+	background: color-mix(in srgb, var(--accent-fill), #fff 10%);
+}
+
+.bocchi-demo .play:disabled {
+	opacity: 0.5;
+}
+
+.bocchi-demo .play-progress {
+	position: absolute;
+	inset: auto auto 0 0;
+	height: 3px;
+	background: rgb(255 255 255 / 0.85);
+}
+
+.bocchi-demo .circle {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+}
+
+.bocchi-demo .circle.watched.on .icon {
+	color: #30d158;
+	stroke: var(--detail);
+	fill: currentColor;
+	width: 24px;
+	height: 24px;
+}
+
+.bocchi-demo .circle.favourite.on {
+	color: #ff453a;
+}
+
+.bocchi-demo .action-bar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 30px;
+	padding: 0 32px 0 calc(var(--left) + 32px);
+}
+
+.bocchi-demo .pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 14px;
+	border-radius: 14px;
+	background: var(--quaternary);
+}
+
+.bocchi-demo .pill:hover {
+	background: rgb(var(--ink) / 0.16);
+}
+
+.bocchi-demo .pill .icon:last-child {
+	margin-left: 10px;
+}
+
+.bocchi-demo .sources {
+	margin-left: auto;
+}
+
+.bocchi-demo .progress {
+	color: var(--text-2);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.bocchi-demo .rate {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 6px;
+	border-radius: 6px;
+	color: var(--text-2);
+	font-size: 12px;
+}
+
+.bocchi-demo .rate:hover {
+	background: var(--quaternary);
+}
+
+.bocchi-demo .rate.rated {
+	color: var(--rating);
+}
+
+.bocchi-demo .detail section {
+	margin-bottom: 30px;
+}
+
+.bocchi-demo .app .section-title {
+	margin: 0 0 14px calc(var(--left) + 32px);
+	font-size: 17px;
+	font-weight: 700;
+}
+
+.bocchi-demo .app .section-title.small {
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.bocchi-demo .detail .row {
+	position: relative;
+	padding-right: 32px;
+	padding-left: calc(var(--left) + 32px);
+}
+
+.bocchi-demo .episode {
+	width: 220px;
+}
+
+.bocchi-demo .episode .play-mark {
+	top: 62px;
+}
+
+.bocchi-demo .episode .picture {
+	height: 124px;
+	margin-bottom: 8px;
+	overflow: visible;
+}
+
+.bocchi-demo .episode .picture > img,
+.bocchi-demo .episode .picture::after {
+	border-radius: 10px;
+}
+
+.bocchi-demo .episode.watched:not(.selected, :hover) .picture > img {
+	opacity: 0.6;
+}
+
+.bocchi-demo .episode.selected .picture::before {
+	content: '';
+	position: absolute;
+	inset: -4px;
+	border: 2.5px solid var(--accent);
+	border-radius: 14px;
+}
+
+.bocchi-demo .watched-mark {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	z-index: 1;
+	display: flex;
+	padding: 3px;
+	border-radius: 50%;
+	background: #28b44b;
+	color: #fff;
+}
+
+.bocchi-demo .watched-mark .icon {
+	stroke-width: 4;
+}
+
+.bocchi-demo .episode-bar {
+	position: absolute;
+	inset: auto 0 0;
+	overflow: hidden;
+	height: 4px;
+	border-radius: 0 0 10px 10px;
+	background: rgb(0 0 0 / 0.5);
+}
+
+.bocchi-demo .episode-bar span {
+	border-radius: 0;
+}
+
+.bocchi-demo .episode-title {
+	color: rgb(var(--ink) / 0.8);
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.bocchi-demo .selected .episode-title {
+	color: rgb(var(--ink) / 0.95);
+	font-weight: 600;
+}
+
+.bocchi-demo .episode-length {
+	margin-top: 2px;
+	color: rgb(var(--ink) / 0.5);
+	font-size: 10px;
+}
+
+.bocchi-demo .not-aired {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 32px 30px calc(var(--left) + 32px) !important;
+	color: var(--text-2) !important;
+	font-size: 12px;
+}
+
+.bocchi-demo .info > :not(.section-title) {
+	margin: 0 32px 18px calc(var(--left) + 32px);
+}
+
+.bocchi-demo .info dl {
+	font-size: 12px;
+}
+
+.bocchi-demo .info dl div {
+	display: grid;
+	grid-template-columns: 7.5rem 1fr;
+	padding: 4px 0;
+}
+
+.bocchi-demo .info dt {
+	color: var(--text-2);
+	font-weight: 400;
+}
+
+.bocchi-demo .info dd {
+	padding: 0;
+	white-space: pre-line;
+	user-select: text;
+}
+
+.bocchi-demo .tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.bocchi-demo .tags > * {
+	padding: 5px 10px;
+	border-radius: 20px;
+	background: var(--quaternary);
+	font-size: 10px;
+	font-weight: 500;
+}
+
+.bocchi-demo .tags button:hover {
+	background: rgb(var(--ink) / 0.18);
+}
+
+.bocchi-demo .tags.secondary > * {
+	background: rgb(var(--ink) / 0.05);
+	color: var(--text-2);
+}
+
+.bocchi-demo .summary {
+	width: 130px;
+}
+
+.bocchi-demo .summary .picture {
+	height: 195px;
+	margin-bottom: 6px;
+}
+
+.bocchi-demo .summary-caption {
+	margin-bottom: 4px;
+	color: var(--accent);
+	font-size: 10px;
+	font-weight: 600;
+}
+
+.bocchi-demo .summary-title {
+	display: -webkit-box;
+	overflow: hidden;
+	font-size: 10px;
+	font-weight: 500;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.bocchi-demo .summary-detail {
+	margin-top: 4px;
+	color: var(--text-2);
+	font-size: 10px;
+}
+
+/* Schedule and History */
+.bocchi-demo .scroll.days {
+	padding: 52px 24px 24px calc(var(--left) + 24px);
+}
+
+.bocchi-demo .scroll.days.with-strip {
+	padding-top: 88px;
+}
+
+.bocchi-demo .day-strip {
+	position: absolute;
+	inset: 52px 0 auto;
+	z-index: 1;
+	display: flex;
+	justify-content: center;
+	gap: 4px;
+	padding: 0 0 8px var(--left);
+	background: linear-gradient(color-mix(in srgb, var(--window) 92%, transparent) 60%, color-mix(in srgb, var(--window) 60%, transparent));
+	backdrop-filter: blur(6px);
+}
+
+.bocchi-demo .day-strip button {
+	padding: 5px 10px;
+	border-radius: 14px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.bocchi-demo .day-strip .in-view {
+	background: var(--quaternary);
+	font-weight: 600;
+}
+
+.bocchi-demo .day-strip .today {
+	color: var(--accent);
+}
+
+.bocchi-demo .day-strip button:disabled {
+	opacity: 0.4;
+}
+
+.bocchi-demo .weeks,
+.bocchi-demo .segments,
+.bocchi-demo .on-lists {
+	display: flex;
+	align-items: center;
+	height: 36px;
+	border-radius: 18px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.bocchi-demo .weeks button {
+	display: flex;
+	align-items: center;
+	height: 100%;
+	padding: 0 10px;
+	border-radius: 18px;
+}
+
+.bocchi-demo .weeks button:disabled {
+	opacity: 0.35;
+}
+
+.bocchi-demo .on-lists {
+	gap: 6px;
+	padding: 0 13px;
+}
+
+.bocchi-demo .on-lists.on {
+	background: var(--accent-fill);
+	color: #fff;
+}
+
+.bocchi-demo .segments {
+	padding: 0 3px;
+}
+
+.bocchi-demo .segments button {
+	height: 29px;
+	padding: 0 11px;
+	border-radius: 15px;
+}
+
+.bocchi-demo .segments button[aria-pressed='true'] {
+	background: rgb(var(--ink) / 0.13);
+}
+
+.bocchi-demo .day {
+	position: relative;
+	padding: 14px 0 14px 64px;
+}
+
+.bocchi-demo .day:not(:last-child)::after {
+	content: '';
+	position: absolute;
+	inset: auto 0 0 64px;
+	height: 1px;
+	background: rgb(var(--ink) / 0.07);
+}
+
+.bocchi-demo .date {
+	position: absolute;
+	top: 20px;
+	left: 0;
+	width: 52px;
+	color: var(--text-2);
+	font-size: 10px;
+	font-weight: 500;
+	text-align: center;
+}
+
+.bocchi-demo .date strong {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	margin: 2px auto 0;
+	border-radius: 50%;
+	color: var(--text);
+	font-size: 17px;
+	font-weight: 400;
+}
+
+.bocchi-demo .today .date span {
+	color: var(--accent);
+}
+
+.bocchi-demo .today .date strong {
+	background: var(--accent-fill);
+	color: #fff;
+	font-weight: 600;
+}
+
+.bocchi-demo .day-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+	gap: 14px;
+}
+
+.bocchi-demo .day-card {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px;
+	border-radius: 10px;
+	background: rgb(var(--ink) / 0.04);
+}
+
+.bocchi-demo .day-card:hover {
+	background: rgb(var(--ink) / 0.08);
+}
+
+.bocchi-demo .day-card.dimmed > * {
+	opacity: 0.7;
+}
+
+.bocchi-demo .day-card .picture {
+	flex: none;
+	width: 56px;
+	height: 84px;
+	border-radius: 6px;
+}
+
+.bocchi-demo .day-text {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	font-size: 10px;
+}
+
+.bocchi-demo .day-title {
+	display: -webkit-box;
+	overflow: hidden;
+	font-size: 11px;
+	font-weight: 500;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.bocchi-demo .day-detail {
+	color: var(--text-2);
+}
+
+.bocchi-demo .day-status {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--accent);
+}
+
+.bocchi-demo .day-bar {
+	width: 140px;
+	height: 4px;
+	margin-top: 4px;
+	border-radius: 2px;
+	background: rgb(var(--ink) / 0.12);
+}
+
+.bocchi-demo .no-episodes {
+	display: flex;
+	align-items: center;
+	height: 56px;
+	color: var(--text-2);
+}
+
+/* Why something doesn't work here */
+.bocchi-demo .sheet-place {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgb(0 0 0 / 0.3);
+	animation: 0.15s demo-fade;
+}
+
+.bocchi-demo .sheet {
+	width: 280px;
+	padding: 20px 16px 16px;
+	border: 0.5px solid var(--glass-edge);
+	border-radius: 22px;
+	background: var(--panel);
+	box-shadow: 0 16px 50px rgb(0 0 0 / 0.4);
+	text-align: center;
+}
+
+.bocchi-demo .sheet strong {
+	font-weight: 700;
+}
+
+.bocchi-demo .app .sheet p {
+	margin: 6px 0 18px;
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.bocchi-demo .sheet-buttons {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+}
+
+.bocchi-demo .sheet-buttons > * {
+	height: 30px;
+	border-radius: 15px;
+	background: var(--quaternary);
+	font-weight: 500;
+	line-height: 30px;
+	text-align: center;
+}
+
+.bocchi-demo .app .sheet-buttons a {
+	background: var(--accent-fill);
+	color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.bocchi-demo .page,
+	.bocchi-demo .sidebar,
+	.bocchi-demo .backdrop img {
+		animation-duration: 1ms !important;
+		transition: none !important;
+	}
+}
