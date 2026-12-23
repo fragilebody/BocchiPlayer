@@ -1,0 +1,145 @@
+---
+import { getImage, Image } from 'astro:assets';
+import sharp from 'sharp';
+import artcnn from '../assets/upscaling/artcnn.webp';
+import original from '../assets/upscaling/original.webp';
+import tomori from '../assets/upscaling/tomori.webp';
+
+/*
+	The same frame of the player in full screen, with each upscaler: one large picture to switch, and close-ups
+	next to each other. The pictures are captures of the app, 3024 pixels wide, without the black bars.
+*/
+const versions = await Promise.all(
+	[
+		{ name: 'Original', picture: original, file: 'original' },
+		{ name: 'ArtCNN', picture: artcnn, file: 'artcnn' },
+		{ name: 'Tomori', picture: tomori, file: 'tomori' },
+	].map(async (version) => ({
+		...version,
+		full: (await getImage({ src: version.picture, format: 'webp', quality: 88 })).src,
+		closeUps: await Promise.all(closeUps().map((area) => cut(version.file, area))),
+	})),
+);
+
+/** Where to look closer, in the picture's pixels. */
+function closeUps() {
+	const size = { width: 320, height: 240 };
+	return [
+		{ ...size, left: 2215, top: 770 },
+		{ ...size, left: 1010, top: 110 },
+	];
+}
+
+async function cut(file: string, area: { left: number; top: number; width: number; height: number }) {
+	const data = await sharp(`src/assets/upscaling/${file}.webp`).extract(area).webp({ quality: 92 }).toBuffer();
+	return `data:image/webp;base64,${data.toString('base64')}`;
+}
+---
+
+<figure class="upscaling not-content">
+	<fieldset>
+		<legend class="sr-only">Upscaler</legend>
+		{
+			versions.map(({ name }, index) => (
+				<label>
+					<input type="radio" name="upscaler" value={index} checked={index === 0} />
+					<span>{name}</span>
+				</label>
+			))
+		}
+	</fieldset>
+	<div class="pictures">
+		{
+			versions.map(({ name, picture, full }) => (
+				<a href={full} target="_blank" rel="noopener" title="Open in full size">
+					<Image src={picture} widths={[760, 1520, 2280]} sizes="(min-width: 72rem) 45rem, 100vw" quality={85} alt={`${name}: a scene of Bocchi the Rock! in full screen`} />
+				</a>
+			))
+		}
+	</div>
+	<div class="close-ups">
+		{
+			versions.map(({ name, closeUps }) => (
+				<div>
+					{closeUps.map((src) => (
+						<img {src} width="320" height="240" alt="" />
+					))}
+					<span>{name}</span>
+				</div>
+			))
+		}
+	</div>
+	<figcaption>The same frame in full screen on a MacBook Pro, from a 1080p video. Click the picture to open it in full size.</figcaption>
+</figure>
+
+<style>
+	.upscaling {
+		margin: 1.5rem 0;
+	}
+	fieldset {
+		display: inline-flex;
+		margin: 0 0 0.75rem;
+		padding: 3px;
+		border: 1px solid var(--sl-color-hairline);
+		border-radius: 999px;
+	}
+	label {
+		cursor: pointer;
+	}
+	input {
+		position: absolute;
+		opacity: 0;
+	}
+	label span {
+		display: block;
+		padding: 0.25rem 0.9rem;
+		border-radius: 999px;
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+	}
+	input:checked + span {
+		background: var(--sl-color-gray-5);
+		color: var(--sl-color-white);
+	}
+	input:focus-visible + span {
+		outline: 2px solid var(--sl-color-text-accent);
+	}
+	.pictures {
+		display: grid;
+	}
+	/* On top of each other, so that switching shows nothing but the difference. */
+	.pictures a {
+		grid-area: 1 / 1;
+		visibility: hidden;
+	}
+	.upscaling:has(input[value='0']:checked) a:nth-child(1),
+	.upscaling:has(input[value='1']:checked) a:nth-child(2),
+	.upscaling:has(input[value='2']:checked) a:nth-child(3) {
+		visibility: visible;
+	}
+	img {
+		display: block;
+		width: 100%;
+		height: auto;
+		border-radius: 0.5rem;
+	}
+	.close-ups {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+	.close-ups div {
+		display: grid;
+		gap: 0.5rem;
+		text-align: center;
+	}
+	.close-ups span,
+	figcaption {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+	}
+	figcaption {
+		margin-top: 0.75rem;
+	}
+</style>

@@ -3,6 +3,8 @@ title: Player
 description: Upscaling, subtitles, skipping intros, Picture in Picture, screenshots and the stats panel.
 ---
 
+import Upscaling from '../../components/Upscaling.astro';
+
 ## Upscaling
 
 Choose an upscaler in **Video ▸ Upscaling**. You can switch between them while watching. They double the size of SDR video up to 1080p.
@@ -15,6 +17,8 @@ Choose an upscaler in **Video ▸ Upscaling**. You can switch between them while
 | **Tomori** | Sharper and cleaner, but less faithful |
 
 If you're not sure, use ArtCNN. If playback stutters, try **ArtCNN Fast** or turn upscaling off.
+
+<Upscaling />
 
 The **Video** menu also has **Debanding** and **Dithering**, which smooth out visible steps in gradients.
 
