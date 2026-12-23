@@ -23,6 +23,8 @@ struct BocchiPlayerApp: App {
         // First, so the engine's lines from launch on reach its log file.
         BocchiDiagnostics.install()
         FullRateScrolling.install()
+        // No window tabs: macOS adds a tab bar and its menu items ("Show Tab Bar", "Show All Tabs") by itself.
+        NSWindow.allowsAutomaticWindowTabbing = false
         #if DEBUG
         // `KITA_CACHE=<folder>` (`AppConstants.Offline`) also for macOS's cache, which Clear Cache empties.
         if ProcessInfo.processInfo.environment["KITA_CACHE"]?.isEmpty == false {
