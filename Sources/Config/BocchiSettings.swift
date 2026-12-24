@@ -229,6 +229,11 @@ final class BocchiSettings: ObservableObject {
         let extra = (d.string(forKey: Key.extraTrackers.rawValue) ?? "")
             .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         s.extraTrackers = TrackerScraper.defaultTrackers + extra
+        #if os(iOS)
+        // Finding peers at home and opening the router's port need the local network, which iOS asks about.
+        s.enableLSD = false
+        s.enableUPnP = false
+        #endif
         return s
     }
 

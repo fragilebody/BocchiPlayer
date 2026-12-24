@@ -11,7 +11,6 @@ import KitaCore
 import TorrentKit
 
 struct ProbeView: View {
-    @ObservedObject private var picker = TorrentPickerPresenter.shared
     @ObservedObject private var torrents = TorrentManager.shared
     @State private var files: [URL] = []
     @State private var magnet = ""
@@ -61,9 +60,6 @@ struct ProbeView: View {
             _ = url.startAccessingSecurityScopedResource()
             play(url)
         }
-        .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
-            ProbePicker(search: request.search)
-        }
     }
 
     private func play(_ file: URL) { PlaybackManager.shared.startPlayback(item: LocalFileID(path: file.path).item) }
@@ -88,7 +84,7 @@ struct ProbeView: View {
     }
 }
 
-private struct ProbePicker: View {
+struct ProbePicker: View {
     @ObservedObject var search: SourceSearch
 
     var body: some View {

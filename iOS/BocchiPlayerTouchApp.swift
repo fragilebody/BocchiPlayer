@@ -28,6 +28,7 @@ struct BocchiPlayerTouchApp: App {
 /// The app's one window: the pages, and the video over them while something plays.
 struct RootView: View {
     @ObservedObject private var appState = AppState.shared
+    @ObservedObject private var picker = TorrentPickerPresenter.shared
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -46,10 +47,18 @@ struct RootView: View {
 
             if appState.isPresentingPlayer { ProbeControls() }
         }
+        // Over the player too, which is already open while its torrent is chosen.
+        .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
+            ProbePicker(search: request.search)
+        }
         .onChange(of: displayScale, initial: true) { _, scale in Artwork.displayScale = scale }
         .task {
             AppLaunch.signIn()
+            #if DEBUG
+            ProbeSwitches.prepare()
             AppLaunch.runSwitches()
+            await ProbeSwitches.run()
+            #endif
         }
         .alert("BocchiPlayer", isPresented: Binding(get: { appState.errorMessage != nil },
                                                     set: { if !$0 { appState.errorMessage = nil } })) {
