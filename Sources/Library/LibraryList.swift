@@ -6,9 +6,12 @@
 //  next, and playing a file.
 //
 
+import Foundation
+import KitaCore
+#if os(macOS)
 import AppKit
 import UniformTypeIdentifiers
-import KitaCore
+#endif
 
 enum LibraryLayout: String, CaseIterable, Identifiable {
     case posters, list
@@ -172,6 +175,7 @@ enum LibraryActions {
 
     static func showFiles(of mediaId: Int) { AppState.shared.showDetail(for: LibraryRoute.item(mediaId)) }
 
+    #if os(macOS)
     static func showInFinder(_ files: [LibraryFile]) {
         let urls = files.filter(\.isConnected).map(\.url).filter { FileManager.default.fileExists(atPath: $0.path) }
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
@@ -194,6 +198,7 @@ enum LibraryActions {
         AppState.shared.errorMessage = (failed.count == 1 ? "“\(first.name)” couldn't be moved to the Trash" : "\(failed.count) files couldn't be moved to the Trash")
             + (error.map { ": \($0.localizedDescription)" } ?? ".")
     }
+    #endif
 
     /// What is asked before files go to the Trash.
     struct TrashQuestion {
@@ -223,6 +228,7 @@ enum LibraryActions {
         }
     }
 
+    #if os(macOS)
     /// File ▸ Add to Library…: videos and folders, added where they are.
     static func add() {
         let panel = NSOpenPanel()
@@ -235,6 +241,7 @@ enum LibraryActions {
         add(panel.urls)
         BocchiNavigation.shared.go(to: .library)
     }
+    #endif
 
     @discardableResult
     static func add(_ urls: [URL]) -> Bool {

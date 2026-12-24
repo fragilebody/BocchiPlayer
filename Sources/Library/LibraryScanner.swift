@@ -99,6 +99,7 @@ nonisolated enum LibraryScanner {
     }
 }
 
+#if os(macOS)
 /// Says when something in some folders changes.
 nonisolated final class FolderWatcher: @unchecked Sendable {
     /// What a call needs, kept alive by the stream itself.
@@ -143,3 +144,10 @@ nonisolated final class FolderWatcher: @unchecked Sendable {
 
     deinit { stop() }
 }
+#else
+/// iOS has nothing like it: the Library looks again when the app is opened.
+nonisolated final class FolderWatcher: Sendable {
+    init?(folders: [String], onChange: @escaping @Sendable () -> Void) { return nil }
+    func stop() {}
+}
+#endif

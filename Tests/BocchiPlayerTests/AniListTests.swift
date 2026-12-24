@@ -225,13 +225,13 @@ private func entry(_ status: ALListStatus?, progress: Int, repeatCount: Int = 0,
 
 @Suite struct LaunchFallbackTests {
     @Test func nothingSavedSignsInAsGuest() {
-        #expect(BocchiPlayerApp.launchFallback(saved: nil) == .guest)
-        #expect(BocchiPlayerApp.launchFallback(saved: AnimeServer.guestSession) == .guest)
+        #expect(AppLaunch.fallback(saved: nil) == .guest)
+        #expect(AppLaunch.fallback(saved: AnimeServer.guestSession) == .guest)
     }
 
     @Test func aSavedAccountIsKept() {
         let account = ServerSession(kind: .anilist, serverURL: BocchiConstants.AniList.site, userId: "5", userName: "kita")
-        #expect(BocchiPlayerApp.launchFallback(saved: account) == .guestKeepingAccount)
+        #expect(AppLaunch.fallback(saved: account) == .guestKeepingAccount)
     }
 }
 

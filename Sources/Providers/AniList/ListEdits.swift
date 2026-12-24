@@ -5,8 +5,13 @@
 //  The user's own changes to their AniList entries: what to ask about first, and Undo.
 //
 
-import AppKit
+import Foundation
 import KitaCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Offers Edit ▸ Undo (and Redo) for changes to the list, and checks that what the user was asked
 /// still holds when the change is made.
@@ -48,11 +53,18 @@ final class ListEdits {
     /// The restore Undo last started. The next one waits for it; tests await it.
     private(set) var lastRestore: Task<Void, Never>?
 
-    init(catalog: AnimeCatalog, history: WatchHistory,
-         undoManager: @escaping () -> UndoManager? = { NSApp.mainWindow?.undoManager }) {
+    init(catalog: AnimeCatalog, history: WatchHistory, undoManager: (() -> UndoManager?)? = nil) {
         self.catalog = catalog
         self.history = history
-        self.undoManager = undoManager
+        self.undoManager = undoManager ?? { Self.windowUndoManager }
+    }
+
+    private static var windowUndoManager: UndoManager? {
+        #if os(macOS)
+        NSApp.mainWindow?.undoManager
+        #else
+        UIApplication.shared.appWindow?.undoManager
+        #endif
     }
 
     /// Makes the change `change` works out from what AniList has now (nil: none needed), and offers

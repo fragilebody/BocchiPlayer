@@ -6,9 +6,14 @@
 //  bocchiplayer://auth#access_token=… The token lasts a year.
 //
 
-import AppKit
 import AuthenticationServices
+import Foundation
 import KitaCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 @MainActor
 final class AniListAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
@@ -76,7 +81,11 @@ final class AniListAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
+            #if os(macOS)
             NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible } ?? NSWindow()
+            #else
+            UIApplication.shared.appWindow! // the button to sign in is in it
+            #endif
         }
     }
 }

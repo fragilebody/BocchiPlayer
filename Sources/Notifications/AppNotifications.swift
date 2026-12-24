@@ -2,12 +2,15 @@
 //  AppNotifications.swift
 //  BocchiPlayer
 //
-//  macOS notifications: new episodes (with a Play button) and finished downloads. Clicking an
+//  The system's notifications: new episodes (with a Play button) and finished downloads. Clicking an
 //  episode's notification opens the anime's page; Play plays it.
 //
 
-import AppKit
+import Foundation
 import UserNotifications
+#if os(macOS)
+import AppKit
+#endif
 import KitaCore
 
 @MainActor
@@ -79,7 +82,9 @@ final class AppNotifications: NSObject {
     /// What a click does: Play plays (the torrent the item names, else the episode through the
     /// sources); anything else opens the anime.
     fileprivate func handle(action: String, info: [AnyHashable: Any]) {
+        #if os(macOS)
         NSApp.activate()
+        #endif
         let magnet = info["magnet"] as? String
         let episodeId = info["episodeId"] as? String
         let mediaId = (info["mediaId"] as? String).flatMap(Int.init)

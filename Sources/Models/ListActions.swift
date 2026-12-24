@@ -5,8 +5,11 @@
 //  Changes to the user's AniList lists from cards and pages.
 //
 
-import AppKit
+import Foundation
 import KitaCore
+#if os(macOS)
+import AppKit
+#endif
 
 /// List changes from cards and pages, with errors shown the app's usual way.
 @MainActor
@@ -35,17 +38,27 @@ enum ListActions {
         }
     }
 
-    /// Asks first: AniList deletes the rating and notes with the entry, and Undo can't bring notes back.
+    /// What is asked before `remove`: AniList deletes the rating and notes with the entry, and Undo can't
+    /// bring notes back.
+    static func removalQuestion(_ media: ALMedia) -> (title: String, message: String) {
+        ("Remove \(media.title.display(BocchiSettings.shared.titleLanguage)) from your list?",
+         "AniList deletes its status, progress, rating and notes. This can't be undone.")
+    }
+
+    #if os(macOS)
     static func confirmRemoval(_ media: ALMedia) {
+        let question = removalQuestion(media)
         let alert = NSAlert()
-        alert.messageText = "Remove \(media.title.display(BocchiSettings.shared.titleLanguage)) from your list?"
-        alert.informativeText = "AniList deletes its status, progress, rating and notes. This can't be undone."
+        alert.messageText = question.title
+        alert.informativeText = question.message
         alert.addButton(withTitle: "Remove").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn { remove(media) }
     }
+    #endif
 
-    private static func remove(_ media: ALMedia) {
+    /// Only after asking (`removalQuestion`).
+    static func remove(_ media: ALMedia) {
         Task {
             do {
                 try await AnimeCatalog.shared.edit(media.id, by: .user) { _ in .remove }

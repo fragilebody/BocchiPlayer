@@ -6,7 +6,9 @@
 //  Kept up to date by itself: folders are watched, and torrents say when they finish.
 //
 
+#if os(macOS)
 import AppKit
+#endif
 import Combine
 import Darwin
 import Foundation
@@ -159,6 +161,7 @@ final class LibraryModel {
         rebuild()
         scanSoon()
 
+        #if os(macOS)
         let mounts = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             mounts.publisher(for: name).receive(on: RunLoop.main).sink { [weak self] _ in
@@ -166,6 +169,11 @@ final class LibraryModel {
                 self?.scanSoon()
             }.store(in: &subscriptions)
         }
+        #else
+        // iOS doesn't say when a folder changes: look again when the app is opened.
+        NotificationCenter.default.publisher(for: AppEvent.didBecomeActive).receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scanSoon() }.store(in: &subscriptions)
+        #endif
         TorrentManager.shared.$rows.receive(on: RunLoop.main).sink { [weak self] in self?.torrentsChanged($0) }.store(in: &subscriptions)
         BocchiSettings.shared.$downloadFolderPath.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.scanSoon() }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: .animeChanged).debounce(for: .seconds(0.5), scheduler: RunLoop.main)
@@ -693,7 +701,14 @@ extension LibraryModel.Surroundings {
              willTrash: { paths in
                 if let url = PlaybackManager.shared.currentSource?.url, paths.contains(url.path) { PlaybackManager.shared.stopPlayback() }
              },
-             trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+             trash: {
+                #if os(macOS)
+                try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+                #else
+                // iOS has no Trash.
+                try FileManager.default.removeItem(at: $0)
+                #endif
+             },
              didTrash: { TorrentLibrary.shared.forgetLeftFiles($0) },
              unfinishedTorrent: { mediaId, episode in
                 guard let media = AnimeCatalog.shared.cached(mediaId) else { return nil }

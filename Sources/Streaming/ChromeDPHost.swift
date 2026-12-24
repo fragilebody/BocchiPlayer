@@ -297,7 +297,7 @@ final class ChromeDPBrowser: NSObject, WKNavigationDelegate, WKScriptMessageHand
             controller.addUserScript(WKUserScript(source: ChromeDPHost.probeSource, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
         configuration.userContentController = controller
-        webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: configuration)
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: configuration)
         super.init()
         controller.add(WeakMessageHandler(self), name: "bocchiProbe")
         webView.navigationDelegate = self
@@ -393,8 +393,12 @@ final class ChromeDPBrowser: NSObject, WKNavigationDelegate, WKScriptMessageHand
             if rect.count == 4 { configuration.rect = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]) }
         }
         let image = try await webView.takeSnapshot(configuration: configuration)
-        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { throw ChromeDPError.failed("screenshot failed") }
+        #if os(macOS)
+        let png = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+        #else
+        let png = image.pngData()
+        #endif
+        guard let png else { throw ChromeDPError.failed("screenshot failed") }
         return png.base64EncodedString()
     }
 

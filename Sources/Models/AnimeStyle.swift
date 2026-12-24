@@ -6,9 +6,13 @@
 //  the environment.
 //
 
-import AppKit
 import SwiftUI
 import KitaCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Artwork straight from AniList's image URLs, kept in KitaCore's `ImageStore` like the server's.
 /// AniList serves fixed sizes only; covers use `extraLarge` (about 460 px wide, the smallest that is
@@ -29,10 +33,16 @@ enum AnimeArtwork {
 
 extension Color {
     /// The user's own rating: yellow, darker in light mode where yellow text can't be read.
+    #if os(macOS)
     static let userRating = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemYellow
             : NSColor(red: 0.6, green: 0.42, blue: 0, alpha: 1)
     })
+    #else
+    static let userRating = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.6, green: 0.42, blue: 0, alpha: 1)
+    })
+    #endif
 
     /// "#e4a15d"
     init?(hex: String?) {
