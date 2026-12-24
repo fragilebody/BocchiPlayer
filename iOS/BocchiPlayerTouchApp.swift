@@ -7,10 +7,13 @@
 //
 
 import SwiftUI
+import UIKit
 import KitaCore
 
 @main
 struct BocchiPlayerTouchApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: TouchAppDelegate
+
     init() {
         AppLaunch.setUp()
         ExtensionRuntime.shared.warmUp()
@@ -22,6 +25,22 @@ struct BocchiPlayerTouchApp: App {
                 .modifier(CardEnvironment())
                 .onOpenURL { BocchiRouter.shared.open($0) }
         }
+    }
+}
+
+final class TouchAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if session.role == .windowApplication { configuration.delegateClass = TouchSceneDelegate.self }
+        return configuration
+    }
+}
+
+/// Says which way the window may be turned: the player turns an iPhone to landscape.
+final class TouchSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
+        windowScene.traitCollection.userInterfaceIdiom == .phone ? TouchPlayerPresenter.shared.orientations : .all
     }
 }
 
@@ -45,7 +64,7 @@ struct RootView: View {
                 .allowsHitTesting(false)
                 .ignoresSafeArea()
 
-            if appState.isPresentingPlayer { ProbeControls() }
+            if appState.isPresentingPlayer { TouchPlayerView() }
         }
         // Over the player too, which is already open while its torrent is chosen.
         .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
