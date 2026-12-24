@@ -155,7 +155,15 @@ enum AppLaunch {
             // By its name in the app's folder, whose own path changes with each installation.
             if !path.hasPrefix("/") { path = URL.documentsDirectory.appending(path: path).path }
             #endif
-            PlaybackManager.shared.startPlayback(item: LocalFileID(path: path).item)
+            var item = LocalFileID(path: path).item
+            var queue: [MediaItem] = []
+            // `BOCCHI_PLAY_AS=<series>|<episode>|<title>` names it, between two other episodes.
+            if let name = ProcessInfo.processInfo.environment["BOCCHI_PLAY_AS"]?.components(separatedBy: "|"), name.count == 3 {
+                (item.kind, item.seriesName, item.episodeNumber, item.title) = (.episode, name[0], Int(name[1]), name[2])
+                let others = [-1, 1].map { MediaItem(id: "\(item.id)#\($0)", title: "Episode", kind: .episode) }
+                queue = [others[0], item, others[1]]
+            }
+            PlaybackManager.shared.startPlayback(item: item, queue: queue)
         }
         // `BOCCHI_STOP_AFTER=<seconds>` closes the player then, for measuring what playback leaves behind.
         if let seconds = ProcessInfo.processInfo.environment["BOCCHI_STOP_AFTER"].flatMap(Double.init) {
