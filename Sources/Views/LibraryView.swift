@@ -370,24 +370,6 @@ private struct LibraryFileLine: View {
     private func play() { if file.isConnected { LibraryActions.play(file) } }
 }
 
-extension MediaItem {
-    /// "12m left" for an episode left in the middle.
-    var timeLeft: String? {
-        guard !isPlayed, resumePositionSeconds > WatchHistory.viewingThreshold, durationSeconds > resumePositionSeconds else { return nil }
-        return "\(max(1, Int(((durationSeconds - resumePositionSeconds) / 60).rounded())))m left"
-    }
-}
-
-extension LibraryFile {
-    /// "10. Title of the Episode"; the file's name when it is no episode.
-    func title(_ item: MediaItem?, media: ALMedia?) -> String {
-        guard let episode else { return name }
-        if media?.isMovie == true { return media?.title.display(BocchiSettings.titleLanguage) ?? name }
-        guard let item, item.title != "Episode \(episode)" else { return "Episode \(episode)" }
-        return "\(episode). \(item.title)"
-    }
-}
-
 // MARK: - Unidentified
 
 private struct LibraryUnidentified: View {

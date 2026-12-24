@@ -172,11 +172,3 @@ private struct DayCardCaption: View {
         return icon
     }
 }
-
-nonisolated extension ALMedia {
-    /// "Ep 11 of 12"; nothing for a film.
-    func episodeLabel(_ episode: Int?) -> String? {
-        guard let episode, !isMovie else { return nil }
-        return episodes.map { "Ep \(episode) of \($0)" } ?? "Ep \(episode)"
-    }
-}

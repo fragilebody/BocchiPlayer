@@ -9,12 +9,6 @@
 import SwiftUI
 import KitaCore
 
-/// One filter in use, as shown above the results.
-nonisolated struct FilterChip: Identifiable, Equatable, Sendable {
-    var id: String
-    var label: String
-}
-
 /// The filters in use; a click takes one away.
 struct FilterChipRow: View {
     let chips: [FilterChip]

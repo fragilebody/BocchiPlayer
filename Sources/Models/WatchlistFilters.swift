@@ -3,10 +3,10 @@
 //  BocchiPlayer
 //
 //  How a Watchlist page is sorted and narrowed down: the choices of AniList's own list page, worked
-//  out on the lists already here. The page's Filter form is here too.
+//  out on the lists already here.
 //
 
-import SwiftUI
+import Foundation
 import KitaCore
 
 /// The order of the Watchlist pages. Saved as "score-desc".
@@ -155,34 +155,5 @@ nonisolated struct WatchlistFilters: Equatable, Sendable {
 
     private static func label(_ value: String, in choices: [(String, String)]) -> String {
         choices.first { $0.0 == value }?.1 ?? value
-    }
-}
-
-/// The Filter button's popover on a Watchlist page.
-struct WatchlistFilterForm: View {
-    @Binding var filters: WatchlistFilters
-    let years: [Int]
-
-    var body: some View {
-        Form {
-            Section {
-                picker("Format", $filters.format, WatchlistFilters.formats)
-                picker("Airing Status", $filters.status, WatchlistFilters.statuses)
-                picker("Country", $filters.country, WatchlistFilters.countries)
-                Picker("Year", selection: $filters.year) {
-                    Text("Any").tag(Int?.none)
-                    ForEach(years, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
-                }
-            }
-            Section("Genres") { GenreToggles(genres: $filters.genres) }
-        }
-        .filterFormStyle()
-    }
-
-    private func picker(_ title: String, _ selection: Binding<String?>, _ choices: [(String, String)]) -> some View {
-        Picker(title, selection: selection) {
-            Text("Any").tag(String?.none)
-            ForEach(choices, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
-        }
     }
 }

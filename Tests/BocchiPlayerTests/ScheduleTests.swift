@@ -196,11 +196,11 @@ import Testing
         calendar.timeZone = try #require(TimeZone(identifier: "America/Santiago"))
         calendar.firstWeekday = 1
         let wednesday = try #require(calendar.date(from: DateComponents(year: 2026, month: 9, day: 9, hour: 12)))
-        let week = ScheduleView.week(0, now: wednesday, calendar: calendar)
+        let week = Schedule.week(0, now: wednesday, calendar: calendar)
         #expect(week.map { calendar.component(.day, from: $0) } == Array(6...12))
         #expect(week.map { calendar.component(.hour, from: $0) } == [1, 0, 0, 0, 0, 0, 0])
         for offset in [-1, 0, 1] {
-            let days = ScheduleView.week(offset, now: wednesday, calendar: calendar)
+            let days = Schedule.week(offset, now: wednesday, calendar: calendar)
             let slots = days.map { slot(media(Int($0.timeIntervalSince1970)), hours: ($0.timeIntervalSince(now) + 7200) / 3600) }
             #expect(ScheduleSlot.shown(slots, days: days, progress: progress(), onListOnly: false, showAdult: false, calendar: calendar).count == 7)
         }
@@ -213,9 +213,9 @@ import Testing
     }
 
     @Test func aGuestIsNotAskedForLists() {
-        #expect(ScheduleView.showsOnlyListed(onListOnly: true, isGuest: false))
-        #expect(!ScheduleView.showsOnlyListed(onListOnly: true, isGuest: true))
-        #expect(!ScheduleView.showsOnlyListed(onListOnly: false, isGuest: false))
+        #expect(Schedule.showsOnlyListed(onListOnly: true, isGuest: false))
+        #expect(!Schedule.showsOnlyListed(onListOnly: true, isGuest: true))
+        #expect(!Schedule.showsOnlyListed(onListOnly: false, isGuest: false))
     }
 
     @Test func newEpisodesAreRecentAndNotWatched() {
