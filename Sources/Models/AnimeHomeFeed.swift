@@ -115,14 +115,15 @@ final class AnimeHomeFeed: ObservableObject {
 
     private func episodeRowWork(server: (any MediaServer)?) -> [Task<Void, Never>] {
         guard let server else { return [] }
+        // By content: the same episodes come again with their pictures and names, or further along.
         return [
             Task { @MainActor in
                 if let items = try? await server.continueWatching(limit: AppConstants.API.resumeLimit),
-                   items != self.continueWatching { self.continueWatching = items }
+                   !items.hasSameContent(as: self.continueWatching) { self.continueWatching = items }
             },
             Task { @MainActor in
                 if let items = try? await server.nextUp(limit: AppConstants.API.nextUpLimit),
-                   items != self.nextUp { self.nextUp = items }
+                   !items.hasSameContent(as: self.nextUp) { self.nextUp = items }
             },
         ]
     }

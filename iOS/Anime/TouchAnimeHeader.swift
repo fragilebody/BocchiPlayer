@@ -10,7 +10,7 @@ import SwiftUI
 import KitaCore
 
 struct TouchAnimeHeader: View {
-    let item: MediaItem
+    @Shown var item: MediaItem
     @ObservedObject var model: ItemDetailModel
     let media: ALMedia?
     /// The page's.
@@ -24,7 +24,7 @@ struct TouchAnimeHeader: View {
                 AnimeFacts(item: item, media: media)
             }
             VStack(spacing: 14) {
-                PlayButton(model: model, focus: focus, progress: focus.resumePercentage)
+                PlayButton(model: model, focus: focus)
                 if let media { AnimeActions(media: media, model: model, isPlayed: focus.isPlayed) }
             }
             .frame(maxWidth: 480)
@@ -102,7 +102,7 @@ private struct AnimeTitle: View {
 
 /// "TV · 2022 · 12 episodes · ★ 8.7"
 private struct AnimeFacts: View {
-    let item: MediaItem
+    @Shown var item: MediaItem
     let media: ALMedia?
 
     var body: some View {
@@ -122,8 +122,7 @@ private struct AnimeFacts: View {
 
 private struct PlayButton: View {
     @ObservedObject var model: ItemDetailModel
-    let focus: MediaItem
-    let progress: Double
+    @Shown var focus: MediaItem
 
     var body: some View {
         Button(action: model.play) {
@@ -136,8 +135,8 @@ private struct PlayButton: View {
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: 34)
             .overlay(alignment: .bottom) {
-                if progress > 0, model.canResume {
-                    ProgressView(value: progress).tint(.white).offset(y: 5).accessibilityHidden(true)
+                if focus.resumePercentage > 0, model.canResume {
+                    ProgressView(value: focus.resumePercentage).tint(.white).offset(y: 5).accessibilityHidden(true)
                 }
             }
         }
@@ -221,8 +220,8 @@ private struct ActionLabel: View {
 
 /// Of the episode Play plays, or of the anime.
 private struct AnimeOverview: View {
-    let item: MediaItem
-    let focus: MediaItem
+    @Shown var item: MediaItem
+    @Shown var focus: MediaItem
     @State private var isExpanded = false
 
     var body: some View {

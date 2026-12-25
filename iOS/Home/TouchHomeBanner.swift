@@ -56,6 +56,15 @@ struct TouchHomeBanner: View {
     }
 }
 
+private extension View {
+    /// TMDB took longer than the banner waits for it, and has answered now.
+    func onLateDetails(of id: Int, perform action: @escaping () -> Void) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: .animeDataChanged)) { note in
+            if note.object as? Int == id { action() }
+        }
+    }
+}
+
 private struct PageDots: View {
     let ids: [Int]
     let shown: Int?
@@ -105,6 +114,7 @@ private struct BannerDetails: View {
     /// From TMDB, which has better ones than AniList; nil until it answered, or when it has none.
     @State private var logo: ArtworkRequest?
     @State private var overview: String?
+    @State private var late = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -138,7 +148,8 @@ private struct BannerDetails: View {
         .environment(\.colorScheme, .dark)
         // Larger letters would leave nothing of the picture.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .task(id: media.id) {
+        .onLateDetails(of: media.id) { late += 1 }
+        .task(id: [media.id, late]) {
             let details = await TMDBMetadata.details(for: media, mappings: AniZipClient.shared.kept(anilistId: media.id)?.mappings,
                                                      includesEpisodes: false, waitingAtMost: BocchiConstants.TMDB.wait)
             guard !Task.isCancelled else { return }
@@ -224,6 +235,7 @@ private struct BannerProgress: View {
 private struct BannerPicture: View {
     let media: ALMedia
     @State private var picture: CGImage?
+    @State private var late = 0
 
     /// Its height fills the banner, so it is wider than the screen.
     private static let width = 1920
@@ -235,7 +247,8 @@ private struct BannerPicture: View {
                     Image(decorative: picture, scale: 1).resizable().scaledToFill().transition(.opacity)
                 }
             }
-            .task(id: media.id) { await load() }
+            .onLateDetails(of: media.id) { late += 1 }
+            .task(id: [media.id, late]) { await load() }
             // About 8 MB each: only those near the screen.
             .onDisappear { picture = nil }
     }

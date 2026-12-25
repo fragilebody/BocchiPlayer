@@ -213,6 +213,18 @@ private func watching(_ progress: Int, score: Double = 0) -> ALListEntry {
 
 /// Shares `StubAniList` with the catalog's tests, so it runs inside their serialized suite.
 extension CatalogCacheTests {
+    /// The same episode, further along: items with the same id count as equal, and Home left it as it was.
+    @MainActor @Test func homeShowsHowFarTheSameEpisodeIsNow() async throws {
+        let setup = Setup(ALListEntry(id: 70, status: .current, progress: 0))
+        let feed = AnimeHomeFeed()
+        setup.history.record("al:7:1", position: 300, duration: 1400)
+        await feed.reloadEpisodeRows(server: setup.server)
+        #expect(feed.continueWatching.map(\.resumePositionSeconds) == [300])
+        setup.history.record("al:7:1", position: 900, duration: 1400)
+        await feed.reloadEpisodeRows(server: setup.server)
+        #expect(feed.continueWatching.map(\.resumePositionSeconds) == [900])
+    }
+
     /// Home offers what the page does: also a watched episode of a show that is done, or still being watched.
     @MainActor @Test(arguments: [ALListStatus.completed, .current])
     func watchedEpisodesLeftPartwayAreInContinueWatching(status: ALListStatus) async throws {

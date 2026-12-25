@@ -162,11 +162,12 @@ struct AnimeListMenu: View {
 
 /// An episode's picture, how far it was watched, and whether it was.
 struct EpisodePicture: View {
-    let item: MediaItem
-    /// Passed apart from `item`: two items with the same id count as equal, so a change of these alone would not
-    /// draw it again.
-    let progress: Double
-    let isPlayed: Bool
+    @Shown var item: MediaItem
+    /// Not on a card for going on with an episode, which may have been watched before.
+    var showsPlayed = true
+
+    private var progress: Double { item.resumePercentage }
+    private var isPlayed: Bool { showsPlayed && item.isPlayed }
 
     var body: some View {
         Color.clear
@@ -213,8 +214,7 @@ struct WatchedBar: View {
 
 /// An episode to go on with. Its play button plays it, the rest of the card opens its anime.
 struct ResumeCard: View {
-    let item: MediaItem
-    let progress: Double
+    @Shown var item: MediaItem
     let width: CGFloat
     /// Takes it out of the row; nil offers no such thing.
     var onRemove: (() -> Void)?
@@ -222,7 +222,7 @@ struct ResumeCard: View {
     var body: some View {
         Button { AppState.shared.showDetail(for: item) } label: {
             VStack(alignment: .leading, spacing: 7) {
-                EpisodePicture(item: item, progress: progress, isPlayed: false)
+                EpisodePicture(item: item, showsPlayed: false)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.seriesName ?? item.displayTitle).font(.footnote.weight(.medium))
                     Text([item.seriesName == nil ? nil : item.displayTitle, item.timeLeft].compactMap { $0 }.joined(separator: " · "))

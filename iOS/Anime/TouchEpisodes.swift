@@ -19,8 +19,7 @@ struct AnimeEpisodes: View {
         if model.isSeries, !model.episodes.isEmpty {
             TouchShelf(title: "Episodes", onShowAll: { TouchNavigation.shared.open(.episodes(route)) }) {
                 ForEach(model.visibleEpisodes) { episode in
-                    EpisodeCard(episode: episode, progress: episode.resumePercentage, isPlayed: episode.isPlayed,
-                                width: TouchLayout.episodeWidth(sizeClass)) { model.play(episodeId: episode.id) }
+                    EpisodeCard(episode: episode, width: TouchLayout.episodeWidth(sizeClass)) { model.play(episodeId: episode.id) }
                         .contextMenu { EpisodeMenu(episode: episode, model: model, media: media) }
                 }
             }
@@ -35,18 +34,16 @@ struct AnimeEpisodes: View {
 }
 
 private struct EpisodeCard: View {
-    let episode: MediaItem
-    let progress: Double
-    let isPlayed: Bool
+    @Shown var episode: MediaItem
     let width: CGFloat
     let play: () -> Void
 
     var body: some View {
         Button(action: play) {
             VStack(alignment: .leading, spacing: 7) {
-                EpisodePicture(item: episode, progress: progress, isPlayed: isPlayed)
+                EpisodePicture(item: episode)
                     // Watched ones step back.
-                    .opacity(isPlayed ? 0.6 : 1)
+                    .opacity(episode.isPlayed ? 0.6 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(episode.numberedTitle).font(.footnote.weight(.medium))
                     Text(episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : " "))
@@ -72,7 +69,7 @@ private extension MediaItem {
 }
 
 private struct EpisodeMenu: View {
-    let episode: MediaItem
+    @Shown var episode: MediaItem
     let model: ItemDetailModel
     let media: ALMedia?
 
@@ -109,7 +106,7 @@ struct TouchEpisodesView: View {
         ScrollViewReader { list in
             List(model.visibleEpisodes) { episode in
                 Button { model.play(episodeId: episode.id) } label: {
-                    EpisodeRow(episode: episode, progress: episode.resumePercentage, isPlayed: episode.isPlayed)
+                    EpisodeRow(episode: episode)
                 }
                 .buttonStyle(.plain)
                 .contextMenu { EpisodeMenu(episode: episode, model: model, media: mediaId.flatMap { AnimeCatalog.shared.inMemory($0) }) }
@@ -137,15 +134,13 @@ struct TouchEpisodesView: View {
 }
 
 private struct EpisodeRow: View {
-    let episode: MediaItem
-    let progress: Double
-    let isPlayed: Bool
+    @Shown var episode: MediaItem
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            EpisodePicture(item: episode, progress: progress, isPlayed: isPlayed)
+            EpisodePicture(item: episode)
                 .frame(width: 136)
-                .opacity(isPlayed ? 0.6 : 1)
+                .opacity(episode.isPlayed ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 Text(episode.numberedTitle).font(.subheadline.weight(.medium)).lineLimit(2)
                 if let line = episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : nil) {

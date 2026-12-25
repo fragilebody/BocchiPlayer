@@ -80,7 +80,7 @@ private struct ReloadKey: Equatable {
 
 private struct HomeRow: View {
     let section: HomeSection
-    let episodes: [MediaItem]
+    @Shown var episodes: [MediaItem]
     let media: [ALMedia]
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -88,7 +88,7 @@ private struct HomeRow: View {
         if !episodes.isEmpty {
             TouchShelf(title: section.title) {
                 ForEach(episodes) { item in
-                    ResumeCard(item: item, progress: item.resumePercentage, width: TouchLayout.episodeWidth(sizeClass),
+                    ResumeCard(item: item, width: TouchLayout.episodeWidth(sizeClass),
                                onRemove: section == .continueWatching ? { AppState.shared.clearResumePoint(of: item) } : nil)
                 }
             }
