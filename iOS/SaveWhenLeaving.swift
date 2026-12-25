@@ -36,15 +36,8 @@ final class SaveWhenLeaving {
     }
 
     private func save() {
-        let app = UIApplication.shared
         let previous = saving
-        var time = UIBackgroundTaskIdentifier.invalid
-        func giveBack() {
-            guard time != .invalid else { return }
-            app.endBackgroundTask(time)
-            time = .invalid
-        }
-        time = app.beginBackgroundTask(withName: "Saving") { giveBack() }
+        let time = BackgroundTime("Saving")
         saving = Task {
             // One after the other: torrents are asked for their state once at a time.
             await previous?.value
@@ -52,7 +45,7 @@ final class SaveWhenLeaving {
             WatchHistory.shared.flush()
             await TorrentManager.shared.saveAll()
             Log.playback.notice("Saved while in the background")
-            giveBack()
+            time.giveBack()
         }
     }
 }

@@ -40,8 +40,20 @@ enum ProbeSwitches {
             Log.pip.notice("Opening picture in picture; possible: \(PIPManager.shared.isPossible)")
             PIPManager.shared.enterPIP()
         }
+        if let then = environment["BOCCHI_THEN"] { await playNext(then) }
         if let magnet = environment["BOCCHI_KEEP_MAGNET"] { await keep(magnet) }
         if let seeks = environment["BOCCHI_SEEKS"] { await seek(seeks) }
+    }
+
+    /// `BOCCHI_THEN=<s>:<file>` plays another file of the app's folder that long after the above, over the first.
+    /// With `:stop` behind it, the first is closed right before.
+    private static func playNext(_ entry: String) async {
+        let parts = entry.split(separator: ":").map(String.init)
+        guard parts.count >= 2, let seconds = Double(parts[0]) else { return }
+        try? await Task.sleep(for: .seconds(seconds))
+        Log.playback.notice("Next probe: \(parts[1], privacy: .public)")
+        if parts.last == "stop" { PlaybackManager.shared.stopPlayback() }
+        PlaybackManager.shared.startPlayback(item: LocalFileID(path: URL.documentsDirectory.appending(path: parts[1]).path).item)
     }
 
     /// `BOCCHI_SEEKS=<after>:<to>,…` jumps to a time (s) that long after the picture came, and says how long
