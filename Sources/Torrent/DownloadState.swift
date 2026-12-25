@@ -49,6 +49,19 @@ nonisolated struct DownloadState: Equatable, Sendable {
 }
 
 nonisolated extension DownloadState {
+    /// "34% · 6 MB/s · 4 min left", then with less of it for when there is no room. Never the same twice.
+    static func details(percent: Int?, isWaiting: Bool, rate: String?, timeLeft: String?) -> [String] {
+        let percent = percent.map { "\($0)%" }
+        let lines: [[String?]] = if isWaiting {
+            [[percent, "Waiting for Wi-Fi"], ["Waiting for Wi-Fi"]]
+        } else if percent == nil {
+            [["Starting…"]]
+        } else {
+            [[percent, rate, timeLeft], [percent, timeLeft], [percent]]
+        }
+        return lines.map { $0.compactMap(\.self).joined(separator: " · ") }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
     /// "4 min left". Nil when it isn't known, or so long that it says nothing.
     static func timeLeft(bytes: Int64, rate: Double) -> String? {
         guard bytes > 0, rate >= 1000 else { return nil }

@@ -29,7 +29,9 @@ private struct DownloadBar: View {
                         Text(summary.title).font(.footnote.weight(.semibold))
                         Spacer(minLength: 0)
                         ViewThatFits(in: .horizontal) {
-                            ForEach(summary.details, id: \.self) { Text($0).fixedSize() }
+                            // By place: `ViewThatFits` ends the app when two have the same id.
+                            let details = summary.details
+                            ForEach(details.indices, id: \.self) { Text(details[$0]).fixedSize() }
                         }
                         .font(.caption)
                         .monospacedDigit()
@@ -67,13 +69,5 @@ private struct DownloadBar: View {
 }
 
 private extension ShownDownloads.Summary {
-    /// "34% · 6 MB/s · 4 min left", then with less of it for when there is no room.
-    var details: [String] {
-        let percent = percent.map { "\($0)%" }
-        if isWaiting { return [[percent, "Waiting for Wi-Fi"], ["Waiting for Wi-Fi"]].map(Self.line) }
-        guard let percent else { return ["Starting…"] }
-        return [[percent, rate, timeLeft], [percent, timeLeft], [percent]].map(Self.line)
-    }
-
-    private static func line(_ parts: [String?]) -> String { parts.compactMap(\.self).joined(separator: " · ") }
+    var details: [String] { DownloadState.details(percent: percent, isWaiting: isWaiting, rate: rate, timeLeft: timeLeft) }
 }

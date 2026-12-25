@@ -72,7 +72,7 @@ final class ShownDownloads {
 
     #if DEBUG
     /// `BOCCHI_SAMPLE_DOWNLOAD=<s>[:<anime ids>[:wifi]]` shows made-up downloads that take that long, without a torrent,
-    /// or that wait for Wi-Fi halfway.
+    /// or that wait for Wi-Fi halfway. As with real ones, there is no file list at first, and then no data.
     func runSample(_ entry: String) async {
         let parts = entry.split(separator: ":"), seconds = parts.first.flatMap { Double($0) } ?? 60
         let ids = parts.count > 1 ? parts[1].split(separator: ",").compactMap { Int($0) } : [154587]
@@ -81,10 +81,11 @@ final class ShownDownloads {
         while share < 1 {
             let isWaiting = parts.last == "wifi" && share >= 0.5
             if !isWaiting { share = min((ContinuousClock.now - start) / .seconds(seconds), 1) }
+            let elapsed = ContinuousClock.now - start, hasFiles = elapsed > .seconds(4), hasData = elapsed > .seconds(10)
             update(ids.map { id in
                 TorrentManager.Row(hash: "sample-\(id)", name: "[Group] Sample \(id) [1080p]",
-                                   status: TorrentStatus(name: "", state: share < 1 ? .downloading : .seeding, progress: share,
-                                                         downloadRate: isWaiting ? 0 : Int(Double(size) / seconds), totalWanted: size),
+                                   status: TorrentStatus(name: "", state: share < 1 ? .downloading : .seeding, progress: hasData ? share : 0,
+                                                         downloadRate: isWaiting || !hasData ? 0 : Int(Double(size) / seconds), totalWanted: hasFiles ? size : 0),
                                    mediaId: id, keep: true, savePath: .temporaryDirectory, isWaiting: isWaiting)
             })
             try? await Task.sleep(for: .seconds(1))

@@ -167,6 +167,23 @@ import TorrentKit
         #expect(DownloadState.timeLeft(bytes: 1_000_000_000, rate: 2000) == nil)
     }
 
+    /// Two that are the same ended the app, on every launch: a download at 0% without data.
+    @Test func noTwoDetailsAreTheSame() {
+        for percent in [nil, 0, 34] {
+            for isWaiting in [false, true] {
+                for rate in [nil, "6 MB/s"] {
+                    for timeLeft in [nil, "4 min left"] {
+                        let details = DownloadState.details(percent: percent, isWaiting: isWaiting, rate: rate, timeLeft: timeLeft)
+                        #expect(!details.isEmpty && Set(details).count == details.count && !details.contains(""))
+                    }
+                }
+            }
+        }
+        #expect(DownloadState.details(percent: 0, isWaiting: false, rate: nil, timeLeft: nil) == ["0%"])
+        #expect(DownloadState.details(percent: 34, isWaiting: false, rate: "6 MB/s", timeLeft: "4 min left")
+            == ["34% · 6 MB/s · 4 min left", "34% · 4 min left", "34%"])
+    }
+
     @Test func eachAnimesDownload() {
         func of(_ rows: [TorrentManager.Row]) -> AnimeDownload? {
             AnimeDownload.all(rows.map { var row = $0; row.mediaId = 7; return row })[7]
