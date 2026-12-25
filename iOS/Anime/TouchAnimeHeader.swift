@@ -21,7 +21,13 @@ struct TouchAnimeHeader: View {
         VStack(spacing: 18) {
             VStack(spacing: 10) {
                 AnimeTitle(title: item.title, logo: Artwork.request(item, .logo, width: AppConstants.Images.logoWidth))
-                AnimeFacts(item: item, media: media)
+                VStack(spacing: 5) {
+                    // The logo is the whole show's.
+                    if let season = item.seasonName {
+                        Text(season).font(.headline).foregroundStyle(.tint).multilineTextAlignment(.center)
+                    }
+                    AnimeFacts(item: item, media: media)
+                }
             }
             VStack(spacing: 14) {
                 PlayButton(model: model, focus: focus)

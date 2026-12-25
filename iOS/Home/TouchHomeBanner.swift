@@ -114,6 +114,7 @@ private struct BannerDetails: View {
     /// From TMDB; nil until it answered, or when it has none.
     @State private var logo: ArtworkRequest?
     @State private var overview: String?
+    @State private var season: String?
     @State private var late = 0
 
     var body: some View {
@@ -153,18 +154,25 @@ private struct BannerDetails: View {
             let details = await TMDBMetadata.details(for: media, mappings: AniZipClient.shared.kept(anilistId: media.id)?.mappings,
                                                      includesEpisodes: false, waitingAtMost: BocchiConstants.TMDB.wait)
             guard !Task.isCancelled else { return }
+            season = media.isMovie ? nil : AniListMapper.seasonName(media, tmdb: details)
             overview = Self.oneParagraph(AniListMapper.overview(media, tmdb: details))
             logo = details?.logoToken.flatMap { TMDBImage.url(token: $0, pixelWidth: 500)?.absoluteString }
                 .flatMap { AnimeArtwork.request(id: media.id, kind: "logo", url: $0, width: 800) }
         }
     }
 
-    /// How far the user is in one they watch, or its genres.
+    /// Which season it is, as the logo is the whole show's, with how far the user is in one they watch, or
+    /// its genres.
     private var subtitle: String {
+        [media.isMovie ? nil : season ?? AniListMapper.seasonName(media, tmdb: nil), progressOrGenres].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var progressOrGenres: String? {
         if let entry = watching, let progress = entry.progress {
             return media.episodes.map { "Episode \(min(progress + 1, $0)) of \($0)" } ?? "Episode \(progress + 1)"
         }
-        return media.genres?.prefix(3).joined(separator: ", ") ?? ""
+        guard let genres = media.genres, !genres.isEmpty else { return nil }
+        return genres.prefix(3).joined(separator: ", ")
     }
 
     private var facts: [String] {
