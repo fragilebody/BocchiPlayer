@@ -20,7 +20,7 @@ final class ShownDownloads {
         var media: ALMedia?
         var title: String
         var percent: Int?
-        var isWaiting: Bool
+        var waitsFor: TorrentManager.Row.Wait?
         /// Per second, formatted.
         var rate: String?
         var timeLeft: String?
@@ -29,7 +29,7 @@ final class ShownDownloads {
     /// Apart from the rest, which changes every second: the tabs only follow this.
     private(set) var isDownloading = false
     /// Stays while the bar goes.
-    private(set) var summary = Summary(title: "", isWaiting: false)
+    private(set) var summary = Summary(title: "")
     /// By AniList id, those that aren't finished.
     private(set) var anime: [Int: AnimeDownload] = [:]
 
@@ -64,29 +64,30 @@ final class ShownDownloads {
         let new = Summary(media: media,
                           title: media?.title.display(BocchiSettings.titleLanguage) ?? state.only?.name ?? "\(state.unfinished) Downloads",
                           percent: state.total > 0 ? Int(Double(state.done) / Double(state.total) * 100) : nil,
-                          isWaiting: state.isWaiting,
+                          waitsFor: state.waitsFor,
                           rate: state.rate > 0 ? "\(Int64(state.rate).formatted(.byteCount(style: .file)))/s" : nil,
-                          timeLeft: state.isWaiting || seconds < Self.settling ? nil : DownloadState.timeLeft(bytes: state.total - state.done, rate: steadyRate))
+                          // With nothing coming in there may be no further update to take it back.
+                          timeLeft: state.rate == 0 || seconds < Self.settling ? nil : DownloadState.timeLeft(bytes: state.left, rate: steadyRate))
         if new != summary { summary = new }
     }
 
     #if DEBUG
-    /// `BOCCHI_SAMPLE_DOWNLOAD=<s>[:<anime ids>[:wifi]]` shows made-up downloads that take that long, without a torrent,
-    /// or that wait for Wi-Fi halfway. As with real ones, there is no file list at first, and then no data.
+    /// `BOCCHI_SAMPLE_DOWNLOAD=<s>[:<anime ids>[:wifi|offline]]` shows made-up downloads that take that long, without a torrent,
+    /// or that stop halfway for want of Wi-Fi or any network. As with real ones, there is no file list at first, and then no data.
     func runSample(_ entry: String) async {
         let parts = entry.split(separator: ":"), seconds = parts.first.flatMap { Double($0) } ?? 60
         let ids = parts.count > 1 ? parts[1].split(separator: ",").compactMap { Int($0) } : [154587]
         let size: Int64 = 1_400_000_000, start = ContinuousClock.now
         var share = 0.0
         while share < 1 {
-            let isWaiting = parts.last == "wifi" && share >= 0.5
-            if !isWaiting { share = min((ContinuousClock.now - start) / .seconds(seconds), 1) }
+            let wait: TorrentManager.Row.Wait? = share < 0.5 ? nil : parts.last == "wifi" ? .wifi : parts.last == "offline" ? .connection : nil
+            if wait == nil { share = min((ContinuousClock.now - start) / .seconds(seconds), 1) }
             let elapsed = ContinuousClock.now - start, hasFiles = elapsed > .seconds(4), hasData = elapsed > .seconds(10)
             update(ids.map { id in
                 TorrentManager.Row(hash: "sample-\(id)", name: "[Group] Sample \(id) [1080p]",
                                    status: TorrentStatus(name: "", state: share < 1 ? .downloading : .seeding, progress: hasData ? share : 0,
-                                                         downloadRate: isWaiting || !hasData ? 0 : Int(Double(size) / seconds), totalWanted: hasFiles ? size : 0),
-                                   mediaId: id, keep: true, savePath: .temporaryDirectory, isWaiting: isWaiting)
+                                                         downloadRate: wait != nil || !hasData ? 0 : Int(Double(size) / seconds), totalWanted: hasFiles ? size : 0),
+                                   mediaId: id, keep: true, savePath: .temporaryDirectory, waitsFor: wait)
             })
             try? await Task.sleep(for: .seconds(1))
         }

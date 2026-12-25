@@ -18,12 +18,16 @@ nonisolated struct DownloadState: Equatable, Sendable {
     var done: Int64 = 0, total: Int64 = 0
     /// Bytes per second.
     private(set) var rate = 0
-    private(set) var isWaiting = false
+    /// What all of them wait for. Nil as soon as one downloads.
+    private(set) var waitsFor: TorrentManager.Row.Wait?
+    /// Bytes still to come of those that download.
+    private(set) var left: Int64 = 0
 
     /// None is left to download. One the user paused isn't.
     var isDone: Bool { unfinished == 0 }
 
     init(_ rows: [TorrentManager.Row], following: Set<String> = []) {
+        var waits: [TorrentManager.Row.Wait?] = []
         for row in rows where row.keep {
             let isFinished = !row.isNarrowed && (TorrentManager.isDone(row.status) || row.status.progress >= 1)
             let isGoing = !isFinished && (!row.status.isPaused || row.isWaiting)
@@ -35,25 +39,27 @@ nonisolated struct DownloadState: Equatable, Sendable {
             only = unfinished == 0 ? row : nil
             unfinished += 1
             rate += row.status.downloadRate
-            isWaiting = isWaiting || row.isWaiting
+            waits.append(row.waitsFor)
+            if !row.isWaiting { left += row.status.totalWanted - row.status.totalWantedDone }
         }
+        if !waits.contains(nil) { waitsFor = waits.contains(.connection) ? .connection : waits.first ?? nil }
     }
 
     /// "42% · 3.1 MB/s"
     var subtitle: String {
-        guard total > 0 else { return isWaiting ? "Waiting for Wi-Fi" : "Getting the file list" }
+        guard total > 0 else { return waitsFor?.label ?? "Getting the file list" }
         let percent = "\(Int(Double(done) / Double(total) * 100))%"
-        if isWaiting { return percent + " · Waiting for Wi-Fi" }
+        if let waitsFor { return percent + " · " + waitsFor.label }
         return rate > 0 ? percent + " · \(Int64(rate).formatted(.byteCount(style: .file)))/s" : percent
     }
 }
 
 nonisolated extension DownloadState {
     /// "34% · 6 MB/s · 4 min left", then with less of it for when there is no room. Never the same twice.
-    static func details(percent: Int?, isWaiting: Bool, rate: String?, timeLeft: String?) -> [String] {
+    static func details(percent: Int?, waitsFor: TorrentManager.Row.Wait?, rate: String?, timeLeft: String?) -> [String] {
         let percent = percent.map { "\($0)%" }
-        let lines: [[String?]] = if isWaiting {
-            [[percent, "Waiting for Wi-Fi"], ["Waiting for Wi-Fi"]]
+        let lines: [[String?]] = if let waitsFor {
+            [[percent, waitsFor.label], [waitsFor.label]]
         } else if percent == nil {
             [["Starting…"]]
         } else {
@@ -77,7 +83,7 @@ nonisolated extension DownloadState {
 
 /// How far what is kept of one anime is, until it is finished.
 nonisolated struct AnimeDownload: Equatable, Sendable {
-    enum State: Equatable, Sendable { case downloading, waiting, failed, paused }
+    enum State: Equatable, Sendable { case downloading, waiting(TorrentManager.Row.Wait), failed, paused }
 
     var state: State
     /// In whole percent, so that nothing is drawn anew for less. Nil without a file list.
@@ -92,9 +98,10 @@ nonisolated struct AnimeDownload: Equatable, Sendable {
             let total = rows.reduce(0) { $0 + $1.status.totalWanted }, done = rows.reduce(0) { $0 + $1.status.totalWantedDone }
             let states = rows.map { row -> State in
                 if row.status.errorMessage != nil { return .failed }
-                return row.isWaiting ? .waiting : row.status.isPaused ? .paused : .downloading
+                if let wait = row.waitsFor { return .waiting(wait) }
+                return row.status.isPaused ? .paused : .downloading
             }
-            let state = [State.downloading, .waiting, .failed].first(where: states.contains) ?? .paused
+            let state = [State.downloading, .waiting(.connection), .waiting(.wifi), .failed].first(where: states.contains) ?? .paused
             return AnimeDownload(state: state, percent: total > 0 ? Int(Double(done) / Double(total) * 100) : nil)
         }
     }

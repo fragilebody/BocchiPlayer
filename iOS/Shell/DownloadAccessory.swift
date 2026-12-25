@@ -41,7 +41,7 @@ private struct DownloadBar: View {
                     }
                     .lineLimit(1)
                     ProgressView(value: Double(summary.percent ?? 0) / 100)
-                        .tint(summary.isWaiting ? Color.secondary : .accentColor)
+                        .tint(summary.waitsFor != nil ? Color.secondary : .accentColor)
                 }
             }
             .padding(.leading, 12)
@@ -69,5 +69,5 @@ private struct DownloadBar: View {
 }
 
 private extension ShownDownloads.Summary {
-    var details: [String] { DownloadState.details(percent: percent, isWaiting: isWaiting, rate: rate, timeLeft: timeLeft) }
+    var details: [String] { DownloadState.details(percent: percent, waitsFor: waitsFor, rate: rate, timeLeft: timeLeft) }
 }

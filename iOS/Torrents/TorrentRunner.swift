@@ -24,6 +24,8 @@ final class TorrentRunner {
     private var subscriptions = Set<AnyCancellable>()
     private var isAppOpen = true
     private var network = TorrentRule.Network.unknown
+    /// iOS has said what network there is, if any.
+    private var hasAnswer = false
 
     /// Before the torrents are restored.
     func start() {
@@ -48,10 +50,15 @@ final class TorrentRunner {
             .sink { [weak self] _ in self?.update() }.store(in: &subscriptions)
         manager.startedKeeping = { DownloadTask.shared.start() }
         DownloadTask.shared.onChange = { [weak self] in self?.update() }
-        manager.$rows.receive(on: DispatchQueue.main).sink { rows in
+        manager.$rows.receive(on: DispatchQueue.main).sink { [weak self] rows in
             DownloadTask.shared.update(rows)
-            ShownDownloads.shared.update(rows)
+            self?.show(rows)
         }.store(in: &subscriptions)
+    }
+
+    /// Not before iOS has named the network: all are held back until then, and would show as waiting for a moment.
+    private func show(_ rows: [TorrentManager.Row]) {
+        if hasAnswer { ShownDownloads.shared.update(rows) }
     }
 
     private func appOpened(_ isOpen: Bool) {
@@ -60,6 +67,13 @@ final class TorrentRunner {
     }
 
     private func networkChanged(isMobile: Bool, isThere: Bool) {
+        let isFirst = !hasAnswer
+        hasAnswer = true
+        defer {
+            manager.isOffline = !isThere
+            // Held back until now; with a network they go on, and the next update shows that.
+            if isFirst, !isThere { show(manager.rows) }
+        }
         // Without any, what there was last counts: nothing can be sent anyway.
         guard isThere else { return }
         var isMobile = isMobile

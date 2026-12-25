@@ -25,11 +25,24 @@ final class TorrentManager: ObservableObject {
         var mediaId: Int?
         var keep: Bool
         var savePath: URL
-        /// Held back until there is Wi-Fi.
-        var isWaiting = false
+        /// What holds it back, if anything.
+        var waitsFor: Wait?
+        /// It goes on by itself, unlike one the user paused.
+        var isWaiting: Bool { waitsFor != nil }
         /// Only the episode played on mobile data is selected, so being finished says nothing about the rest.
         var isNarrowed = false
         var id: String { hash }
+
+        enum Wait: Sendable {
+            case wifi, connection
+
+            var label: String { self == .wifi ? "Waiting for Wi-Fi" : "No connection" }
+        }
+    }
+
+    /// There is no network at all (iOS says so).
+    var isOffline = false {
+        didSet { if isOffline != oldValue { tick() } }
     }
 
     @Published private(set) var rows: [Row] = []
@@ -244,7 +257,7 @@ final class TorrentManager: ObservableObject {
             let status = handle.status
             return Row(hash: handle.infoHash, name: status.name.isEmpty ? entry?.title ?? handle.infoHash : status.name,
                        status: status, mediaId: entry?.mediaId, keep: entry?.keep ?? false, savePath: handle.savePath,
-                       isWaiting: rule?.network == .mobile && (status.progress < 1 || isNarrowed) && waiting.contains(handle.infoHash),
+                       waitsFor: status.progress < 1 || isNarrowed ? wait(of: handle.infoHash, status) : nil,
                        isNarrowed: isNarrowed)
         }.sorted { ($0.status.state == .seeding ? 1 : 0, $0.name) < ($1.status.state == .seeding ? 1 : 0, $1.name) }
         if fresh != rows { rows = fresh }
@@ -261,6 +274,17 @@ final class TorrentManager: ObservableObject {
             lastResumeSave = Date()
             for handle in service.torrents where handle.hasMetadata { handle.requestResumeData() }
             rememberSession()
+        }
+    }
+
+    private func wait(of hash: String, _ status: TorrentStatus) -> Row.Wait? {
+        let isHeld = waiting.contains(hash)
+        if isOffline { return isHeld || !status.isPaused ? .connection : nil }
+        guard isHeld else { return nil }
+        return switch rule?.network {
+        case .mobile: .wifi
+        case .unknown: .connection
+        case .unlimited, nil: nil
         }
     }
 

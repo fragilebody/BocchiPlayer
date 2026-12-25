@@ -127,11 +127,11 @@ import TorrentKit
 }
 
 @Suite struct DownloadStateTests {
-    private func row(_ hash: String, _ done: Int64, of total: Int64, keep: Bool = true, isPaused: Bool = false, isWaiting: Bool = false,
+    private func row(_ hash: String, _ done: Int64, of total: Int64, keep: Bool = true, isPaused: Bool = false, waitsFor: TorrentManager.Row.Wait? = nil, rate: Int = 0,
                      isNarrowed: Bool = false) -> TorrentManager.Row {
         let status = TorrentStatus(name: hash, state: done == total && total > 0 ? .seeding : .downloading, isPaused: isPaused,
-                                   progress: total > 0 ? Double(done) / Double(total) : 0, totalWanted: total)
-        return TorrentManager.Row(hash: hash, name: hash, status: status, keep: keep, savePath: URL(fileURLWithPath: "/"), isWaiting: isWaiting, isNarrowed: isNarrowed)
+                                   progress: total > 0 ? Double(done) / Double(total) : 0, downloadRate: rate, totalWanted: total)
+        return TorrentManager.Row(hash: hash, name: hash, status: status, keep: keep, savePath: URL(fileURLWithPath: "/"), waitsFor: waitsFor, isNarrowed: isNarrowed)
     }
 
     @Test func itIsAboutWhatIsKeptAndUnfinished() {
@@ -152,9 +152,9 @@ import TorrentKit
 
     @Test func itSaysWhatItWaitsFor() {
         #expect(DownloadState([row("a", 0, of: 0)]).subtitle == "Getting the file list")
-        #expect(DownloadState([row("a", 50, of: 100, isPaused: true, isWaiting: true)]).subtitle == "50% · Waiting for Wi-Fi")
+        #expect(DownloadState([row("a", 50, of: 100, isPaused: true, waitsFor: .wifi)]).subtitle == "50% · Waiting for Wi-Fi")
         // One episode was streamed on mobile data; the rest of the batch waits.
-        #expect(!DownloadState([row("a", 100, of: 100, isPaused: true, isWaiting: true, isNarrowed: true)]).isDone)
+        #expect(!DownloadState([row("a", 100, of: 100, isPaused: true, waitsFor: .wifi, isNarrowed: true)]).isDone)
     }
 
     @Test func timeLeft() {
@@ -167,20 +167,30 @@ import TorrentKit
         #expect(DownloadState.timeLeft(bytes: 1_000_000_000, rate: 2000) == nil)
     }
 
+    /// One waits, the other downloads: that is what counts, and the time left is only about it.
+    @Test func itOnlyWaitsWhenAllDo() {
+        let running = row("a", 20, of: 100, rate: 5), waiting = row("b", 0, of: 500, isPaused: true, waitsFor: .wifi)
+        let mixed = DownloadState([waiting, running])
+        #expect(mixed.waitsFor == nil && mixed.rate == 5 && mixed.left == 80 && mixed.unfinished == 2)
+        #expect(DownloadState([waiting, waiting]).waitsFor == .wifi)
+        #expect(DownloadState([row("a", 50, of: 100, isPaused: true, waitsFor: .connection)]).subtitle == "50% · No connection")
+        #expect(DownloadState([row("done", 9, of: 9)]).waitsFor == nil)
+    }
+
     /// Two that are the same ended the app, on every launch: a download at 0% without data.
     @Test func noTwoDetailsAreTheSame() {
         for percent in [nil, 0, 34] {
-            for isWaiting in [false, true] {
+            for wait in [nil, .wifi, .connection] as [TorrentManager.Row.Wait?] {
                 for rate in [nil, "6 MB/s"] {
                     for timeLeft in [nil, "4 min left"] {
-                        let details = DownloadState.details(percent: percent, isWaiting: isWaiting, rate: rate, timeLeft: timeLeft)
+                        let details = DownloadState.details(percent: percent, waitsFor: wait, rate: rate, timeLeft: timeLeft)
                         #expect(!details.isEmpty && Set(details).count == details.count && !details.contains(""))
                     }
                 }
             }
         }
-        #expect(DownloadState.details(percent: 0, isWaiting: false, rate: nil, timeLeft: nil) == ["0%"])
-        #expect(DownloadState.details(percent: 34, isWaiting: false, rate: "6 MB/s", timeLeft: "4 min left")
+        #expect(DownloadState.details(percent: 0, waitsFor: nil, rate: nil, timeLeft: nil) == ["0%"])
+        #expect(DownloadState.details(percent: 34, waitsFor: nil, rate: "6 MB/s", timeLeft: "4 min left")
             == ["34% · 6 MB/s · 4 min left", "34% · 4 min left", "34%"])
     }
 
@@ -190,7 +200,7 @@ import TorrentKit
         }
         #expect(of([row("a", 20, of: 100), row("b", 0, of: 100, isPaused: true)]) == AnimeDownload(state: .downloading, percent: 10))
         #expect(of([row("a", 50, of: 100, isPaused: true)]) == AnimeDownload(state: .paused, percent: 50))
-        #expect(of([row("a", 50, of: 100, isPaused: true, isWaiting: true)]) == AnimeDownload(state: .waiting, percent: 50))
+        #expect(of([row("a", 50, of: 100, isPaused: true, waitsFor: .wifi)]) == AnimeDownload(state: .waiting(.wifi), percent: 50))
         #expect(of([row("a", 0, of: 0)]) == AnimeDownload(state: .downloading, percent: nil))
         #expect(of([row("done", 9, of: 9), row("streamed", 1, of: 9, keep: false)]) == nil)
         // At launch the files are looked through before it is known that they are all there.

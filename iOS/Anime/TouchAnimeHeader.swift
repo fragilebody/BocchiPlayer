@@ -264,7 +264,7 @@ private struct DownloadRing: View {
     private var symbol: String {
         switch download.state {
         case .downloading: "arrow.down"
-        case .waiting: "wifi"
+        case .waiting(let wait): wait == .wifi ? "wifi" : "wifi.slash"
         case .failed: "exclamationmark"
         case .paused: "pause.fill"
         }
@@ -275,7 +275,7 @@ private extension AnimeDownload {
     var label: String {
         switch state {
         case .downloading: percent.map { "\($0)%" } ?? "Starting…"
-        case .waiting: "Needs Wi-Fi"
+        case .waiting(let wait): wait == .wifi ? "Needs Wi-Fi" : "No Connection"
         case .failed: "Stopped"
         case .paused: "Paused"
         }

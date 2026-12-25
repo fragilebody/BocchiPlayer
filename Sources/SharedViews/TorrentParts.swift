@@ -20,7 +20,7 @@ extension TorrentManager.Row {
 
     var stateLabel: String {
         if let error = status.errorMessage { return error }
-        if isWaiting { return "Waiting for Wi-Fi" }
+        if let waitsFor { return waitsFor.label }
         switch status.state {
         case .checkingFiles, .checkingResumeData: return "Checking"
         case .downloadingMetadata: return "Getting file list"

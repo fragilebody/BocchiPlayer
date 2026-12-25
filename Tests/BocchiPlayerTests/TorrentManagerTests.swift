@@ -196,7 +196,19 @@ import KitaCore
         session.manager.rule = TorrentRule(network: .mobile, allowsMobileData: true)
         try await session.wait { handles[0].status.isPaused }
         session.manager.rule = TorrentRule(network: .mobile)
-        #expect(session.manager.rows.count == 2 && session.manager.rows.allSatisfy(\.isWaiting))
+        #expect(session.manager.rows.count == 2 && session.manager.rows.allSatisfy { $0.waitsFor == .wifi })
+        // Opened without any network: held back, but not paused by the user.
+        session.manager.rule = TorrentRule(network: .unknown)
+        session.manager.isOffline = true
+        #expect(session.manager.rows.allSatisfy { $0.waitsFor == .connection })
+        // Lost while downloading.
+        session.manager.isOffline = false
+        session.manager.rule = TorrentRule()
+        try await session.wait { !handles[0].status.isPaused }
+        session.manager.isOffline = true
+        #expect(session.manager.rows.allSatisfy { $0.waitsFor == .connection })
+        session.manager.isOffline = false
+        #expect(session.manager.rows.allSatisfy { !$0.isWaiting })
         session.service.engine.shutdown()
     }
 
