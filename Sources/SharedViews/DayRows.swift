@@ -33,6 +33,9 @@ struct DayRow<Content: View>: View {
             }
     }
 
+    /// The day's circle, which its number has to fit in.
+    @ScaledMetric(relativeTo: .title2) private var circle: CGFloat = 32
+
     private var date: some View {
         VStack(spacing: 2) {
             Text(name ?? day.formatted(.dateTime.weekday(.abbreviated)))
@@ -43,9 +46,12 @@ struct DayRow<Content: View>: View {
                 .font(.title2.weight(isToday ? .semibold : .regular))
                 .monospacedDigit()
                 .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .frame(width: 32, height: 32)
+                .fixedSize()
+                .frame(width: circle, height: circle)
                 .background { if isToday { Circle().fill(.tint) } }
         }
+        // As large as the column has room for.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .frame(width: DayList.dateWidth)
         .padding(.top, 6)
         .accessibilityElement(children: .ignore)

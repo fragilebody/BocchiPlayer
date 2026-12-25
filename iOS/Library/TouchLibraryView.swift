@@ -45,6 +45,7 @@ struct TouchLibraryView: View {
 private struct LibraryFilesPart: View {
     @Environment(\.titleLanguage) private var titleLanguage
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("librarySort") private var sort = LibrarySort.added
     @State private var isAdding = false
     @State private var isShowingFolders = false
@@ -55,7 +56,7 @@ private struct LibraryFilesPart: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
                 if !anime.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 140 : 104), spacing: TouchLayout.cardSpacing, alignment: .top)],
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: TouchLayout.columnWidth(sizeClass, typeSize)), spacing: TouchLayout.cardSpacing, alignment: .top)],
                               spacing: 20) {
                         ForEach(anime) { LibraryPoster(anime: $0) }
                     }
@@ -310,10 +311,11 @@ private struct LibraryFileLine: View {
     let file: LibraryFile
     let episode: LibraryEpisode
     let media: ALMedia
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button { LibraryActions.play(file, media: media) } label: {
-            HStack(spacing: 12) {
+            AdaptiveLine {
                 CachedImage(episode.picture) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() } else { Rectangle().fill(.quaternary) }
                 }
@@ -324,9 +326,10 @@ private struct LibraryFileLine: View {
                     Text(episode.title).font(.subheadline.weight(.medium)).lineLimit(2)
                     Text(Self.facts(file, episode)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
-                Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if episode.isPlayed { Image(systemName: "checkmark").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Watched") }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
             .opacity(file.isConnected ? 1 : 0.45)
         }

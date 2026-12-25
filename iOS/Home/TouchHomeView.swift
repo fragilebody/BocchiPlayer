@@ -14,14 +14,15 @@ struct TouchHomeView: View {
     @ObservedObject private var settings = BocchiSettings.shared
     @ObservedObject private var reachability = ServerReachability.shared
     @ObservedObject private var feed = AnimeHomeFeed.shared
-    @State private var width: CGFloat = 0
+    /// The page's, from the screen's top to the tab bar.
+    @State private var size = CGSize.zero
 
     private var hasBanner: Bool { !feed.banner.isEmpty || (feed.isLoading && settings.homeSections.contains(.trending)) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                if hasBanner { TouchHomeBanner(media: feed.banner, height: min(max(width * 1.38, 480), 620)) }
+                if hasBanner { TouchHomeBanner(media: feed.banner, height: bannerHeight) }
                 ForEach(settings.homeSections) { section in
                     HomeRow(section: section, episodes: episodes(section), media: feed.rows[section] ?? [])
                 }
@@ -35,7 +36,7 @@ struct TouchHomeView: View {
             .padding(.bottom, 24)
         }
         .ignoresSafeArea(edges: hasBanner ? .top : [])
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.width, height: $0.size.height + $0.safeAreaInsets.top) } action: { size = $0 }
         .navigationTitle("Home")
         // No large one either: the banner's picture is there.
         .toolbarTitleDisplayMode(.inline)
@@ -56,6 +57,12 @@ struct TouchHomeView: View {
             // From an anime's page, which has just fetched its episodes' titles and pictures.
             if isBack { Task { await feed.reloadEpisodeRows(server: appState.server) } }
         }
+    }
+
+    /// Not more than there is to see at once: a phone on its side is low.
+    private var bannerHeight: CGFloat {
+        let usual = min(max(size.width * 1.38, 480), 620)
+        return size.height > 0 ? min(usual, max(size.height, 300)) : usual
     }
 
     private func reload(_ policy: CachePolicy) async {
@@ -83,18 +90,19 @@ private struct HomeRow: View {
     @Shown var episodes: [MediaItem]
     let media: [ALMedia]
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if !episodes.isEmpty {
             TouchShelf(title: section.title) {
                 ForEach(episodes) { item in
-                    ResumeCard(item: item, width: TouchLayout.episodeWidth(sizeClass),
+                    ResumeCard(item: item, width: TouchLayout.episodeWidth(sizeClass, typeSize),
                                onRemove: section == .continueWatching ? { AppState.shared.clearResumePoint(of: item) } : nil)
                 }
             }
         } else if !media.isEmpty {
             TouchShelf(title: section.title, onShowAll: showAll) {
-                ForEach(media) { TouchPoster(media: $0, width: TouchLayout.posterWidth(sizeClass)) }
+                ForEach(media) { TouchPoster(media: $0, width: TouchLayout.posterWidth(sizeClass, typeSize)) }
             }
         }
     }

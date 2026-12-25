@@ -76,7 +76,7 @@ struct TouchScheduleView: View {
                                         SlotCard(slot: slot, isWatched: progress.hasWatched(slot.media, episode: slot.episode), canPlay: mode == .sub)
                                     }
                                 } else {
-                                    Text("No episodes today").foregroundStyle(.secondary).frame(height: 56)
+                                    Text("No episodes today").foregroundStyle(.secondary).frame(minHeight: 56)
                                 }
                             }
                         }

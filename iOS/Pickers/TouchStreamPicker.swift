@@ -109,7 +109,7 @@ private struct ServerRow: View {
 
     var body: some View {
         switch state {
-        case .waiting: LabeledContent(name) { Text("Waiting").foregroundStyle(.tertiary) }
+        case .waiting: LabeledContent(name) { Text("Waiting").foregroundStyle(.secondary) }
         case .loading: LabeledContent(name) { ProgressView() }
         case .failed(let why): LabeledContent(name) { Text(why).lineLimit(2) }
         case .ready(let answer):

@@ -13,13 +13,14 @@ struct AnimeEpisodes: View {
     let media: ALMedia?
     let route: DetailRoute
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var position = ScrollPosition(idType: String.self)
 
     var body: some View {
         if model.isSeries, !model.episodes.isEmpty {
             TouchShelf(title: "Episodes", onShowAll: { TouchNavigation.shared.open(.episodes(route)) }) {
                 ForEach(model.visibleEpisodes) { episode in
-                    EpisodeCard(episode: episode, width: TouchLayout.episodeWidth(sizeClass)) { model.play(episodeId: episode.id) }
+                    EpisodeCard(episode: episode, width: TouchLayout.episodeWidth(sizeClass, typeSize)) { model.play(episodeId: episode.id) }
                         .contextMenu { EpisodeMenu(episode: episode, model: model, media: media) }
                 }
             }
@@ -37,6 +38,7 @@ private struct EpisodeCard: View {
     @Shown var episode: MediaItem
     let width: CGFloat
     let play: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: play) {
@@ -49,7 +51,9 @@ private struct EpisodeCard: View {
                     Text(episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : " "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .multilineTextAlignment(.leading)
+                .modifier(ReservedLines(lines: typeSize.isAccessibilitySize ? [(.footnote, 2), (.caption, 2)] : [(.footnote, 1), (.caption, 1)]))
             }
             .frame(width: width)
             .contentShape(.rect)
@@ -140,11 +144,12 @@ struct TouchEpisodesView: View {
 
 private struct EpisodeRow: View {
     @Shown var episode: MediaItem
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        AdaptiveLine(alignment: .top) {
             EpisodePicture(item: episode)
-                .frame(width: 136)
+                .frame(width: 136 * TouchLayout.scale(typeSize))
                 .opacity(episode.isPlayed ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 Text(episode.numberedTitle).font(.subheadline.weight(.medium)).lineLimit(2)
@@ -155,8 +160,8 @@ private struct EpisodeRow: View {
                     Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Plays the episode")

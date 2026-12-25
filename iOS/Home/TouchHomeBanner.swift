@@ -46,6 +46,7 @@ struct TouchHomeBanner: View {
         // The box's shadow reaches past the bottom.
         .scrollClipDisabled()
         .frame(height: height)
+        .modifier(ReachesSides())
         .background { if media.isEmpty { LinearGradient(colors: [.gray.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom) } }
         .overlay(alignment: .bottom) { PageDots(ids: media.map(\.id), shown: shown ?? media.first?.id) }
         .onScrollPhaseChange { _, phase in if phase == .interacting { isTouched = true } }
@@ -141,7 +142,7 @@ private struct BannerDetails: View {
             }
             HStack(spacing: 8) {
                 if let score = media.averageScore {
-                    BannerChip { Image(systemName: "star.fill").imageScale(.small).foregroundStyle(.yellow); Text((Double(score) / 10).formatted(.number.precision(.fractionLength(1)))) }
+                    BannerChip { Image(systemName: "star.fill").imageScale(.small).foregroundStyle(.yellow).accessibilityLabel("Rating"); Text((Double(score) / 10).formatted(.number.precision(.fractionLength(1)))) }
                 }
                 ForEach(facts, id: \.self) { fact in BannerChip { Text(fact) } }
             }

@@ -18,6 +18,7 @@ struct TouchDayCard<MenuItems: View>: View {
     let action: () -> Void
     @ViewBuilder let menu: MenuItems
     @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         Button(action: action) {
@@ -39,7 +40,7 @@ struct TouchDayCard<MenuItems: View>: View {
                 Spacer(minLength: 0)
             }
             .multilineTextAlignment(.leading)
-            .opacity(isDimmed ? 0.7 : 1)
+            .opacity(isDimmed && contrast == .standard ? 0.7 : 1)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

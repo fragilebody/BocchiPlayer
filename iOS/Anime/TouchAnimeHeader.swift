@@ -44,6 +44,7 @@ struct TouchAnimeHeader: View {
             AnimeBackdrop(request: Artwork.request(item, .backdrop, width: size.width),
                           fallback: Artwork.request(item, .thumb, width: size.width), tint: Color(hex: media?.coverImage?.color))
                 .frame(height: artworkHeight)
+                .modifier(ReachesSides())
         }
     }
 

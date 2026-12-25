@@ -15,9 +15,54 @@ enum TouchLayout {
     static let cardSpacing: CGFloat = 12
 
     /// A poster in a row.
-    static func posterWidth(_ size: UserInterfaceSizeClass?) -> CGFloat { size == .regular ? 150 : 124 }
+    static func posterWidth(_ size: UserInterfaceSizeClass?, _ type: DynamicTypeSize) -> CGFloat { (size == .regular ? 150 : 124) * scale(type) }
+    /// The narrowest in a grid.
+    static func columnWidth(_ size: UserInterfaceSizeClass?, _ type: DynamicTypeSize) -> CGFloat { (size == .regular ? 140 : 104) * scale(type) }
     /// An episode in a row.
-    static func episodeWidth(_ size: UserInterfaceSizeClass?) -> CGFloat { size == .regular ? 300 : 248 }
+    static func episodeWidth(_ size: UserInterfaceSizeClass?, _ type: DynamicTypeSize) -> CGFloat { (size == .regular ? 300 : 248) * scale(type) }
+    /// Cards are wider with the largest letters, or only a few would fit below them.
+    static func scale(_ type: DynamicTypeSize) -> CGFloat { type.isAccessibilitySize ? 1.35 : 1 }
+}
+
+/// Artwork to the screen's edges on a phone on its side, beside the camera too. Not under an iPad's sidebar, which would
+/// hide part of it.
+struct ReachesSides: ViewModifier {
+    @Environment(\.verticalSizeClass) private var height
+
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea(edges: height == .compact ? .horizontal : [])
+    }
+}
+
+/// Things side by side, or one below the other when the letters are too large for that.
+struct AdaptiveLine<Content: View>: View {
+    var alignment = VerticalAlignment.center
+    var spacing: CGFloat = 12
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        layout { content }
+    }
+}
+
+/// Text below a picture in a row, as tall as the longest may get. A lazy row is as tall as its first card, and one with
+/// more text than that would take the difference from its picture.
+struct ReservedLines: ViewModifier {
+    let lines: [(font: Font, count: Int)]
+    var alignment = Alignment.topLeading
+
+    func body(content: Content) -> some View {
+        ZStack(alignment: alignment) {
+            VStack(spacing: 2) {
+                ForEach(lines.indices, id: \.self) { Text(" ").font(lines[$0].font).lineLimit(lines[$0].count, reservesSpace: true) }
+            }
+            .hidden()
+            content
+        }
+    }
 }
 
 /// A titled row of cards that scrolls sideways. With `onShowAll` its title is a button.
@@ -73,6 +118,7 @@ struct TouchPoster: View {
     @Environment(\.titleLanguage) private var titleLanguage
     @Environment(\.isBrowsingAsGuest) private var isGuest
     @Environment(\.scoreFormat) private var scoreFormat
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let status = media.mediaListEntry?.status
@@ -96,7 +142,7 @@ struct TouchPoster: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(media.title.display(titleLanguage))
                         .font(.footnote.weight(.medium))
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                     HStack(spacing: 4) {
                         // The user's own score takes the place of the average: there is no room for both.
                         Text(AnimePosterCard.subtitle(media, withAverage: score == nil)).foregroundStyle(.secondary)
@@ -106,9 +152,12 @@ struct TouchPoster: View {
                         }
                     }
                     .font(.caption2)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 .multilineTextAlignment(.leading)
+                // A grid makes its rows as tall as they have to be.
+                .modifier(ReservedLines(lines: width == nil ? [] : typeSize.isAccessibilitySize ? [(.footnote, 3), (.caption2, 2)]
+                    : [(.footnote, 2), (.caption2, 1)]))
             }
             .frame(width: width)
             .contentShape(.rect)
@@ -218,6 +267,7 @@ struct ResumeCard: View {
     let width: CGFloat
     /// Takes it out of the row; nil offers no such thing.
     var onRemove: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button { AppState.shared.showDetail(for: item) } label: {
@@ -229,7 +279,9 @@ struct ResumeCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .multilineTextAlignment(.leading)
+                .modifier(ReservedLines(lines: typeSize.isAccessibilitySize ? [(.footnote, 2), (.caption, 2)] : [(.footnote, 1), (.caption, 1)]))
             }
             .frame(width: width)
             .contentShape(.rect)
@@ -268,9 +320,10 @@ struct TouchPosterGrid: View {
     let media: [ALMedia]
     var onReachEnd: (() -> Void)?
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 140 : 104), spacing: TouchLayout.cardSpacing, alignment: .top)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: TouchLayout.columnWidth(sizeClass, typeSize)), spacing: TouchLayout.cardSpacing, alignment: .top)],
                   spacing: 20) {
             ForEach(media) { media in
                 TouchPoster(media: media)

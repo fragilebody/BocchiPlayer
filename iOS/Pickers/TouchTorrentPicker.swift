@@ -107,6 +107,7 @@ private struct CountdownRow: View {
 private struct TorrentRow: View {
     let result: TorrentResult
     let isBest: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -114,14 +115,14 @@ private struct TorrentRow: View {
                 if isBest { Image(systemName: "star.fill").foregroundStyle(.yellow).font(.caption).accessibilityLabel("Best match") }
                 Text(result.title).font(.subheadline).lineLimit(3)
             }
-            HStack(spacing: 10) {
+            AdaptiveLine(spacing: 10) {
                 Label(result.seeders.formatted(), systemImage: "arrow.up")
                     .foregroundStyle(result.seeders > 9 ? .green : .orange)
                     .accessibilityLabel("\(result.seeders) seeders")
                 if result.size > 0 { Text(result.size.formatted(.byteCount(style: .file))) }
                 if result.isBatch { Text("Batch") }
                 if let date = result.date { Text(date.formatted(date: .abbreviated, time: .omitted)) }
-                Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(TorrentSources.name(of: result.sourceId))
             }
             .font(.caption)

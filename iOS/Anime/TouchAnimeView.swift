@@ -116,6 +116,7 @@ private struct RelatedShelf: View {
     let title: String
     let entries: [(summary: ALMediaSummary, label: String?)]
     @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if !entries.isEmpty {
@@ -137,13 +138,16 @@ private struct RelatedShelf: View {
                                 }
                                 .clipShape(.rect(cornerRadius: TouchLayout.radius))
                                 .padding(.bottom, 4)
-                            if let label = entry.label { Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.tint) }
-                            Text(summary.title?.display(titleLanguage) ?? "").font(.caption.weight(.medium)).lineLimit(2)
-                            Text([AniListMapper.formatLabel(summary.format), summary.seasonYear.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption2).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                if let label = entry.label { Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.tint).lineLimit(1) }
+                                Text(summary.title?.display(titleLanguage) ?? "").font(.caption.weight(.medium)).lineLimit(2)
+                                Text([AniListMapper.formatLabel(summary.format), summary.seasonYear.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .modifier(ReservedLines(lines: (entries.contains { $0.label != nil } ? [(.caption2, 1)] : []) + [(.caption, 2), (.caption2, 1)]))
                         }
                         .multilineTextAlignment(.leading)
-                        .frame(width: 112)
+                        .frame(width: 112 * TouchLayout.scale(typeSize))
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -156,6 +160,7 @@ private struct RelatedShelf: View {
 
 private struct CastShelf: View {
     let people: [MediaPerson]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if !people.isEmpty {
@@ -172,12 +177,16 @@ private struct CastShelf: View {
                         .frame(width: 76, height: 76)
                         .clipShape(.circle)
                         .padding(.bottom, 4)
-                        Text(person.name).font(.caption.weight(.medium))
-                        if let credit = person.credit { Text(credit).font(.caption2).foregroundStyle(.secondary) }
+                        VStack(spacing: 2) {
+                            Text(person.name).font(.caption.weight(.medium))
+                            if let credit = person.credit { Text(credit).font(.caption2).foregroundStyle(.secondary) }
+                        }
+                        .modifier(ReservedLines(lines: [(.caption, typeSize.isAccessibilitySize ? 3 : 2), (.caption2, typeSize.isAccessibilitySize ? 3 : 2)],
+                                                alignment: .top))
                     }
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                     .multilineTextAlignment(.center)
-                    .frame(width: 96)
+                    .frame(width: 96 * TouchLayout.scale(typeSize))
                     .accessibilityElement(children: .combine)
                 }
             }
