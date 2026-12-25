@@ -74,35 +74,3 @@ struct AnimeSearchView: View {
         }
     }
 }
-
-/// The Filter button's popover.
-private struct SearchFilterForm: View {
-    @Binding var filters: SearchFilters
-    @Environment(\.isBrowsingAsGuest) private var isGuest
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("Season", selection: $filters.season) {
-                    Text("Any").tag(String?.none)
-                    ForEach(AnimeSeason.names, id: \.self) { Text(AnimeSeason.label($0)).tag(String?.some($0)) }
-                }
-                Picker("Year", selection: $filters.year) {
-                    Text("Any").tag(Int?.none)
-                    ForEach((1970...(AnimeSeason.current().year + 1)).reversed(), id: \.self) { Text(String($0)).tag(Int?.some($0)) }
-                }
-                Picker("Format", selection: $filters.format) {
-                    Text("Any").tag(String?.none)
-                    ForEach(SearchFilters.formats, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
-                }
-                Picker("Status", selection: $filters.status) {
-                    Text("Any").tag(String?.none)
-                    ForEach(SearchFilters.statuses, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
-                }
-                if !isGuest { Toggle("On My Lists", isOn: $filters.onListOnly) }
-            }
-            Section("Genres") { GenreToggles(genres: $filters.genres) }
-        }
-        .filterFormStyle()
-    }
-}

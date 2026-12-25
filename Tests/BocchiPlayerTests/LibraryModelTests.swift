@@ -629,6 +629,10 @@ import KitaCore
         #expect(many.title == "Move 3 watched episodes to the Trash?")
         #expect(many.message.contains("from 2 anime") && many.message.contains("torrents are removed too"))
         #expect(LibraryActions.TrashQuestion(files: [file(nil, "clip-")]).title == "Move “clip-extra.mkv” to the Trash?")
+        // As on iOS, which has no Trash.
+        let forGood = LibraryActions.TrashQuestion(files: [file(3)], anime: "Mushishi", isPermanent: true)
+        #expect(forGood.title == "Delete episode 3 of Mushishi?")
+        #expect(forGood.message.hasSuffix("can't be undone."))
     }
 
     @Test func aPagesRoute() {
@@ -639,7 +643,7 @@ import KitaCore
 
     /// The name of a private video isn't searched for unless the user types it.
     @Test func choosingStartsWithTheTitleOfAReleaseOnly() {
-        #expect(ChooseAnimeSheet.searchText(for: "/Users/me/Videos/birthday 2024.mov") == "")
-        #expect(ChooseAnimeSheet.searchText(for: "/Users/me/Anime/[Group] Mushishi - 01 [1080p].mkv") == "Mushishi")
+        #expect(AnimeFinder.searchText(for: "/Users/me/Videos/birthday 2024.mov") == "")
+        #expect(AnimeFinder.searchText(for: "/Users/me/Anime/[Group] Mushishi - 01 [1080p].mkv") == "Mushishi")
     }
 }

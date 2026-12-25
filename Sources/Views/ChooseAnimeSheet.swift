@@ -13,32 +13,33 @@ struct ChooseAnimeSheet: View {
     let file: LibraryFile
     @Environment(\.dismiss) private var dismiss
     @Environment(\.titleLanguage) private var titleLanguage
-    @State private var text = ""
-    @State private var results: [ALMedia] = []
-    @State private var selection: Int?
-    @State private var isSearching = false
-    @State private var error: String?
+    @State private var finder: AnimeFinder
     private let library = LibraryModel.shared
+
+    init(file: LibraryFile) {
+        self.file = file
+        _finder = State(initialValue: AnimeFinder(file: file))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Choose Anime").font(.headline)
-            Text(explanation)
+            Text(library.choiceExplanation(for: file))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Title", text: $text, prompt: Text("Search AniList"))
+            TextField("Title", text: $finder.text, prompt: Text("Search AniList"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .padding(.top, 6)
-            List(results, selection: $selection) { media in
+            List(finder.results, selection: $finder.selection) { media in
                 HStack(spacing: 12) {
                     AnimeCover(media: media)
                         .frame(width: 36, height: 54)
                         .clipShape(.rect(cornerRadius: 4))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(media.title.display(titleLanguage)).lineLimit(1)
-                        Text(Self.detail(media)).font(.caption).foregroundStyle(.secondary)
+                        Text(AnimeFinder.detail(media)).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 2)
@@ -48,12 +49,12 @@ struct ChooseAnimeSheet: View {
             }
             .frame(height: 300)
             .overlay {
-                if results.isEmpty {
-                    if isSearching {
+                if finder.results.isEmpty {
+                    if finder.isSearching {
                         ProgressView()
-                    } else if let error {
+                    } else if let error = finder.error {
                         Text(error).foregroundStyle(.secondary).padding()
-                    } else if !text.isEmpty {
+                    } else if !finder.text.isEmpty {
                         Text("No Results").foregroundStyle(.secondary)
                     }
                 }
@@ -71,53 +72,12 @@ struct ChooseAnimeSheet: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Choose") { choose(selection) }.keyboardShortcut(.defaultAction).disabled(selection == nil)
+                Button("Choose") { choose(finder.selection) }.keyboardShortcut(.defaultAction).disabled(finder.selection == nil)
             }
         }
-        .onAppear { text = Self.searchText(for: file.path) }
         // Return in the meantime mustn't choose what the last title found.
-        .onChange(of: text) { selection = nil }
-        .task(id: text) { await search() }
-    }
-
-    private var explanation: String {
-        let count = library.filesSharingChoice(with: file).count
-        return "“\(file.name)”" + (count > 1 ? " and \(count - 1) more of the same show." : ".") + " Watching it updates the anime you choose on AniList."
-    }
-
-    /// What to search for at first: nothing for a video that isn't named like a release, whose name may
-    /// be private.
-    static func searchText(for path: String) -> String {
-        let name = FileName(path: path.split(separator: "/").suffix(2).joined(separator: "/"))
-        return name.isRelease ? name.title ?? "" : ""
-    }
-
-    static func detail(_ media: ALMedia) -> String {
-        [AniListMapper.formatLabel(media.format), WatchlistFilters.year(of: media).map(String.init),
-         media.isMovie ? nil : media.episodes.map { "\($0) \($0 == 1 ? "episode" : "episodes")" }].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private func search() async {
-        let title = text.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { results = []; selection = nil; error = nil; return }
-        isSearching = true
-        defer { isSearching = false }
-        // While typing.
-        guard (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
-        var search = ALSearch(search: title, sort: ["SEARCH_MATCH"])
-        if !BocchiSettings.showAdult { search.isAdult = false }
-        do {
-            let found = try await AnimeCatalog.shared.search(search, perPage: 25).media
-            guard !Task.isCancelled else { return }
-            results = found.filter { $0.format != "MUSIC" }
-            error = nil
-            selection = results.first?.id
-        } catch {
-            guard !Task.isCancelled else { return }
-            results = []
-            selection = nil
-            self.error = error.localizedDescription
-        }
+        .onChange(of: finder.text) { finder.selection = nil }
+        .task(id: finder.text) { await finder.search() }
     }
 
     private func choose(_ id: Int?) {

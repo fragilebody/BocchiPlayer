@@ -306,16 +306,16 @@ struct NavigationTests {
     @Test func aCopiedMagnetHasTheNameAndTrackers() {
         var torrent = row(String(repeating: "a", count: 40), paused: false)
         torrent.name = "[Group] Show & Tell - 01"
-        let magnet = TorrentsView.magnet(torrent)
+        let magnet = torrent.magnet
         #expect(magnet.hasPrefix("magnet:?xt=urn:btih:\(torrent.hash)&dn=%5BGroup%5D%20Show%20%26%20Tell%20-%2001&tr="))
     }
 
     @Test func removingAsksAboutFilesOnlyWhenThereCanBeSome() {
-        let one = TorrentsView.Removal(rows: [row("a", paused: false)], hasFiles: true)
+        let one = TorrentRemoval(rows: [row("a", paused: false)], hasFiles: true)
         #expect(one.title == "Remove “a”?")
         #expect(one.message.contains("leaves its files where they are"))
-        let two = TorrentsView.Removal(rows: [row("a", paused: false), row("b", paused: false)], hasFiles: true)
+        let two = TorrentRemoval(rows: [row("a", paused: false), row("b", paused: false)], hasFiles: true)
         #expect(two.title == "Remove 2 torrents?")
-        #expect(TorrentsView.Removal(rows: one.rows, hasFiles: false).message == "Nothing was downloaded yet.")
+        #expect(TorrentRemoval(rows: one.rows, hasFiles: false).message == "Nothing was downloaded yet.")
     }
 }

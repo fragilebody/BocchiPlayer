@@ -10,6 +10,12 @@
 import Foundation
 
 nonisolated enum StreamMatcher {
+    /// What the pickers call a video: "1080p", with its type when that isn't a usual one.
+    static func qualityLabel(of video: StreamVideoSource) -> String {
+        let quality = video.quality.isEmpty ? (video.label ?? "Play") : video.quality
+        return isHLS(video) || video.type == "mp4" ? quality : "\(quality) (\(video.type))"
+    }
+
     /// The result closest to one of the anime's titles. A single result is always taken, as in Seanime.
     static func bestResult(_ results: [StreamSearchResult], titles: [String]) -> StreamSearchResult? {
         let wanted = titles.map(normalized).filter { !$0.isEmpty }

@@ -183,38 +183,55 @@ enum LibraryActions {
 
     /// Asks first, always.
     static func moveToTrash(_ files: [LibraryFile], of anime: String? = nil, areWatched: Bool = false) {
-        let library = LibraryModel.shared
-        let files = library.trashable(files)
-        guard !files.isEmpty else { return }
-        let question = TrashQuestion(files: files, anime: anime, areWatched: areWatched, hasTorrent: library.hasTorrent(files))
+        guard let question = question(for: files, of: anime, areWatched: areWatched) else { return }
         let alert = NSAlert()
         alert.messageText = question.title
         alert.informativeText = question.message
         alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let (failed, error) = library.moveToTrash(files)
-        guard let first = failed.first else { return }
-        AppState.shared.errorMessage = (failed.count == 1 ? "“\(first.name)” couldn't be moved to the Trash" : "\(failed.count) files couldn't be moved to the Trash")
-            + (error.map { ": \($0.localizedDescription)" } ?? ".")
+        trash(question)
     }
     #endif
 
-    /// What is asked before files go to the Trash.
+    /// What to ask before those of `files` that may be deleted are; nil when none may.
+    static func question(for files: [LibraryFile], of anime: String? = nil, areWatched: Bool = false) -> TrashQuestion? {
+        let library = LibraryModel.shared
+        let files = library.trashable(files)
+        return files.isEmpty ? nil : TrashQuestion(files: files, anime: anime, areWatched: areWatched, hasTorrent: library.hasTorrent(files))
+    }
+
+    /// Once the user agreed.
+    static func trash(_ question: TrashQuestion) {
+        let (failed, error) = LibraryModel.shared.moveToTrash(question.files)
+        guard let first = failed.first else { return }
+        AppState.shared.errorMessage = (failed.count == 1 ? "“\(first.name)”" : "\(failed.count) files")
+            + (question.isPermanent ? " couldn't be deleted" : " couldn't be moved to the Trash")
+            + (error.map { ": \($0.localizedDescription)" } ?? ".")
+    }
+
+    /// What is asked before files go to the Trash, or for good on iOS, which has none.
     struct TrashQuestion {
         var files: [LibraryFile]
         /// The anime they are all of.
         var anime: String?
         var areWatched = false
         var hasTorrent = false
+        #if os(macOS)
+        var isPermanent = false
+        #else
+        var isPermanent = true
+        #endif
 
-        var title: String {
+        var title: String { isPermanent ? "Delete \(what)?" : "Move \(what) to the Trash?" }
+
+        private var what: String {
             if files.count == 1, let file = files.first {
-                guard let anime, let episode = file.episode else { return "Move “\(file.name)” to the Trash?" }
-                return "Move episode \(episode) of \(anime) to the Trash?"
+                guard let anime, let episode = file.episode else { return "“\(file.name)”" }
+                return "episode \(episode) of \(anime)"
             }
             let what = "\(files.count.formatted()) \(areWatched ? "watched episodes" : "files")"
-            return "Move \(what)\(anime.map { " of \($0)" } ?? "") to the Trash?"
+            return "\(what)\(anime.map { " of \($0)" } ?? "")"
         }
 
         var message: String {
@@ -222,7 +239,7 @@ enum LibraryActions {
             var parts: [String] = []
             let shows = Set(files.compactMap(\.mediaId)).count
             if anime == nil, shows > 1 { parts.append("They are from \(shows) anime.") }
-            parts.append("The space (\(size)) comes back once you empty the Trash.")
+            parts.append(isPermanent ? "This frees \(size) and can't be undone." : "The space (\(size)) comes back once you empty the Trash.")
             if hasTorrent { parts.append("Their torrents are removed too, and stop sharing.") }
             return parts.joined(separator: " ")
         }

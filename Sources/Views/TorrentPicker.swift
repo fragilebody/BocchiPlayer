@@ -18,10 +18,7 @@ struct TorrentPickerSheet: View {
     @State private var selection: TorrentResult.ID?
     /// Until the user picks a row, the selection goes along when a better torrent comes in.
     @State private var followsBest = true
-    @State private var countdown = 5
-    /// How many more seconds the countdown waits for sources that haven't answered.
-    @State private var patience = 15
-    @State private var counting: Bool
+    @State private var countdown: PickerCountdown
     @State private var showHidden = false
 
     init(request: TorrentPickerPresenter.Request) {
@@ -29,7 +26,7 @@ struct TorrentPickerSheet: View {
         search = request.search
         // The best is selected from the start; choosing another row stops the countdown.
         _selection = State(initialValue: request.search.best?.id)
-        _counting = State(initialValue: request.autoplay)
+        _countdown = State(initialValue: PickerCountdown(isRunning: request.autoplay))
     }
 
     private var rows: [TorrentResult] {
@@ -59,7 +56,7 @@ struct TorrentPickerSheet: View {
                 .fixedSize()
                 .help("Sort")
             }
-            if counting, let best = search.best { countdownBar(best) }
+            if countdown.isRunning, let best = search.best { countdownBar(best) }
             table
             footnote
         }
@@ -77,45 +74,16 @@ struct TorrentPickerSheet: View {
                 .disabled(selection == nil)
             }
         }
-        // A task, not a timer publisher kept on the view: this struct is made again whenever the
-        // presenting view redraws, and a new publisher would start the second over each time.
-        .task(id: counting) {
-            while counting, countdown > 0 {
-                guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
-                if waitsForSources { patience -= 1 } else { countdown -= 1 }
-            }
-            if counting, let best = search.best { play(best) }
-        }
-        .onChange(of: search.best?.id, initial: true) {
-            if followsBest { selection = search.best?.id }
-            // It plays in a few seconds: by then it has peers. (The search may go on while the sheet closes, and
-            // what is prepared then would stay unnoticed.)
-            if counting, isOpen, let best = search.best {
-                TorrentPreparer.shared.prepare(best)
-                TorrentPreparer.shared.setIsAboutToPlay(isAboutToPlay)
-            }
-        }
-        .onChange(of: isAboutToPlay) {
-            // Choosing one ends the countdown as well, and that one is about to play.
-            guard isOpen else { return }
-            TorrentPreparer.shared.setIsAboutToPlay(isAboutToPlay)
-        }
+        .onChange(of: search.best?.id, initial: true) { if followsBest { selection = search.best?.id } }
+        .modifier(CountingDown(request: request, countdown: $countdown, play: play))
     }
-
-    /// Nothing was chosen yet, nor was it cancelled.
-    private var isOpen: Bool { TorrentPickerPresenter.shared.request?.id == request.id }
-
-    /// The seconds are counting down, and nobody has stepped in.
-    private var isAboutToPlay: Bool { counting && !waitsForSources }
-
-    private var waitsForSources: Bool { !search.allAnswered && patience > 0 }
 
     private func countdownBar(_ best: TorrentResult) -> some View {
         HStack(spacing: 10) {
-            Text(waitsForSources ? "Waiting for the other sources before playing the best…" : "Playing **\(best.title)** in \(countdown)…")
+            Text(countdown.waits(for: search) ? "Waiting for the other sources before playing the best…" : "Playing **\(best.title)** in \(countdown.seconds)…")
                 .lineLimit(1).truncationMode(.middle).monospacedDigit()
             Spacer()
-            Button("Choose Another") { counting = false }
+            Button("Choose Another") { countdown.isRunning = false }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -127,7 +95,7 @@ struct TorrentPickerSheet: View {
             guard picked != selection else { return }
             selection = picked
             followsBest = false
-            counting = false
+            countdown.isRunning = false
         }) {
             TableColumn("Release") { r in
                 HStack(spacing: 6) {
@@ -190,7 +158,7 @@ struct TorrentPickerSheet: View {
     }
 
     private func play(_ result: TorrentResult) {
-        counting = false
+        countdown.isRunning = false
         TorrentPickerPresenter.shared.finish(result)
     }
 }

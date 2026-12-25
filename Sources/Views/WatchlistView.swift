@@ -163,32 +163,3 @@ private struct FindFocus: ViewModifier {
         }
     }
 }
-
-/// The Filter button's popover on a Watchlist page.
-struct WatchlistFilterForm: View {
-    @Binding var filters: WatchlistFilters
-    let years: [Int]
-
-    var body: some View {
-        Form {
-            Section {
-                picker("Format", $filters.format, WatchlistFilters.formats)
-                picker("Airing Status", $filters.status, WatchlistFilters.statuses)
-                picker("Country", $filters.country, WatchlistFilters.countries)
-                Picker("Year", selection: $filters.year) {
-                    Text("Any").tag(Int?.none)
-                    ForEach(years, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
-                }
-            }
-            Section("Genres") { GenreToggles(genres: $filters.genres) }
-        }
-        .filterFormStyle()
-    }
-
-    private func picker(_ title: String, _ selection: Binding<String?>, _ choices: [(String, String)]) -> some View {
-        Picker(title, selection: selection) {
-            Text("Any").tag(String?.none)
-            ForEach(choices, id: \.0) { Text($0.1).tag(String?.some($0.0)) }
-        }
-    }
-}

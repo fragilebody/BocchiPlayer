@@ -211,26 +211,6 @@ enum ListStatusBadge {
     }
 }
 
-/// An anime's cover image, its color behind it while it loads.
-struct AnimeCover: View {
-    let media: ALMedia
-
-    var body: some View {
-        let placeholder = Rectangle().fill(Color(hex: media.coverImage?.color) ?? Color.secondary.opacity(0.15))
-        CachedImage(Self.request(media)) { phase in
-            if let image = phase.image {
-                image.resizable().aspectRatio(2 / 3, contentMode: .fill)
-            } else {
-                placeholder.overlay(Image(systemName: "film").font(.title2).foregroundStyle(.secondary))
-            }
-        }
-    }
-
-    static func request(_ media: ALMedia) -> ArtworkRequest? {
-        AnimeArtwork.request(id: media.id, kind: "cover", url: media.coverImage?.best)
-    }
-}
-
 /// Right-click on an anime: list status and favourite, as on its page.
 struct AnimeContextMenu: View {
     let media: ALMedia
@@ -245,19 +225,5 @@ struct AnimeContextMenu: View {
                 Button("Remove from List…", role: .destructive) { ListActions.confirmRemoval(media) }
             }
         }
-    }
-}
-
-/// The AniList lists as menu items, with a checkmark on the one the anime is in.
-struct ListStatusPicker: View {
-    let media: ALMedia
-
-    var body: some View {
-        Picker("Status", selection: Binding(get: { media.mediaListEntry?.status },
-                                            set: { status in if let status { ListActions.setStatus(status, for: media) } })) {
-            ForEach(ALListStatus.allCases, id: \.self) { Text($0.label).tag(ALListStatus?.some($0)) }
-        }
-        .pickerStyle(.inline)
-        .labelsHidden()
     }
 }

@@ -15,7 +15,7 @@ enum AnimePosterCard {
         return score
     }
 
-    static func subtitle(_ media: ALMedia) -> String {
+    static func subtitle(_ media: ALMedia, withAverage: Bool = true) -> String {
         var parts: [String] = []
         if let format = AniListMapper.formatLabel(media.format) { parts.append(format) }
         if let entry = media.mediaListEntry, let progress = entry.progress, progress > 0, !media.isMovie {
@@ -25,7 +25,7 @@ enum AnimePosterCard {
         } else if let year = media.seasonYear {
             parts.append(String(year))
         }
-        if let score = media.averageScore { parts.append("★ \(String(format: "%.1f", Double(score) / 10))") }
+        if withAverage, let score = media.averageScore { parts.append("★ \(String(format: "%.1f", Double(score) / 10))") }
         return parts.joined(separator: " · ")
     }
 
@@ -49,6 +49,11 @@ nonisolated extension ALMedia {
         guard let episode, !isMovie else { return nil }
         return episodes.map { "Ep \(episode) of \($0)" } ?? "Ep \(episode)"
     }
+}
+
+nonisolated extension ALRelationEdge {
+    /// "Side Story"
+    var label: String? { relationType?.replacingOccurrences(of: "_", with: " ").capitalized }
 }
 
 extension MediaItem {

@@ -160,14 +160,14 @@ struct SourcesSettingsTab: View {
     private var sourceList: some View {
         List(selection: Binding(get: { selectedTag }, set: { selection = $0 })) {
             Section("Torrent sources") {
-                ForEach(torrentRows) { row in
+                ForEach(TorrentSourceEntry.all(store, streams, order: settings.torrentSourceOrder)) { row in
                     switch row {
                     case .shiru(let source): sourceRow(source)
                     case .seanime(let provider): providerRow(provider, help: provider.enabled ? "Searched" : "Not searched", format: "Seanime")
                     }
                 }
                 .onMove { offsets, target in
-                    var rows = torrentRows
+                    var rows = TorrentSourceEntry.all(store, streams, order: settings.torrentSourceOrder)
                     rows.move(fromOffsets: offsets, toOffset: target)
                     settings.torrentSourceOrder = rows.map(\.id)
                 }
@@ -180,25 +180,6 @@ struct SourcesSettingsTab: View {
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .frame(width: Self.listWidth)
-    }
-
-    /// A torrent source of either format. Identified by what its results carry: a Shiru source and a Seanime
-    /// provider can share an id (both AnimeTosho ones are "animetosho-new"), and the same id twice in a list
-    /// draws one row twice.
-    private enum TorrentRow: Identifiable {
-        case shiru(InstalledSource), seanime(InstalledStreamProvider)
-
-        @MainActor var id: String {
-            switch self {
-            case .shiru(let source): ShiruTorrentSource(source: source).id
-            case .seanime(let provider): SeanimeTorrentSource(provider: provider).id
-            }
-        }
-    }
-
-    private var torrentRows: [TorrentRow] {
-        TorrentSources.sorted(store.sources.map(TorrentRow.shiru) + streams.torrentProviders.map(TorrentRow.seanime),
-                              by: settings.torrentSourceOrder) { $0.id }
     }
 
     private func sourceRow(_ source: InstalledSource) -> some View {
@@ -272,9 +253,7 @@ private struct SourceDetail: View {
                 }
                 if let fields = source.config.settings, !fields.isEmpty {
                     Divider()
-                    SourceSettingsFields(settings: fields,
-                                         value: { key in store.sources.first { $0.id == source.id }?.effectiveSettings[key] },
-                                         set: { value, key in store.setSetting(value, key: key, for: source.id) })
+                    VStack(alignment: .leading, spacing: 8) { SourceSettingsFields(source: source, fields: fields, store: store) }
                 }
             }
             .padding(14)
@@ -312,22 +291,7 @@ private struct StreamProviderDetail: View {
                 }
                 if !provider.fields.isEmpty {
                     Divider()
-                    SourceSettingsFields(settings: provider.fields.map(\.sourceSetting),
-                                         value: { key in
-                                             guard let current = streams.provider(provider.id) else { return nil }
-                                             let raw = current.effectiveValues[key]
-                                             let type = current.fields.first { $0.name == key }?.type
-                                             return raw.map { type == "switch" ? .bool($0 == "true") : .string($0) }
-                                         },
-                                         set: { value, key in
-                                             let text: String?
-                                             switch value {
-                                             case .bool(let on): text = on ? "true" : "false"
-                                             case .string(let string): text = string
-                                             default: text = nil
-                                             }
-                                             streams.setValue(text, key: key, for: provider.id)
-                                         })
+                    VStack(alignment: .leading, spacing: 8) { SourceSettingsFields(provider: provider, streams: streams) }
                 }
             }
             .padding(14)
@@ -384,118 +348,10 @@ private struct AddSourceSheet: View {
         Task {
             defer { isAdding = false }
             do {
-                let trimmed = address.trimmingCharacters(in: .whitespaces)
-                if let count = try await StreamProviderStore.shared.addIfSeanime(trimmed) {
-                    // Made once now, so a provider that doesn't load shows why in the list.
-                    for provider in StreamProviderStore.shared.providers {
-                        if provider.isTorrentProvider {
-                            _ = try? await SeanimeRuntime.shared.torrentSettings(for: provider)
-                        } else {
-                            _ = try? await SeanimeRuntime.shared.settings(for: provider)
-                        }
-                    }
-                    onAdded(count)
-                    dismiss()
-                    return
-                }
-                let count = try await store.add(trimmed)
-                for source in store.sources { try? await ExtensionRuntime.shared.ensureLoaded(source) }
-                onAdded(count)
+                onAdded(try await TorrentSourceEntry.add(address))
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
-private struct SourceIcon: View {
-    let icon: String?
-    var size: CGFloat = 28
-
-    var body: some View {
-        Group {
-            if let icon, let web = Self.webRequest(icon, size: size) {
-                CachedImage(web) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() } else { placeholder }
-                }
-            } else if let icon, let image = Self.image(icon) {
-                Image(nsImage: image).resizable().scaledToFit()
-            } else {
-                placeholder
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size / 5))
-    }
-
-    private var placeholder: some View {
-        Image(systemName: "shippingbox").resizable().scaledToFit().foregroundStyle(.secondary).padding(4)
-    }
-
-    /// Seanime's icons are web addresses.
-    static func webRequest(_ icon: String, size: CGFloat) -> ArtworkRequest? {
-        guard icon.hasPrefix("http://") || icon.hasPrefix("https://"), let url = URL(string: icon) else { return nil }
-        return ArtworkRequest(account: "extensions", ownerId: icon, kind: "icon", tag: icon, width: Int(size * 2), url: url)
-    }
-
-    /// A data: URL or bare base64.
-    static func image(_ icon: String) -> NSImage? {
-        let b64 = icon.range(of: "base64,").map { String(icon[$0.upperBound...]) } ?? icon
-        return Data(base64Encoded: b64).flatMap(NSImage.init(data:))
-    }
-}
-
-/// An extension's own settings, in the details beside the list.
-private struct SourceSettingsFields: View {
-    let settings: [SourceSetting]
-    let value: (String) -> JSONValue?
-    let set: (JSONValue, String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(settings) { setting in
-                field(setting)
-                if let note = setting.description, setting.type != "toggle" {
-                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func field(_ setting: SourceSetting) -> some View {
-        let current = value(setting.key)
-        switch setting.type {
-        case "toggle":
-            Toggle(setting.label, isOn: Binding(get: { current?.bool ?? false }, set: { set(.bool($0), setting.key) }))
-                .help(setting.description ?? "")
-        case "dropdown":
-            Picker(setting.label, selection: Binding(get: { current?.string ?? "" }, set: { set(.string($0), setting.key) })) {
-                ForEach(setting.options ?? [], id: \.value) { Text($0.label).tag($0.value) }
-            }
-        case "multiselect":
-            VStack(alignment: .leading) {
-                Text(setting.label)
-                ForEach(setting.options ?? [], id: \.value) { option in
-                    Toggle(option.label, isOn: Binding(
-                        get: { (current?.stringArray ?? []).contains(option.value) },
-                        set: { on in
-                            var list = current?.stringArray ?? []
-                            if on { list.append(option.value) } else { list.removeAll { $0 == option.value } }
-                            set(.array(list.map(JSONValue.string)), setting.key)
-                        }))
-                    .toggleStyle(.checkbox)
-                }
-            }
-        default:
-            // Saved when editing ends: each save writes the list and hands the settings to the code.
-            CommittingText(current?.string ?? "", commit: { set(.string($0), setting.key) }) { text in
-                if setting.secret == true {
-                    SecureField(setting.label, text: text, prompt: setting.placeholder.map(Text.init))
-                } else {
-                    TextField(setting.label, text: text, prompt: setting.placeholder.map(Text.init))
-                }
             }
         }
     }

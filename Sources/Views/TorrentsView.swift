@@ -19,7 +19,7 @@ struct TorrentsView: View {
     /// Empty keeps the manager's own order: what is downloading first.
     @State private var sortOrder: [KeyPathComparator<Row>] = []
     /// The torrents the user is asked about: whether to remove them, and with their files or not.
-    @State private var removing: Removal?
+    @State private var removing: TorrentRemoval?
     /// The ones that would lose their files at the next launch, if the user agrees.
     @State private var unkeeping: [Row] = []
 
@@ -69,14 +69,14 @@ struct TorrentsView: View {
                         }
                         Text(row.name).lineLimit(1).truncationMode(.middle).help(row.name)
                     }
-                    ProgressView(value: row.status.progress).progressViewStyle(.linear).controlSize(.small).tint(tint(row))
+                    ProgressView(value: row.status.progress).progressViewStyle(.linear).controlSize(.small).tint(row.tint)
                 }
                 .padding(.vertical, 2)
             }
             .width(min: 220, ideal: 420)
             TableColumn("Status", value: \.status.progress) { row in
-                Text(stateLabel(row)).foregroundStyle(row.status.errorMessage == nil ? .secondary : Color.red)
-                    .lineLimit(1).help(stateLabel(row))
+                Text(row.stateLabel).foregroundStyle(row.status.errorMessage == nil ? .secondary : Color.red)
+                    .lineLimit(1).help(row.stateLabel)
             }
             .width(min: 70, ideal: 110)
             TableColumn("Size", value: \.status.totalWanted) { row in number(bytes(row.status.totalWanted)) }
@@ -140,7 +140,7 @@ struct TorrentsView: View {
                 .disabled(rows.allSatisfy { manager.itemsOnDisk(of: $0.hash).isEmpty })
             Button(rows.count == 1 ? "Copy Magnet Link" : "Copy Magnet Links") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(rows.map(Self.magnet).joined(separator: "\n"), forType: .string)
+                NSPasteboard.general.setString(rows.map(\.magnet).joined(separator: "\n"), forType: .string)
             }
             Divider()
             Button("Remove…", role: .destructive) { askToRemove(rows) }
@@ -156,32 +156,12 @@ struct TorrentsView: View {
     private func resume(_ rows: [Row]) { rows.forEach { manager.resume($0.hash) } }
 
     private func askToRemove(_ rows: [Row]) {
-        removing = rows.isEmpty ? nil : Removal(rows: rows, hasFiles: rows.contains { manager.knowsFiles($0.hash) })
+        removing = rows.isEmpty ? nil : TorrentRemoval(rows: rows, hasFiles: rows.contains { manager.knowsFiles($0.hash) })
     }
 
-    private func remove(_ removal: Removal, deleteFiles: Bool) {
+    private func remove(_ removal: TorrentRemoval, deleteFiles: Bool) {
         for row in removal.rows { manager.remove(row.hash, deleteFiles: deleteFiles) }
         selection.subtract(removal.rows.map(\.hash))
-    }
-
-    /// What the question before removing says.
-    struct Removal {
-        var rows: [Row]
-        /// Whether any of them knows its files. Without, there is nothing to choose.
-        var hasFiles: Bool
-
-        var isOne: Bool { rows.count == 1 }
-
-        var title: String { isOne ? "Remove “\(rows[0].name)”?" : "Remove \(rows.count) torrents?" }
-
-        var message: String {
-            guard hasFiles else { return "Nothing was downloaded yet." }
-            let bytes = rows.reduce(0) { $0 + $1.status.totalWantedDone }
-            let size = bytes > 0 ? "\(isOne ? "It has" : "They have") \(bytes.formatted(.byteCount(style: .file))) on disk. " : ""
-            return size + (isOne ? "Removing only the torrent stops downloading and sharing it, and leaves its files where they are. "
-                                 : "Removing only the torrents stops downloading and sharing them, and leaves their files where they are. ")
-                + "Deleted files don't go to the Trash."
-        }
     }
 
     private func setKeep(_ keep: Bool, _ rows: [Row]) {
@@ -191,10 +171,6 @@ struct TorrentsView: View {
     /// The anime all of `rows` are for.
     static func anime(of rows: [Row]) -> Int? {
         Set(rows.map(\.mediaId)).count == 1 ? rows[0].mediaId : nil
-    }
-
-    static func magnet(_ row: Row) -> String {
-        TorrentRanker.magnet(hash: row.hash, name: row.name, trackers: TrackerScraper.defaultTrackers)
     }
 
     static func showInFinder(_ rows: [Row]) {
@@ -210,24 +186,6 @@ struct TorrentsView: View {
 
     private func number(_ text: String) -> some View {
         Text(text).monospacedDigit().foregroundStyle(.secondary)
-    }
-
-    private func tint(_ row: Row) -> Color {
-        if row.status.errorMessage != nil { return .red }
-        if row.status.isPaused { return .gray }
-        return row.status.progress >= 1 ? .green : .accentColor
-    }
-
-    private func stateLabel(_ row: Row) -> String {
-        if let error = row.status.errorMessage { return error }
-        switch row.status.state {
-        case .checkingFiles, .checkingResumeData: return "Checking"
-        case .downloadingMetadata: return "Getting file list"
-        case .downloading: return "\(Int(row.status.progress * 100))%"
-        case .finished: return "Finished"
-        case .seeding: return "Seeding"
-        case .paused: return row.status.progress >= 1 ? "Done" : "Paused"
-        }
     }
 
     private func bytes(_ n: Int64) -> String { n > 0 ? n.formatted(.byteCount(style: .file)) : "–" }

@@ -114,28 +114,6 @@ private struct LibraryFilesActions: View {
     }
 }
 
-/// What a line shows of its episode. Values rather than the item: two copies of a `MediaItem` are equal when
-/// their ids are, so a line stayed as it was when the title or picture came in later.
-struct LibraryEpisode: Equatable {
-    var title: String
-    var overview: String?
-    var picture: ArtworkRequest?
-    var timeLeft: String?
-    /// How far it was watched, 0 to 1, while it was left in the middle.
-    var progress: Double?
-    var isPlayed = false
-
-    init(_ file: LibraryFile, in details: LibraryDetails, of media: ALMedia) {
-        let item = file.episode.flatMap { details.episodes[$0] }
-        title = file.title(item, media: media)
-        overview = item?.overview
-        picture = item.flatMap { Artwork.request($0, .thumb, width: AppConstants.Images.episodeThumbWidth) }
-        timeLeft = item?.timeLeft
-        progress = timeLeft == nil ? nil : item.map { $0.resumePositionSeconds / $0.durationSeconds }
-        isPlayed = item?.isPlayed == true
-    }
-}
-
 /// An episode's picture and what it is about, with the file it is.
 private struct LibraryFileRow: View {
     let file: LibraryFile

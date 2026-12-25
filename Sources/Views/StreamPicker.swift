@@ -136,7 +136,7 @@ private struct StreamProviderSection: View {
             case .ready(let answer):
                 HStack(spacing: 6) {
                     ForEach(Array(answer.videoSources.enumerated()), id: \.offset) { _, video in
-                        Button(label(video)) {
+                        Button(StreamMatcher.qualityLabel(of: video)) {
                             play(StreamCandidate(providerId: model.provider.id, providerName: model.provider.manifest.name,
                                                  server: answer.server.isEmpty ? name : answer.server, headers: answer.headers,
                                                  video: video, dub: model.dub, fonts: answer.fonts))
@@ -148,10 +148,5 @@ private struct StreamProviderSection: View {
         } label: {
             Text(name).lineLimit(1)
         }
-    }
-
-    private func label(_ video: StreamVideoSource) -> String {
-        let quality = video.quality.isEmpty ? (video.label ?? "Play") : video.quality
-        return StreamMatcher.isHLS(video) || video.type == "mp4" ? quality : "\(quality) (\(video.type))"
     }
 }
