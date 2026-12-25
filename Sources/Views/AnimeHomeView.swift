@@ -179,15 +179,15 @@ struct HomeBanner: View {
     @State private var isScrolledIntoView = true
     /// The picture shown, which stays until the next one is loaded.
     @State private var picture: CGImage?
-    @State private var anchor = CrossfadeImage.Anchor.center
+    @State private var anchor = CrossfadeImage.Anchor.right
 
     /// How long each anime shows.
     private static let interval: Duration = .seconds(8)
     static let minHeight: CGFloat = 400
 
-    /// Grows with the window, so a wide one doesn't cut off half of the picture.
+    /// A little higher in a large window. The picture goes by it, not by the width (`CrossfadeImage.Anchor`).
     nonisolated static func height(in windowHeight: CGFloat) -> CGFloat {
-        min(max(windowHeight * 0.66, 400), 800)
+        min(max(windowHeight * 0.4, 400), 600)
     }
 
     /// Pixels wide: the banner spans the window.
@@ -278,7 +278,7 @@ struct HomeBanner: View {
                let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false) {
                 guard !Task.isCancelled else { return }
                 picture = loaded
-                anchor = .forBackdrop(request.url, else: .center)
+                anchor = .forBackdrop(request.url, else: .right)
                 showing = remembered
             }
             // The season's own or TMDB's backdrop where there is one (the feed fetched it ahead), else
@@ -292,7 +292,7 @@ struct HomeBanner: View {
             }
             if let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false), !Task.isCancelled {
                 picture = loaded
-                anchor = .forBackdrop(request.url, else: .center)
+                anchor = .forBackdrop(request.url, else: .right)
                 HomeBannerPictures.remember(url, for: current.id)
             }
         }

@@ -167,8 +167,8 @@ struct AnimeDetailView: View {
     }
 
     nonisolated private static func heroHeight(in windowHeight: CGFloat) -> CGFloat {
-        // Taller than KitaPlayer's: the services' pictures are wide, and nearly all of them shows.
-        min(max(windowHeight * 0.7, AppConstants.Layout.detailHeroMinHeight), 860)
+        // A little higher than KitaPlayer's, with the first episodes and their titles still in view.
+        min(max(windowHeight * 0.65, AppConstants.Layout.detailHeroMinHeight), 720)
     }
 }
 
