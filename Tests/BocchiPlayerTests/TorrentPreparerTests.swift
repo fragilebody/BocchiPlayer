@@ -243,6 +243,27 @@ import KitaCore
         // One kept on disk may well go on tomorrow.
         #expect(resolver().unfinishedTorrent(for: request.media, episode: 4, zip: nil) == hashes[0])
 
+        // Paused before it looked at what is on disk, it doesn't stand in the way of a file that is there.
+        session.service.engine.suspend()
+        let folder = session.downloads.appendingPathComponent("Unchecked")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let episode = folder.appendingPathComponent("[Group] Bocchi - 04.mkv")
+        try Data(repeating: 7, count: 40_000).write(to: episode)
+        let torrent = try TorrentEngine.makeTorrent(for: folder, pieceSize: 16_384)
+        // Not what the torrent has, which only the check finds out.
+        try Data(repeating: 8, count: 40_000).write(to: episode)
+        let unchecked = try session.service.add(.torrentFile(torrent))
+        unchecked.pause()
+        try await session.wait { unchecked.status.isPaused && unchecked.status.isUnchecked }
+        let only = session.root.appendingPathComponent("unchecked.json")
+        try JSONEncoder().encode(["130003": [SourceResolver.ChosenTorrent(hash: unchecked.infoHash, magnet: "", title: "Unchecked", isBatch: true)]]).write(to: only)
+        let later = SourceResolver(torrents: session.service, sources: { [] }, file: only)
+        #expect(later.unfinishedTorrent(for: request.media, episode: 4, zip: nil) == nil)
+        session.service.engine.resume()
+        unchecked.resume()
+        try await session.wait { !unchecked.status.isUnchecked }
+        #expect(later.unfinishedTorrent(for: request.media, episode: 4, zip: nil) == unchecked.infoHash)
+
         // However many seeders it claims to have. Alone, it is still offered.
         var dead = Self.result(Self.a, "Batch"), alive = Self.result(Self.b, "Other")
         (dead.seeders, alive.seeders) = (500, 2)

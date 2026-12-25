@@ -281,6 +281,34 @@ import KitaCore
         session.service.engine.shutdown()
     }
 
+    /// In picture in picture the next episode follows by itself: its torrent is joined while the last one plays, and
+    /// opened after it ended.
+    @Test func theNextEpisodeMayFollowWithTheAppLeft() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let manager = session.manager, service = session.service
+        let last = try await session.addFinished("Show - 01.mkv")
+        var watching = TorrentManager.Watching(stream: stream(last, 0), isPlaying: true)
+        manager.watching = { watching }
+        manager.rule = TorrentRule(isAppOpen: false)
+        #expect(manager.isSuspended)
+        let next = try addEmpty("Next", to: session, keep: false)
+        service.preparedHash = next.infoHash
+        manager.follow()
+        #expect(!manager.isSuspended)
+
+        watching = TorrentManager.Watching(isOpening: true)
+        service.preparedHash = nil
+        service.openedHash = next.infoHash
+        manager.follow()
+        #expect(!manager.isSuspended && manager.isNeededNow)
+        // Nothing follows.
+        watching = TorrentManager.Watching()
+        manager.follow()
+        #expect(manager.isSuspended)
+        service.engine.shutdown()
+    }
+
     /// The app ended while only one episode was wanted: at the next launch all are again.
     @Test func whatWaitedForWiFiIsWantedAfterARelaunch() async throws {
         let session = try Session()

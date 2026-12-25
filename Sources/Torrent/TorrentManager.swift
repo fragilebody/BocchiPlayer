@@ -400,6 +400,8 @@ final class TorrentManager: ObservableObject {
                             isPlaying: [.playing, .loading].contains(AetherPlayer.shared.playbackState))
         }
     }
+    /// Something has played since the app was left (picture in picture), so iOS keeps it running for the next video too.
+    private var playsWithAppLeft = false
     /// Tests watch without a player.
     var watching: () -> Watching = Watching.now
 
@@ -411,9 +413,13 @@ final class TorrentManager: ObservableObject {
         guard let rule else { return }
         let watching = watching(), stream = watching.stream
         let wanted = stream?.hash ?? (watching.isOpening ? service.openedHash : nil)
-        // With the app left, only a video that plays keeps iOS from suspending it: not one paused or being opened.
-        let isWatched = rule.isAppOpen || watching.isPlaying
+        // With the app left, only a video that plays keeps iOS from suspending it, and the one that follows by itself:
+        // not one that is paused, or was being opened when the user left.
+        if rule.isAppOpen { playsWithAppLeft = false } else if watching.isPlaying, !watching.isOpening { playsWithAppLeft = true }
+        let isWatched = rule.isAppOpen || watching.isPlaying || watching.isOpening && playsWithAppLeft
         var uses: [TorrentRule.Use] = [], still: Set<String> = []
+        // The next episode's torrent is among those of the service only once it is chosen.
+        if service.preparedHash != nil, isWatched { uses.append(.streaming) }
         isNeededNow = false
         for handle in service.torrents {
             let hash = handle.infoHash, status = handle.status, entry = library.entries[hash]

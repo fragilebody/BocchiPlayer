@@ -95,9 +95,10 @@ final class SourceResolver {
     /// Whether a torrent was just picked for the next play of `episode`.
     func hasPick(mediaId: Int, episode: Int) -> Bool { overrides["\(mediaId):\(episode)"] != nil }
 
-    /// The torrent a play of `episode` would go on with, when it still downloads that episode.
+    /// The torrent a play of `episode` would go on with, when it still downloads that episode. Not one that hasn't
+    /// looked at what is on disk yet: a file that is there may be all it needs.
     func unfinishedTorrent(for media: ALMedia, episode: Int, zip: AniZipData?) -> String? {
-        knownTorrent(for: media, episode: episode, zip: zip).flatMap { $0.file.progress < 1 ? $0.handle.infoHash : nil }
+        knownTorrent(for: media, episode: episode, zip: zip).flatMap { $0.file.progress < 1 && !$0.handle.status.isUnchecked ? $0.handle.infoHash : nil }
     }
 
     // MARK: - Searching
