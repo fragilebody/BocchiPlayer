@@ -216,9 +216,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// One page of a search.
     func search(_ search: ALSearch, page: Int = 1, perPage: Int = 50, policy: CachePolicy = .fresh) async throws
         -> (media: [ALMedia], hasNextPage: Bool) {
-        let isText = !(search.search ?? "").isEmpty
-        let maxAge = isText ? BocchiConstants.Cache.textSearch : BocchiConstants.Cache.browse
-        let result = try await query(searchKey(search, page: page, perPage: perPage), maxAge: maxAge, policy: policy) {
+        let result = try await query(searchKey(search, page: page, perPage: perPage), maxAge: Self.maxAge(of: search), policy: policy) {
             let result = try await self.client.page(search, page: page, perPage: perPage)
             return Page(media: result.media, hasNextPage: result.hasNextPage)
         } received: { page, asked in
@@ -233,6 +231,16 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// The kept answer to a search, however old, without asking AniList.
     func cachedSearch(_ search: ALSearch, page: Int = 1, perPage: Int = 50) -> [ALMedia]? {
         kept(searchKey(search, page: page, perPage: perPage), as: Page.self).map { shown($0.value.media, fetched: $0.fetched) }
+    }
+
+    /// Whether the kept answer is still young enough not to ask again.
+    func hasFreshSearch(_ search: ALSearch) -> Bool {
+        guard let hit = kept(searchKey(search, page: 1, perPage: 50), as: Page.self) else { return false }
+        return now().timeIntervalSince(hit.fetched) < Self.maxAge(of: search)
+    }
+
+    private static func maxAge(of search: ALSearch) -> TimeInterval {
+        (search.search ?? "").isEmpty ? BocchiConstants.Cache.browse : BocchiConstants.Cache.textSearch
     }
 
     private func searchKey(_ search: ALSearch, page: Int, perPage: Int) -> String {

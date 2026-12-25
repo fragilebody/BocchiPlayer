@@ -133,6 +133,39 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         #expect(!model.isLoading)
     }
 
+    /// Search come back to keeps its results only while asking again would find the same.
+    @Test @MainActor func aSearchComeBackToIsAskedAgainWhenItMayHaveChanged() async throws {
+        StubAniList.reset { _ in pageAnswer }
+        let clock = TestClock()
+        let catalog = makeCatalog(clock: clock)
+        let model = AnimeSearchModel(catalog: catalog)
+        let mine = ALSearch(sort: ["SCORE_DESC"]), other = ALSearch(sort: ["TRENDING_DESC"])
+        #expect(!model.shows(mine))
+        await model.run(mine)
+        #expect(model.shows(mine) && !model.shows(other))
+
+        // Another account's list entries.
+        catalog.viewer = ALViewer(id: 5, name: "kita")
+        #expect(!model.shows(mine))
+        await model.run(mine)
+        #expect(model.shows(mine))
+        clock.advance(BocchiConstants.Cache.browse + 1)
+        #expect(!model.shows(mine))
+        await model.run(mine)
+        #expect(model.shows(mine))
+
+        // Given up while on its way: neither its answer nor its failure takes the place of what is asked for now.
+        for status in [200, 400] {
+            StubAniList.state.withLock { $0.delay = 0.3; $0.status = status }
+            let abandoned = Task { await model.run(ALSearch(sort: ["TITLE_\(status)"])) }
+            while !model.isLoading { await Task.yield() }
+            #expect(!model.shows(mine))
+            await model.run(mine)
+            await abandoned.value
+            #expect(model.shows(mine))
+        }
+    }
+
     @Test func refreshAlwaysAsks() async throws {
         StubAniList.reset { _ in pageAnswer }
         let catalog = makeCatalog(clock: TestClock())

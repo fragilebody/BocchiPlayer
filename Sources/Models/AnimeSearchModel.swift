@@ -84,8 +84,8 @@ final class AnimeSearchModel: ObservableObject {
     private var page = 1
     private var hasMore = true
     private var current: ALSearch?
-    /// What `results` are of.
-    private var answered: ALSearch?
+    /// What `results` are of, and for which account: they carry its list entries.
+    private var answered: (search: ALSearch, viewer: Int?)?
     /// The end was reached while an answer was still on its way.
     private var wantsMore = false
     private let catalog: AnimeCatalog
@@ -94,15 +94,19 @@ final class AnimeSearchModel: ObservableObject {
         self.catalog = catalog ?? .shared
     }
 
-    /// Whether `results` are what `search` found: a page come back to keeps them, and its place.
-    func shows(_ search: ALSearch) -> Bool { answered == search && error == nil && !results.isEmpty }
+    /// Whether `results` are what `search` finds now: a page come back to keeps them, and its place.
+    /// Not while another is on its way, which would take their place.
+    func shows(_ search: ALSearch) -> Bool {
+        guard let answered, answered.search == search, current == search, error == nil, !results.isEmpty else { return false }
+        return answered.viewer == catalog.viewer?.id && catalog.hasFreshSearch(search)
+    }
 
     func run(_ search: ALSearch) async {
         current = search
         page = 1
         hasMore = true
         error = nil
-        if let kept = catalog.cachedSearch(search, page: 1) { (results, answered) = (kept, search) }
+        if let kept = catalog.cachedSearch(search, page: 1) { (results, answered) = (kept, (search, catalog.viewer?.id)) }
         await load(reset: true)
     }
 
@@ -122,6 +126,7 @@ final class AnimeSearchModel: ObservableObject {
 
     private func load(reset: Bool) async {
         guard let search = current else { return }
+        let viewer = catalog.viewer?.id
         wantsMore = false
         isLoading = true
         defer { isLoading = false }
@@ -129,7 +134,7 @@ final class AnimeSearchModel: ObservableObject {
             let answer = try await catalog.search(search, page: page)
             guard search == current else { return }
             if reset {
-                (results, answered) = (answer.media, search)
+                (results, answered) = (answer.media, (search, viewer))
             } else {
                 let seen = Set(results.map(\.id))
                 results += answer.media.filter { !seen.contains($0.id) }
@@ -139,6 +144,7 @@ final class AnimeSearchModel: ObservableObject {
             if wantsMore, hasMore { await load(reset: false) }
         } catch is CancellationError {
         } catch {
+            guard search == current else { return }
             self.error = error.localizedDescription
         }
     }
