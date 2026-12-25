@@ -39,7 +39,7 @@ struct TouchDayCard<MenuItems: View>: View {
                 Spacer(minLength: 0)
             }
             .multilineTextAlignment(.leading)
-            .opacity(isDimmed ? 0.55 : 1)
+            .opacity(isDimmed ? 0.7 : 1)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -60,6 +60,7 @@ struct TouchDayCards<Item: Identifiable, Card: View>: View {
                 ForEach(items) { card($0) }
             }
         } else {
+            // Not lazy: inside the page's lazy stack its height kept being guessed anew, and scrolling never settled.
             VStack(alignment: .leading, spacing: 16) { ForEach(items) { card($0) } }
         }
     }

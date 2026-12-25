@@ -40,6 +40,11 @@ enum ProbeSwitches {
             Log.pip.notice("Opening picture in picture; possible: \(PIPManager.shared.isPossible)")
             PIPManager.shared.enterPIP()
         }
+        if let speed = environment["BOCCHI_SCROLL_BENCH"].flatMap(Double.init) {
+            // The rows are there by then.
+            try? await Task.sleep(for: .seconds(6))
+            TouchScrollBenchmark.shared.start(speed: speed)
+        }
         if let then = environment["BOCCHI_THEN"] { await playNext(then) }
         if let magnet = environment["BOCCHI_KEEP_MAGNET"] { await keep(magnet) }
         if let seeks = environment["BOCCHI_SEEKS"] { await seek(seeks) }
