@@ -111,7 +111,8 @@
 .bocchi-demo .app {
 	position: relative;
 	overflow: hidden;
-	height: clamp(30rem, calc(100svh - 6rem), 46.25rem);
+	--app-height: clamp(30rem, calc(100svh - 6rem), 46.25rem);
+	height: var(--app-height);
 	border-radius: 16px;
 	background: var(--window);
 	box-shadow:
@@ -888,7 +889,7 @@
 .bocchi-demo .banner {
 	position: relative;
 	overflow: hidden;
-	height: 400px;
+	height: max(400px, calc(var(--app-height) * 0.66));
 	color: #fff;
 }
 
@@ -1042,7 +1043,7 @@
 	position: relative;
 	display: flex;
 	align-items: end;
-	min-height: 459px;
+	min-height: max(380px, calc(var(--app-height) * 0.7));
 	margin-bottom: 30px;
 	padding: 120px 32px 8px calc(var(--left) + 32px);
 }
@@ -1050,7 +1051,7 @@
 .bocchi-demo .backdrop {
 	position: absolute;
 	inset: 0 0 auto;
-	height: 459px;
+	height: max(380px, calc(var(--app-height) * 0.7));
 	/* The last row of pixels is the page's, whatever the zoom. */
 	clip-path: inset(0 0 1px);
 	background: linear-gradient(to bottom left, color-mix(in srgb, var(--tint) 45%, var(--detail)), color-mix(in srgb, var(--tint) 15%, var(--detail)));
