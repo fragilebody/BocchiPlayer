@@ -163,7 +163,14 @@ enum AppLaunch {
                 let others = [-1, 1].map { MediaItem(id: "\(item.id)#\($0)", title: "Episode", kind: .episode) }
                 queue = [others[0], item, others[1]]
             }
-            PlaybackManager.shared.startPlayback(item: item, queue: queue)
+            // `BOCCHI_PLAY_FROM=<seconds>` starts it there.
+            let start = ProcessInfo.processInfo.environment["BOCCHI_PLAY_FROM"].flatMap(Double.init)
+            // `BOCCHI_PLAY_DELAY=<seconds>` waits first, so a recording can begin before the video does.
+            let delay = ProcessInfo.processInfo.environment["BOCCHI_PLAY_DELAY"].flatMap(Double.init) ?? 0
+            Task { [item, queue] in
+                try? await Task.sleep(for: .seconds(delay))
+                PlaybackManager.shared.startPlayback(item: item, queue: queue, startPositionSeconds: start)
+            }
         }
         // `BOCCHI_STOP_AFTER=<seconds>` closes the player then, for measuring what playback leaves behind.
         if let seconds = ProcessInfo.processInfo.environment["BOCCHI_STOP_AFTER"].flatMap(Double.init) {
