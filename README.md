@@ -20,7 +20,7 @@ Website and guides: [bocchiplayer.holo.ovh](https://bocchiplayer.holo.ovh)
   - Full styled ASS/SSA subtitle rendering (`libass`)
 - Real-Time 4K Upscaling on Apple Silicon:
   - ArtCNN (Quality / Fast, with optional Denoise & Sharpen) — closer to the original image.
-  - Tomori — real-time Apple Neural Engine upscaler for sharper, cleaner 1080p→4K playback.
+  - Tomori (Quality / Fast) — real-time Apple Neural Engine upscaler for sharper, cleaner 1080p→4K playback.
 - Seanime Source Extensions: Uses Seanime extensions as sources for anime
   -  Only Anime Torrent and Online Streaming Seanime extensions are supported
 - Shiru Source Extensions: Shiru extensions are also compatible
