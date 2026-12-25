@@ -40,6 +40,8 @@ struct TouchHomeBanner: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $shown)
         .scrollIndicators(.hidden)
+        // The box's shadow reaches past the bottom.
+        .scrollClipDisabled()
         .frame(height: height)
         .background { if media.isEmpty { LinearGradient(colors: [.gray.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom) } }
         .overlay(alignment: .bottom) { PageDots(ids: media.map(\.id), shown: shown ?? media.first?.id) }
@@ -61,16 +63,16 @@ private struct PageDots: View {
     var body: some View {
         HStack(spacing: 7) {
             ForEach(ids, id: \.self) { id in
-                Circle().fill(.primary.opacity(id == shown ? 0.85 : 0.25)).frame(width: 6, height: 6)
+                Capsule().fill(.primary.opacity(id == shown ? 0.85 : 0.25)).frame(width: id == shown ? 20 : 7, height: 7)
             }
         }
+        .animation(.smooth(duration: 0.3), value: shown)
         .accessibilityHidden(true)
     }
 }
 
 private struct BannerPage: View {
     let media: ALMedia
-    @Environment(\.titleLanguage) private var titleLanguage
 
     var body: some View {
         Button { BocchiNavigation.shared.show(media) } label: {
@@ -79,30 +81,142 @@ private struct BannerPage: View {
                 .clipped()
                 // Into the page, whichever colour that has.
                 .overlay {
-                    LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Color(.systemBackground).opacity(0.75), location: 0.75),
-                                           .init(color: Color(.systemBackground), location: 1)],
+                    LinearGradient(stops: [.init(color: .clear, location: 0.6), .init(color: Color(.systemBackground), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                 }
                 .overlay(alignment: .bottom) {
-                    VStack(spacing: 6) {
-                        Text(media.title.display(titleLanguage))
-                            .font(.title.bold())
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
-                        Text([AniListMapper.formatLabel(media.format), media.seasonYear.map(String.init),
-                              media.genres?.prefix(3).joined(separator: ", ")].compactMap { $0 }.joined(separator: "  ·  "))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 520)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 24)
+                    BannerDetails(media: media)
+                        .frame(maxWidth: 560)
+                        .padding(.horizontal, 16)
+                        // The dots' place.
+                        .padding(.bottom, 24)
                 }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What the anime is, on glass over its picture: dark in light mode too, as most logos are white.
+private struct BannerDetails: View {
+    let media: ALMedia
+    @Environment(\.titleLanguage) private var titleLanguage
+    /// From TMDB, which has better ones than AniList; nil until it answered, or when it has none.
+    @State private var logo: ArtworkRequest?
+    @State private var overview: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                AnimeCover(media: media, width: 300)
+                    .frame(width: 82, height: 123)
+                    .clipShape(.rect(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 5) {
+                    BannerTitle(title: media.title.display(titleLanguage), logo: logo)
+                        .frame(height: 46, alignment: .bottomLeading)
+                    Text(subtitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(overview ?? Self.oneParagraph(media.plainDescription) ?? "")
+                        .font(.subheadline)
+                        // Not the secondary style, which is too faint on this glass.
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(2, reservesSpace: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 8) {
+                if let score = media.averageScore {
+                    BannerChip { Image(systemName: "star.fill").imageScale(.small).foregroundStyle(.yellow); Text((Double(score) / 10).formatted(.number.precision(.fractionLength(1)))) }
+                }
+                ForEach(facts, id: \.self) { fact in BannerChip { Text(fact) } }
+            }
+            if let watched { BannerProgress(value: watched) }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(16)
+        .glassEffect(.regular.tint(.black.opacity(0.45)), in: .rect(cornerRadius: 28))
+        .environment(\.colorScheme, .dark)
+        // Larger letters would leave nothing of the picture.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .task(id: media.id) {
+            let details = await TMDBMetadata.details(for: media, mappings: AniZipClient.shared.kept(anilistId: media.id)?.mappings,
+                                                     includesEpisodes: false, waitingAtMost: BocchiConstants.TMDB.wait)
+            guard !Task.isCancelled else { return }
+            overview = Self.oneParagraph(details?.overview)
+            logo = details?.logoToken.flatMap { TMDBImage.url(token: $0, pixelWidth: 500)?.absoluteString }
+                .flatMap { AnimeArtwork.request(id: media.id, kind: "logo", url: $0, width: 800) }
+        }
+    }
+
+    /// How far the user is in one they watch, or its genres.
+    private var subtitle: String {
+        if let entry = watching, let progress = entry.progress {
+            return media.episodes.map { "Episode \(min(progress + 1, $0)) of \($0)" } ?? "Episode \(progress + 1)"
+        }
+        return media.genres?.prefix(3).joined(separator: ", ") ?? ""
+    }
+
+    private var facts: [String] {
+        let episodes = media.isMovie ? media.duration.map { "\($0) min" } : media.episodes.map { "\($0) ep" }
+        return [AniListMapper.formatLabel(media.format), media.seasonYear.map(String.init),
+                AnimePosterCard.airingLabel(media.nextAiringEpisode, now: Date()) ?? episodes].compactMap { $0 }
+    }
+
+    private var watching: ALListEntry? {
+        guard !media.isMovie, let entry = media.mediaListEntry, entry.status == .current || entry.status == .repeating else { return nil }
+        return entry
+    }
+
+    private var watched: Double? {
+        guard let progress = watching?.progress, progress > 0, let episodes = media.episodes, episodes > 0 else { return nil }
+        return min(Double(progress) / Double(episodes), 1)
+    }
+
+    private static func oneParagraph(_ text: String?) -> String? {
+        text?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+private struct BannerTitle: View {
+    let title: String
+    let logo: ArtworkRequest?
+
+    var body: some View {
+        CachedImage(logo) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFit().frame(maxWidth: 200, maxHeight: 46, alignment: .leading).accessibilityLabel(title)
+            } else {
+                Text(title).font(.headline).lineLimit(2).minimumScaleFactor(0.85)
+            }
+        }
+        .id(logo)
+    }
+}
+
+private struct BannerChip<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 4) { content }
+            .font(.footnote.weight(.semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(.white.opacity(0.14), in: .capsule)
+    }
+}
+
+private struct BannerProgress: View {
+    let value: Double
+
+    var body: some View {
+        Capsule().fill(.white.opacity(0.2))
+            .overlay(alignment: .leading) {
+                GeometryReader { bar in Capsule().fill(.white).frame(width: max(4, bar.size.width * value)) }
+            }
+            .frame(height: 4)
+            .accessibilityLabel("\(Int(value * 100)) percent watched")
     }
 }
 

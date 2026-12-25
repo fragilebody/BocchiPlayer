@@ -211,7 +211,7 @@ struct WatchedBar: View {
     }
 }
 
-/// An episode to go on with. A tap plays it; its anime is in the menu.
+/// An episode to go on with. Its play button plays it, the rest of the card opens its anime.
 struct ResumeCard: View {
     let item: MediaItem
     let progress: Double
@@ -220,17 +220,9 @@ struct ResumeCard: View {
     var onRemove: (() -> Void)?
 
     var body: some View {
-        Button { PlaybackManager.shared.startPlayback(item: item) } label: {
+        Button { AppState.shared.showDetail(for: item) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 EpisodePicture(item: item, progress: progress, isPlayed: false)
-                    .overlay {
-                        Image(systemName: "play.fill")
-                            .font(.title3)
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(.black.opacity(0.4), in: .circle)
-                            .accessibilityHidden(true)
-                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.seriesName ?? item.displayTitle).font(.footnote.weight(.medium))
                     Text([item.seriesName == nil ? nil : item.displayTitle, item.timeLeft].compactMap { $0 }.joined(separator: " · "))
@@ -244,12 +236,31 @@ struct ResumeCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Plays the episode")
+        .accessibilityHint("Shows the anime")
+        .overlay(alignment: .top) {
+            // In the middle of the picture, over the card's own button.
+            Button(action: play) {
+                Image(systemName: "play.fill")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(.black.opacity(0.45), in: .circle)
+                    // A near miss is meant for it too.
+                    .padding(10)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play \(item.displayTitle)")
+            .frame(height: width * 9 / 16)
+        }
         .contextMenu {
+            Button("Play", systemImage: "play", action: play)
             Button("Show Anime", systemImage: "info.circle") { AppState.shared.showDetail(for: item) }
             if let onRemove { Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: onRemove) }
         }
     }
+
+    private func play() { PlaybackManager.shared.startPlayback(item: item) }
 }
 
 /// Posters in as many columns as fit.

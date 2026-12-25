@@ -21,7 +21,7 @@ struct TouchHomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                if hasBanner { TouchHomeBanner(media: feed.banner, height: min(max(width * 1.15, 380), 560)) }
+                if hasBanner { TouchHomeBanner(media: feed.banner, height: min(max(width * 1.38, 480), 620)) }
                 ForEach(settings.homeSections) { section in
                     HomeRow(section: section, episodes: episodes(section), media: feed.rows[section] ?? [])
                 }

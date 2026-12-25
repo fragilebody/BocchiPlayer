@@ -31,7 +31,7 @@ struct TouchTabs: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(.never)
         .modifier(CurrentLists())
         .sheet(isPresented: $navigation.isShowingSettings) { AccountSheet() }
         .alert("Remove from List?", item: $navigation.removing) { media in

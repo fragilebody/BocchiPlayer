@@ -333,7 +333,8 @@ private struct TouchHistoryView: View {
                 }
             }
         }
-        .searchable(text: $filter, prompt: "Filter by title")
+        // Always there: one that goes with the scrolling only comes back at the very top.
+        .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter by title")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Clear History…", systemImage: "trash") { isConfirmingClear = true }.disabled(model.rows.isEmpty)

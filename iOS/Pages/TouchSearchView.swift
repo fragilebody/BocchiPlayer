@@ -40,7 +40,8 @@ struct TouchSearchView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
-        .searchable(text: $navigation.searchText, prompt: "Search anime")
+        // Always there: one that goes with the scrolling only comes back at the very top.
+        .searchable(text: $navigation.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search anime")
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inline)
         .toolbar {

@@ -112,7 +112,8 @@ private struct ListPage: View {
                                        description: Text("Anime you set to \(status.label) shows up here."))
             }
         }
-        .searchable(text: $filters.text, prompt: "Filter by title")
+        // Always there: one that goes with the scrolling only comes back at the very top.
+        .searchable(text: $filters.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter by title")
         .refreshable {
             BocchiNavigation.shared.refresh()
             await load()
