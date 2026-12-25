@@ -81,8 +81,12 @@ nonisolated final class TorrentService: @unchecked Sendable {
         set { state.withLock { $0.preparedHash = newValue } }
     }
 
-    /// The torrent last opened to be played, which may still be waiting for its file list.
-    var openedHash: String? { state.withLock { $0.openedHash } }
+    /// The torrent being opened to be played, which may still be waiting for its file list. Nil from when another
+    /// video is chosen until its torrent is.
+    var openedHash: String? {
+        get { state.withLock { $0.openedHash } }
+        set { state.withLock { $0.openedHash = newValue } }
+    }
 
     /// Set while a torrent may only use the network once the user was asked: the iPhone on mobile data.
     var askFirst: Permission? {
@@ -112,8 +116,9 @@ nonisolated final class TorrentService: @unchecked Sendable {
     /// Adds a torrent (or finds the one already added) and waits for its file list.
     func open(_ source: TorrentSource) async throws -> TorrentHandle {
         try await askFirst?()
+        try Task.checkCancellation()
         let handle = try add(source)
-        state.withLock { $0.openedHash = handle.infoHash }
+        openedHash = handle.infoHash
         try await handle.waitForMetadata(timeout: BocchiConstants.Torrent.metadataTimeout)
         return handle
     }
@@ -147,7 +152,8 @@ nonisolated final class TorrentService: @unchecked Sendable {
             return PlaybackSource(url: url, method: .directPlay, sourceId: sourceId)
         }
         try await askFirst?()
-        state.withLock { $0.openedHash = handle.infoHash }
+        try Task.checkCancellation()
+        openedHash = handle.infoHash
         if downloadOthers, handle.selectsNothing {
             // Prepared before it was chosen, when none of its files were wanted.
             let count = (handle.files.map(\.index).max() ?? file.index) + 1

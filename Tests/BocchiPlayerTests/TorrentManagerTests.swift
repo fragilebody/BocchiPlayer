@@ -200,6 +200,141 @@ import KitaCore
         session.service.engine.shutdown()
     }
 
+    /// A batch of which nothing is there yet.
+    private func addEmpty(_ name: String, to session: Session, keep: Bool = true) throws -> TorrentHandle {
+        let folder = session.root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for number in 1...3 { try Data(repeating: UInt8(number), count: 100_000).write(to: folder.appendingPathComponent("\(name) - 0\(number).mkv")) }
+        let handle = try session.service.engine.add(.torrentFile(TorrentEngine.makeTorrent(for: folder, pieceSize: 16_384)), savePath: session.downloads)
+        session.library.note(handle: handle, mediaId: 1, title: name, keep: keep)
+        return handle
+    }
+
+    private func stream(_ handle: TorrentHandle, _ index: Int) -> TorrentManager.Stream {
+        TorrentManager.Stream(sourceId: "\(handle.infoHash):\(index)", hash: handle.infoHash, index: index)
+    }
+
+    /// On mobile data only the episode playing is downloaded, and the batch it is from doesn't pass for finished with it.
+    @Test func mobileDataIsForTheEpisodePlaying() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let manager = session.manager, batch = try addEmpty("Batch", to: session), other = try addEmpty("Other", to: session)
+        try await session.wait { batch.status.state == .downloading && other.status.state == .downloading }
+        var watching = TorrentManager.Watching(stream: stream(batch, 0), isPlaying: true)
+        manager.watching = { watching }
+        manager.rule = TorrentRule(network: .mobile, allowsMobileData: true)
+        try await session.wait { batch.status.totalWanted < 200_000 && other.status.isPaused }
+        #expect(!batch.status.isPaused && manager.isNeededNow && session.library.entries[batch.infoHash]?.isNarrowed == true)
+        #expect(manager.rows.first { $0.hash == batch.infoHash }?.isNarrowed == true)
+
+        // Kept once more, it isn't all downloaded over mobile data.
+        manager.setKeep(true, batch.infoHash)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(batch.status.totalWanted < 200_000)
+
+        // Another is chosen: the one opened before has to wait, as it is.
+        session.service.openedHash = batch.infoHash
+        watching = TorrentManager.Watching(isOpening: true)
+        session.service.openedHash = nil
+        manager.follow()
+        try await session.wait { batch.status.isPaused }
+        #expect(batch.status.totalWanted < 200_000 && !manager.isNeededNow)
+        session.service.openedHash = other.infoHash
+        manager.follow()
+        try await session.wait { !other.status.isPaused }
+        #expect(manager.isNeededNow)
+
+        // Back on Wi-Fi all of it is wanted.
+        watching = TorrentManager.Watching()
+        manager.rule = TorrentRule()
+        try await session.wait { batch.status.totalWanted >= 300_000 && !batch.status.isPaused }
+        #expect(session.library.entries[batch.infoHash]?.isNarrowed == nil)
+        session.service.engine.shutdown()
+    }
+
+    /// Once the episode is all there, it would only be uploaded.
+    @Test func aFinishedEpisodeIsntSharedOverMobileData() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let handle = try await session.addFinished("Show - 01.mkv"), stream = stream(handle, 0)
+        session.manager.watching = { .init(stream: stream, isPlaying: true) }
+        session.manager.rule = TorrentRule(network: .mobile, allowsMobileData: true)
+        try await session.wait { handle.status.isPaused }
+        #expect(!session.manager.isNeededNow)
+        session.service.engine.shutdown()
+    }
+
+    /// iOS suspends the app when it is left before the video plays, so the session stops first, and goes on with new sockets.
+    @Test func openingAVideoStopsWithTheAppLeft() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let handle = try addEmpty("Batch", to: session, keep: false)
+        session.service.openedHash = handle.infoHash
+        session.manager.watching = { .init(isOpening: true) }
+        session.manager.rule = TorrentRule()
+        #expect(session.manager.isNeededNow && !session.manager.isSuspended)
+        session.manager.rule = TorrentRule(isAppOpen: false)
+        #expect(session.manager.isSuspended)
+        session.manager.rule = TorrentRule()
+        try await session.wait { !handle.status.isPaused }
+        #expect(!session.manager.isSuspended)
+        session.service.engine.shutdown()
+    }
+
+    /// The app ended while only one episode was wanted: at the next launch all are again.
+    @Test func whatWaitedForWiFiIsWantedAfterARelaunch() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let batch = try addEmpty("Batch", to: session, keep: false)
+        try await session.wait { batch.status.state == .downloading }
+        batch.selectOnly(fileIndex: 0)
+        session.library.setNarrowed(true, batch.infoHash)
+        try await session.wait { batch.status.totalWanted < 200_000 }
+        try await session.saveResumeData()
+        session.service.engine.shutdown()
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: true)
+        let restored = try #require(next.service.engine.torrent(infoHash: batch.infoHash))
+        try await next.wait { restored.status.totalWanted >= 300_000 }
+        #expect(next.library.entries[batch.infoHash]?.isNarrowed == nil)
+        next.service.engine.shutdown()
+    }
+
+    /// A magnet link's torrent isn't noted when it is played. Kept, it has to be there at the next launch.
+    @Test func aTorrentFromAMagnetLinkCanBeKept() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let handle = try await session.addFinished("Film.mkv")
+        session.library.forget(handle.infoHash)
+        session.manager.setKeep(true, handle.infoHash)
+        #expect(session.library.isKept(handle.infoHash) && session.library.entries[handle.infoHash]?.title == "Film.mkv")
+        try await session.saveResumeData()
+        session.service.engine.shutdown()
+
+        let next = try Session(root: session.home)
+        next.manager.restore(keepFiles: false)
+        #expect(next.exists("Film.mkv") && next.service.engine.torrent(infoHash: handle.infoHash) != nil)
+        next.service.engine.shutdown()
+    }
+
+    /// Paused before its files were looked through, a torrent doesn't pass for one that has nothing.
+    @Test func aPausedTorrentStillHasToCheckItsFiles() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let file = session.downloads.appendingPathComponent("Show - 01.mkv")
+        try Data(repeating: 7, count: 40_000).write(to: file)
+        session.service.engine.suspend()
+        let handle = try session.service.engine.add(.torrentFile(TorrentEngine.makeTorrent(for: file, pieceSize: 16_384)), savePath: session.downloads)
+        handle.pause()
+        try await session.wait { handle.status.isPaused && handle.status.isUnchecked }
+        #expect(session.manager.videos.map(\.isChecking) == [true])
+        session.service.engine.resume()
+        handle.resume()
+        try await session.wait { handle.status.progress >= 1 && !handle.status.isUnchecked }
+        session.service.engine.shutdown()
+    }
+
     /// Nothing is added, and no other joined, for a user who doesn't want to use mobile data.
     @Test func noTorrentGoesBeforeTheUserAgreed() async throws {
         let session = try Session()

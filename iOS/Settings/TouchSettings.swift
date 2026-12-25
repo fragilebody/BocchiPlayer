@@ -37,6 +37,7 @@ struct AccountSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .close) { dismiss() } } }
         }
         .modifier(ErrorAlert())
+        .modifier(ClosesForPlayer())
     }
 }
 

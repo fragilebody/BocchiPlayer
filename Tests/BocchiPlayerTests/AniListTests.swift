@@ -80,6 +80,7 @@ private func entry(_ status: ALListStatus?, progress: Int, repeatCount: Int = 0,
         #expect(AnimeID("bt|0|magnet:?xt") == nil)
         #expect(AnimeID.episode(5, 3).string == "al:5:3")
         #expect(DirectTorrentID(DirectTorrentID(magnet: "magnet:?xt=urn:btih:ab|c", fileIndex: 2).id)?.fileIndex == 2)
+        #expect(DirectTorrentID(magnet: "magnet:?xt=urn:btih:ab&dn=Big+Buck%20Bunny%2B").title == "Big Buck Bunny+")
     }
 
     @Test func aSeriesBecomesAnItem() {

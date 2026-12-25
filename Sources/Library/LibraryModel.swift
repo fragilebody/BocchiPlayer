@@ -157,6 +157,7 @@ final class LibraryModel {
         guard !isStarted else { return }
         isStarted = true
         DownloadManager.shared.otherFiles = localFiles
+        store.onLateAnswer = { [weak self] in self?.scanSoon() }
         noteTorrents(around.torrents())
         // What was there last time, until the folders were read.
         for (path, record) in store.records { names[path] = LibraryScanner.name(path: path, root: record.root) }
@@ -217,7 +218,7 @@ final class LibraryModel {
     }
 
     func scan() async {
-        await store.reopen()
+        await store.reopen(waitingAtMost: .seconds(1))
         let videos = around.torrents()
         let left = around.leftFiles()
         let downloads = around.downloadFolder().path

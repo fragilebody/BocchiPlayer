@@ -57,6 +57,7 @@ struct TouchChooseAnime: View {
                 if file.mediaId != nil { ToolbarItem(placement: .primaryAction) { Button("Not an Anime") { choose(nil) } } }
             }
         }
+        .modifier(ClosesForPlayer())
     }
 
     private func choose(_ id: Int?) {

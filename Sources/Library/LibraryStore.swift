@@ -68,8 +68,17 @@ final class LibraryStore {
     let needsBookmarks: Bool
     /// The files and folders opened with one, until the app ends.
     private var opened: [String: URL] = [:]
-    /// Those that couldn't be: their drive or server isn't there. What they hold isn't gone.
-    private(set) var closed: Set<String> = []
+    /// Those that were deleted.
+    private var gone: Set<String> = []
+    /// Those being opened, and how many wait for that (`reopen`).
+    private var resolving: Set<String> = [], waiters = 0
+    /// Called when one was opened, or found to be deleted, after `reopen` had stopped waiting for it.
+    var onLateAnswer: (() -> Void)?
+    /// Tests have slow servers.
+    var resolve: @Sendable (Data) -> Resolved = { LibraryStore.resolve($0) }
+
+    /// Those that aren't open: their drive or server isn't there, or hasn't answered yet. What they hold isn't gone.
+    var closed: Set<String> { Set((state.bookmarks ?? [:]).keys).subtracting(opened.keys).subtracting(gone) }
 
     /// - Parameter file: nil keeps it in memory only (tests).
     init(file: URL? = LibraryStore.defaultFile, paths: StoredPaths = .app, needsBookmarks: Bool? = nil) {
@@ -177,67 +186,93 @@ final class LibraryStore {
         }
         state.bookmarks = (state.bookmarks ?? [:]).merging([path: bookmark]) { _, new in new }
         opened[path] = url
-        closed.remove(path)
+        gone.remove(path)
         return path
     }
 
-    /// Opens what was picked at earlier launches. A folder that was moved or renamed since is followed there.
-    func reopen() async {
-        let waiting = (state.bookmarks ?? [:]).filter { opened[$0.key] == nil }
+    /// Opens what was picked at earlier launches, each by itself: a server that isn't there takes long to say so.
+    /// A folder that was moved or renamed since is followed there.
+    /// - Parameter limit: What hasn't answered by then goes on, and `onLateAnswer` tells.
+    func reopen(waitingAtMost limit: Duration = .seconds(60)) async {
+        let waiting = (state.bookmarks ?? [:]).filter { opened[$0.key] == nil && !resolving.contains($0.key) }
         guard !waiting.isEmpty else { return }
-        // A server that doesn't answer takes long.
-        let found = await Self.resolve(waiting)
-        var hasChanged = false
-        for path in waiting.keys {
-            // Taken off the list, or picked again, while it was looked for.
-            guard state.bookmarks?[path] != nil, opened[path] == nil else {
-                found.opened[path]?.url.stopAccessingSecurityScopedResource()
-                continue
+        waiters += 1
+        defer { waiters -= 1 }
+        let resolve = resolve
+        for (path, bookmark) in waiting {
+            resolving.insert(path)
+            Task {
+                // It blocks its thread meanwhile, and Swift's own are few.
+                let found = await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: resolve(bookmark)) }
+                }
+                resolving.remove(path)
+                if take(found, for: path), waiters == 0 { onLateAnswer?() }
             }
-            guard let (url, bookmark) = found.opened[path] else {
-                if found.gone.contains(path) { closed.remove(path) } else { closed.insert(path) }
-                continue
-            }
-            closed.remove(path)
+        }
+        let end = ContinuousClock.now + limit
+        while !resolving.isDisjoint(with: waiting.keys), ContinuousClock.now < end {
+            guard (try? await Task.sleep(for: .milliseconds(10))) != nil else { return }
+        }
+    }
+
+    /// - Returns: Whether it changes what there is to look through.
+    private func take(_ found: Resolved, for path: String) -> Bool {
+        let wasGone = gone.remove(path) != nil
+        // Taken off the list, or picked again, while it was looked for.
+        guard state.bookmarks?[path] != nil, opened[path] == nil else {
+            if case .opened(let url, _) = found { url.stopAccessingSecurityScopedResource() }
+            return false
+        }
+        switch found {
+        case .closed:
+            return wasGone
+        case .gone:
+            gone.insert(path)
+            return !wasGone
+        case .opened(let url, let bookmark):
             let now = paths.current(url.path)
             opened[now] = url
             if let bookmark { state.bookmarks?[path] = bookmark }
             if now != path {
                 state = state.mapped { $0 == path ? now : Self.isInside($0, path) ? now + $0.dropFirst(path.count) : $0 }
             }
-            hasChanged = hasChanged || bookmark != nil || now != path
+            if bookmark != nil || now != path { save() }
+            return true
         }
-        if hasChanged { save() }
     }
 
-    /// - Returns: Those that could be opened, with a new bookmark where the old one is out of date, and those
-    ///   that were deleted.
-    @concurrent private nonisolated static func resolve(_ bookmarks: [String: Data]) async
-        -> (opened: [String: (url: URL, bookmark: Data?)], gone: Set<String>) {
-        var opened: [String: (url: URL, bookmark: Data?)] = [:], gone: Set<String> = []
-        for (path, bookmark) in bookmarks {
-            var isStale = false
-            do {
-                let url = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &isStale)
-                // Deleted in Files, it is in a Trash first, and the bookmark follows it there.
-                if url.pathComponents.contains(".Trash") { gone.insert(path); continue }
-                let isScoped = url.startAccessingSecurityScopedResource()
-                guard FileManager.default.isReadableFile(atPath: url.path) else {
-                    if isScoped { url.stopAccessingSecurityScopedResource() }
-                    continue
-                }
-                opened[path] = (url, isStale ? try? url.bookmarkData() : nil)
-            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
-                gone.insert(path)
-            } catch {}
+    enum Resolved: Sendable {
+        /// With a new bookmark where the old one is out of date.
+        case opened(URL, bookmark: Data?)
+        /// It was deleted.
+        case gone
+        case closed
+    }
+
+    nonisolated static func resolve(_ bookmark: Data) -> Resolved {
+        var isStale = false
+        do {
+            let url = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &isStale)
+            // Deleted in Files, it is in a Trash first, and the bookmark follows it there.
+            if url.pathComponents.contains(".Trash") { return .gone }
+            let isScoped = url.startAccessingSecurityScopedResource()
+            guard FileManager.default.isReadableFile(atPath: url.path) else {
+                if isScoped { url.stopAccessingSecurityScopedResource() }
+                return .closed
+            }
+            return .opened(url, bookmark: isStale ? try? url.bookmarkData() : nil)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return .gone
+        } catch {
+            return .closed
         }
-        return (opened, gone)
     }
 
     func close(_ paths: some Sequence<String>) {
         for path in paths {
             opened.removeValue(forKey: path)?.stopAccessingSecurityScopedResource()
-            closed.remove(path)
+            gone.remove(path)
             state.bookmarks?[path] = nil
         }
         if state.bookmarks?.isEmpty == true { state.bookmarks = nil }

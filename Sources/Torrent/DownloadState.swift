@@ -23,7 +23,7 @@ nonisolated struct DownloadState: Equatable, Sendable {
 
     init(_ rows: [TorrentManager.Row], following: Set<String> = []) {
         for row in rows where row.keep {
-            let isFinished = TorrentManager.isDone(row.status) || row.status.progress >= 1
+            let isFinished = !row.isNarrowed && (TorrentManager.isDone(row.status) || row.status.progress >= 1)
             let isGoing = !isFinished && (!row.status.isPaused || row.isWaiting)
             guard isGoing || isFinished && following.contains(row.hash) else { continue }
             hashes.insert(row.hash)

@@ -25,6 +25,8 @@ final class TorrentLibrary: ObservableObject {
         var keep: Bool
         /// Paused by the user, so it stays paused after a relaunch. (Not set for one paused by a sharing limit.)
         var isPaused: Bool?
+        /// Only the episode played on mobile data is selected. The others are again once there is Wi-Fi.
+        var isNarrowed: Bool?
         var id: String { hash }
     }
 
@@ -106,6 +108,12 @@ final class TorrentLibrary: ObservableObject {
     func setPaused(_ paused: Bool, _ hash: String) {
         guard let entry = entries[hash], (entry.isPaused ?? false) != paused else { return }
         entries[hash]?.isPaused = paused ? true : nil
+        save()
+    }
+
+    func setNarrowed(_ narrowed: Bool, _ hash: String) {
+        guard let entry = entries[hash], (entry.isNarrowed ?? false) != narrowed else { return }
+        entries[hash]?.isNarrowed = narrowed ? true : nil
         save()
     }
 

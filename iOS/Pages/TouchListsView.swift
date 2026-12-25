@@ -167,5 +167,6 @@ struct FilterSheet<Form: View>: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .close) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        .modifier(ClosesForPlayer())
     }
 }

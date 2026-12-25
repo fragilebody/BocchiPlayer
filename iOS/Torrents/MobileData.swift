@@ -15,8 +15,10 @@ final class MobileData {
     static let shared = MobileData()
     static let alwaysKey = "TorrentsUseMobileData"
 
-    /// The question is on screen.
-    private(set) var isAsking = false
+    /// The question the user is asked, each with a number of its own.
+    private(set) var question: Int?
+    @ObservationIgnored private var asked = 0
+    var isAsking: Bool { question != nil }
     /// Yes, until there is Wi-Fi again.
     private(set) var isAllowedForNow = false
     @ObservationIgnored private var waiting: [CheckedContinuation<Bool, Never>] = []
@@ -28,13 +30,20 @@ final class MobileData {
     /// - Returns: Whether the user agreed.
     func ask() async -> Bool {
         if isAllowed { return true }
-        isAsking = true
+        if question == nil {
+            asked += 1
+            question = asked
+        }
         return await withCheckedContinuation { waiting.append($0) }
     }
 
     func answer(_ answer: Answer) {
-        if answer == .always { UserDefaults.standard.set(true, forKey: Self.alwaysKey) }
-        if answer != .no { isAllowedForNow = true }
+        switch answer {
+        case .once: isAllowedForNow = true
+        // Only the setting, so that turning it off counts at once.
+        case .always: UserDefaults.standard.set(true, forKey: Self.alwaysKey)
+        case .no: break
+        }
         finish()
     }
 
@@ -45,7 +54,7 @@ final class MobileData {
     }
 
     private func finish(_ isAllowed: Bool? = nil) {
-        isAsking = false
+        question = nil
         let answers = waiting
         waiting = []
         for continuation in answers { continuation.resume(returning: isAllowed ?? self.isAllowed) }

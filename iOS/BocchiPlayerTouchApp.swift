@@ -108,18 +108,41 @@ struct RootView: View {
     }
 }
 
+/// Closes a sheet once something plays, such as a magnet link from Safari: the player is below it.
+struct ClosesForPlayer: ViewModifier {
+    @ObservedObject private var appState = AppState.shared
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content.onChange(of: appState.isPresentingPlayer) { if appState.isPresentingPlayer { dismiss() } }
+    }
+}
+
 private struct MobileDataQuestion: ViewModifier {
     private let mobileData = MobileData.shared
+    @State private var isShown = false
 
     func body(content: Content) -> some View {
         // Closing it is an answer too, which the buttons give.
-        content.alert("Use mobile data?", isPresented: Binding(get: { mobileData.isAsking }, set: { _ in })) {
+        content.alert("Use mobile data?", isPresented: $isShown) {
             Button("Use Mobile Data") { mobileData.answer(.once) }
             Button("Always Use It") { mobileData.answer(.always) }
             Button("Cancel", role: .cancel) { mobileData.answer(.no) }
         } message: {
             Text("You're not on Wi-Fi. An episode from a torrent is often more than 1 GB. What you keep on disk waits for Wi-Fi.")
         }
+        .task(id: mobileData.question) {
+            // One asked for while a sheet is open, or still closing, would never appear.
+            while mobileData.question != nil, Self.isCovered {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            }
+            isShown = mobileData.question != nil
+        }
+    }
+
+    private static var isCovered: Bool {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return window?.rootViewController?.presentedViewController != nil
     }
 }
 

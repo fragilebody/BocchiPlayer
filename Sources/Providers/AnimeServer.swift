@@ -406,6 +406,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
     // MARK: - Playback
 
     func playbackSource(for item: MediaItem, request: PlaybackRequest) async throws -> PlaybackSource {
+        torrents.openedHash = nil
         if let file = LocalFileID(item.id) { return file.source }
         if let direct = DirectTorrentID(item.id) {
             let handle = try await torrents.open(direct.source)
@@ -521,7 +522,8 @@ nonisolated struct DirectTorrentID: Equatable {
 
     /// The magnet's `dn` (display name).
     static func displayName(ofMagnet magnet: String) -> String? {
-        URLComponents(string: magnet)?.queryItems?.first { $0.name == "dn" }?.value
+        // A space may be written as a plus sign.
+        URLComponents(string: magnet.replacingOccurrences(of: "+", with: "%20"))?.queryItems?.first { $0.name == "dn" }?.value
     }
 }
 

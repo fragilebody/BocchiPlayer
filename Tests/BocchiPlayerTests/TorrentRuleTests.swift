@@ -100,6 +100,22 @@ import TorrentKit
         #expect((now as NSString).lastPathComponent == "Anime" && after.closed.isEmpty)
         #expect(after.records[now + "/a.mkv"]?.root == now)
 
+        // A server that doesn't answer holds up nothing, and is looked through once it does.
+        let slow = LibraryStore(file: file, paths: paths, needsBookmarks: true)
+        let answers = DispatchSemaphore(value: 0)
+        slow.resolve = { bookmark in
+            answers.wait()
+            return LibraryStore.resolve(bookmark)
+        }
+        var isTold = false
+        slow.onLateAnswer = { isTold = true }
+        #expect(slow.closed == [now])
+        await slow.reopen(waitingAtMost: .milliseconds(50))
+        #expect(slow.closed == [now] && !isTold)
+        answers.signal()
+        for _ in 0..<200 where !isTold { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(isTold && slow.closed.isEmpty)
+
         // Deleted for good, it isn't one that will be back.
         try FileManager.default.removeItem(at: renamed)
         let last = LibraryStore(file: file, paths: paths, needsBookmarks: true)
@@ -111,10 +127,11 @@ import TorrentKit
 }
 
 @Suite struct DownloadStateTests {
-    private func row(_ hash: String, _ done: Int64, of total: Int64, keep: Bool = true, isPaused: Bool = false, isWaiting: Bool = false) -> TorrentManager.Row {
+    private func row(_ hash: String, _ done: Int64, of total: Int64, keep: Bool = true, isPaused: Bool = false, isWaiting: Bool = false,
+                     isNarrowed: Bool = false) -> TorrentManager.Row {
         let status = TorrentStatus(name: hash, state: done == total && total > 0 ? .seeding : .downloading, isPaused: isPaused,
                                    progress: total > 0 ? Double(done) / Double(total) : 0, totalWanted: total)
-        return TorrentManager.Row(hash: hash, name: hash, status: status, keep: keep, savePath: URL(fileURLWithPath: "/"), isWaiting: isWaiting)
+        return TorrentManager.Row(hash: hash, name: hash, status: status, keep: keep, savePath: URL(fileURLWithPath: "/"), isWaiting: isWaiting, isNarrowed: isNarrowed)
     }
 
     @Test func itIsAboutWhatIsKeptAndUnfinished() {
@@ -136,5 +153,7 @@ import TorrentKit
     @Test func itSaysWhatItWaitsFor() {
         #expect(DownloadState([row("a", 0, of: 0)]).subtitle == "Getting the file list")
         #expect(DownloadState([row("a", 50, of: 100, isPaused: true, isWaiting: true)]).subtitle == "50% · Waiting for Wi-Fi")
+        // One episode was streamed on mobile data; the rest of the batch waits.
+        #expect(!DownloadState([row("a", 100, of: 100, isPaused: true, isWaiting: true, isNarrowed: true)]).isDone)
     }
 }

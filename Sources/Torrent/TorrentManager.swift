@@ -27,6 +27,8 @@ final class TorrentManager: ObservableObject {
         var savePath: URL
         /// Held back until there is Wi-Fi.
         var isWaiting = false
+        /// Only the episode played on mobile data is selected, so being finished says nothing about the rest.
+        var isNarrowed = false
         var id: String { hash }
     }
 
@@ -94,12 +96,15 @@ final class TorrentManager: ObservableObject {
                     // Streamed last time and not to be kept: its files go now.
                     removeStreamed(handle)
                     library.forget(entry.hash)
-                } else if entry.isPaused == true {
-                    // Adding a torrent starts it.
-                    handle.pause()
+                    continue
                 }
-                // Quit on mobile data, when only the episode playing was wanted of it (`follow`).
-                if movesWithApp, entry.keep { Self.wantAll(of: handle) }
+                // Adding a torrent starts it.
+                if entry.isPaused == true { handle.pause() }
+                // Quit on mobile data (`narrow`).
+                if entry.isNarrowed == true {
+                    Self.wantAll(of: handle)
+                    library.setNarrowed(false, entry.hash)
+                }
             } catch {
                 Log.playback.error("Could not restore torrent \(entry.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 library.forget(entry.hash)
@@ -216,7 +221,7 @@ final class TorrentManager: ObservableObject {
             Log.playback.notice("Torrent \(hash, privacy: .public) finished: \(self.displayName(hash), privacy: .public)")
             service.engine.torrent(infoHash: hash)?.requestResumeData()
             enforceSeedingLimit()
-            if library.entries[hash]?.keep == true, let title = library.entries[hash]?.title {
+            if library.entries[hash]?.keep == true, hash != narrowedHash, let title = library.entries[hash]?.title {
                 AppNotifications.shared.downloadFinished(title)
             }
         case .error(let hash, let message):
@@ -229,13 +234,18 @@ final class TorrentManager: ObservableObject {
     }
 
     private func tick() {
+        let now = ContinuousClock.now, wasAsleep = now - lastTick > .seconds(5), wasSuspended = isSuspended
+        lastTick = now
         follow()
+        // iOS suspended the app with the session running, and closed its sockets.
+        if rule != nil, wasAsleep, !wasSuspended, !isSuspended { service.engine.resume() }
         let fresh = service.torrents.map { handle in
-            let entry = library.entries[handle.infoHash]
+            let entry = library.entries[handle.infoHash], isNarrowed = handle.infoHash == narrowedHash
             let status = handle.status
             return Row(hash: handle.infoHash, name: status.name.isEmpty ? entry?.title ?? handle.infoHash : status.name,
                        status: status, mediaId: entry?.mediaId, keep: entry?.keep ?? false, savePath: handle.savePath,
-                       isWaiting: rule?.network == .mobile && status.progress < 1 && waiting.contains(handle.infoHash))
+                       isWaiting: rule?.network == .mobile && (status.progress < 1 || isNarrowed) && waiting.contains(handle.infoHash),
+                       isNarrowed: isNarrowed)
         }.sorted { ($0.status.state == .seeding ? 1 : 0, $0.name) < ($1.status.state == .seeding ? 1 : 0, $1.name) }
         if fresh != rows { rows = fresh }
         enforceSeedingLimit()
@@ -267,13 +277,22 @@ final class TorrentManager: ObservableObject {
         return hash
     }
 
-    /// The torrent and file index playing as a stream now (`sourceId` is "<hash>:<index>").
-    private var playingStream: (sourceId: String, hash: String, index: Int)? {
+    struct Stream: Equatable {
+        /// "<hash>:<index>"
+        var sourceId: String
+        var hash: String
+        var index: Int
+    }
+
+    /// The torrent and file index playing as a stream now.
+    private var playingStream: Stream? { Self.playingStream }
+
+    private static var playingStream: Stream? {
         guard let source = PlaybackManager.shared.currentSource, source.input != nil,
               let sourceId = source.sourceId else { return nil }
         let parts = sourceId.split(separator: ":")
         guard parts.count == 2, let index = Int(parts[1]) else { return nil }
-        return (sourceId, String(parts[0]), index)
+        return Stream(sourceId: sourceId, hash: String(parts[0]), index: index)
     }
 
     private func displayName(_ hash: String) -> String {
@@ -364,7 +383,25 @@ final class TorrentManager: ObservableObject {
     private(set) var waiting: Set<String> = []
     private(set) var isSuspended = false
     /// The stream whose torrent's other files wait for Wi-Fi.
-    private var narrowed: String?
+    private var narrowed: Stream?
+    private var narrowedHash: String? { narrowed?.hash }
+    private var lastTick = ContinuousClock.now
+
+    /// What the user watches, for `follow`.
+    struct Watching {
+        var stream: Stream?
+        /// A video was chosen, and what it plays from isn't there yet.
+        var isOpening = false
+        var isPlaying = false
+
+        static func now() -> Watching {
+            let playback = PlaybackManager.shared
+            return Watching(stream: playingStream, isOpening: playback.currentItem != nil && playback.currentSource == nil,
+                            isPlaying: [.playing, .loading].contains(AetherPlayer.shared.playbackState))
+        }
+    }
+    /// Tests watch without a player.
+    var watching: () -> Watching = Watching.now
 
     /// The torrent the user waits for: the episode playing isn't all there, or its file list is on the way.
     private(set) var isNeededNow = false
@@ -372,20 +409,21 @@ final class TorrentManager: ObservableObject {
     /// Pauses and resumes the torrents, and the whole session, as `rule` says.
     func follow() {
         guard let rule else { return }
-        let playback = PlaybackManager.shared, stream = playingStream
-        let isOpening = playback.currentItem != nil && playback.currentSource == nil
-        let wanted = stream?.hash ?? (isOpening ? service.openedHash : nil)
-        // With the app left, a paused video is no reason to go on.
-        let isPlaying = rule.isAppOpen || isOpening || [.playing, .loading].contains(AetherPlayer.shared.playbackState)
+        let watching = watching(), stream = watching.stream
+        let wanted = stream?.hash ?? (watching.isOpening ? service.openedHash : nil)
+        // With the app left, only a video that plays keeps iOS from suspending it: not one paused or being opened.
+        let isWatched = rule.isAppOpen || watching.isPlaying
         var uses: [TorrentRule.Use] = [], still: Set<String> = []
         isNeededNow = false
         for handle in service.torrents {
             let hash = handle.infoHash, status = handle.status, entry = library.entries[hash]
-            let use: TorrentRule.Use = if hash == wanted, isPlaying { .streaming }
+            // Once the episode is all there, its torrent is like any other: it can be read while paused.
+            let needsMore = hash == wanted && !(hash == stream?.hash && handle.files.contains { $0.index == stream?.index && $0.progress >= 1 })
+            let use: TorrentRule.Use = if needsMore, isWatched { .streaming }
                 else if !handle.hasMetadata { .fileList }
                 else if Self.isDone(status) || status.progress >= 1 { .sharing }
                 else { entry?.keep == true ? .keeping : .rest }
-            if use == .streaming { isNeededNow = !handle.files.contains { $0.index == stream?.index && $0.progress >= 1 } }
+            if use == .streaming { isNeededNow = true }
             if !status.isPaused || waiting.contains(hash) { uses.append(use) }
             if rule.allows(use) {
                 if waiting.contains(hash), entry?.isPaused != true { handle.resume() }
@@ -397,7 +435,12 @@ final class TorrentManager: ObservableObject {
             }
         }
         waiting = still
-        narrow(to: rule.network == .unlimited ? nil : stream)
+        if rule.network == .unlimited {
+            narrow(to: nil)
+        } else if stream != nil || !watching.isOpening {
+            // While another video is being opened, it stays as it is.
+            narrow(to: stream)
+        }
 
         guard isSuspended == rule.runs(for: uses) else { return }
         isSuspended.toggle()
@@ -406,14 +449,17 @@ final class TorrentManager: ObservableObject {
     }
 
     /// On mobile data only the episode is downloaded, not the rest of its torrent.
-    private func narrow(to stream: (sourceId: String, hash: String, index: Int)?) {
-        guard narrowed != stream?.sourceId else { return }
-        if let old = narrowed?.split(separator: ":").first.map(String.init), old != stream?.hash, wantsAll(old),
-           let handle = service.engine.torrent(infoHash: old) { Self.wantAll(of: handle) }
+    private func narrow(to stream: Stream?) {
+        guard narrowed != stream else { return }
+        if let old = narrowedHash, old != stream?.hash {
+            if wantsAll(old), let handle = service.engine.torrent(infoHash: old) { Self.wantAll(of: handle) }
+            library.setNarrowed(false, old)
+        }
         narrowed = nil
         guard let stream, wantsAll(stream.hash), let handle = service.engine.torrent(infoHash: stream.hash) else { return }
         handle.selectOnly(fileIndex: stream.index)
-        narrowed = stream.sourceId
+        narrowed = stream
+        library.setNarrowed(true, stream.hash)
     }
 
     private func wantsAll(_ hash: String) -> Bool { library.isKept(hash) || BocchiSettings.streamedDownload }
@@ -495,7 +541,7 @@ final class TorrentManager: ObservableObject {
     }
 
     nonisolated static func isChecking(_ status: TorrentStatus) -> Bool {
-        status.state == .checkingFiles || status.state == .checkingResumeData
+        status.isUnchecked
     }
 
     /// What a file takes on disk: a download not finished is as long as the whole, with holes. Nil without the file.
@@ -507,10 +553,18 @@ final class TorrentManager: ObservableObject {
 
     /// Keep on disk: download every file and keep it after quitting.
     func setKeep(_ keep: Bool, _ hash: String) {
+        let handle = service.engine.torrent(infoHash: hash)
+        if keep, let handle, library.entries[hash] == nil {
+            // From a magnet link. Without this the next launch would take its files for leftovers.
+            library.note(handle: handle, mediaId: nil, title: displayName(hash), keep: true)
+        }
         library.setKeep(keep, hash)
-        if keep, let handle = service.engine.torrent(infoHash: hash) {
+        if keep, let handle {
             let files = handle.files
+            if !files.isEmpty { handle.requestResumeData() }
             Self.wantAll(of: handle)
+            // On mobile data `follow` narrows it again.
+            if narrowedHash == hash { narrowed = nil }
             // One that has everything stays paused if it was: it would only start sharing.
             if files.isEmpty || files.contains(where: { $0.progress < 1 }) {
                 library.setPaused(false, hash)
