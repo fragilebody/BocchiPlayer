@@ -6,16 +6,16 @@
 //  for skip segments (Fribb/anime-lists: series, season and episode offset, or the film), so a
 //  second cour TMDB keeps in season 1 gets episodes 13 onwards.
 //
-//  TMDB's backdrops are of the whole show. An entry that shares its show with other seasons takes
-//  Kitsu's banner instead, which is its own, where there is one.
+//  Its backdrop comes from elsewhere first (`BackdropClient`): Crunchyroll's or Netflix's picture of the show, or
+//  the season's own at Kitsu for one season of several.
 //
 
 import Foundation
 import os
 import KitaCore
 
-/// What TMDB has for one AniList entry: its series and season, or its film. With Kitsu's banner for one
-/// season of several.
+/// What TMDB has for one AniList entry: its series and season, or its film. With a backdrop from
+/// elsewhere, which goes first.
 nonisolated struct TMDBDetails: Equatable, Sendable {
     var show: TMDBShow?
     var season: TMDBSeason?
@@ -27,8 +27,8 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
     var isShared = false
     /// The season at TVDB.
     var tvdbSeason: Int?
-    /// The address of this season's own banner.
-    var seasonBanner: String?
+    /// The address of a backdrop from another service.
+    var otherBackdrop: String?
 
     /// TMDB's episode for the entry's episode `number`.
     func episode(_ number: Int) -> TMDBEpisode? { season?.episode(number + episodeOffset) }
@@ -50,7 +50,7 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
     }
 
     var backdropToken: String? {
-        if let seasonBanner { return seasonBanner }
+        if let otherBackdrop { return otherBackdrop }
         let images = show?.images ?? movie?.images
         return TMDBImage.token(images?.bestBackdrop ?? show?.backdrop_path ?? movie?.backdrop_path, .backdrop)
     }
@@ -66,7 +66,7 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
                                imageToken: TMDBImage.token($0.profile_path, .profile)) }
     }
 
-    var isEmpty: Bool { show == nil && season == nil && movie == nil && seasonBanner == nil }
+    var isEmpty: Bool { show == nil && season == nil && movie == nil && otherBackdrop == nil }
 }
 
 nonisolated enum TMDBMetadata {
@@ -79,18 +79,21 @@ nonisolated enum TMDBMetadata {
     /// By the anime id list.
     static let placed: Placement = { try await AnimeIDMap.shared.tmdbPlacement(aniList: $0) }
 
-    /// The address of an entry's own banner.
-    typealias Banner = @Sendable (ALMedia, TMDBClient.Use) async -> String?
-    static let kitsuBanner: Banner = { media, use in
-        guard let id = media.idMal else { return nil }
-        return await KitsuClient.shared.banner(malID: id, use)
+    /// The address of an entry's backdrop at another service, by where the anime id list places the entry.
+    typealias Backdrop = @Sendable (ALMedia, TMDBPlacement?, TMDBClient.Use) async -> String?
+    static let otherBackdrop: Backdrop = {
+        #if DEBUG
+        // Tests run in the app: their made-up anime are neither asked for nor kept.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
+        #endif
+        return await BackdropClient.shared.backdrop(for: $0, placed: $1, $2)
     }
 
     /// `media`'s TMDB data, or nil when TMDB is off or has nothing for it.
     /// - Parameters:
     ///   - mappings: ani.zip's ids, for a film the anime id list doesn't place.
     ///   - placement: Where an entry sits at TMDB.
-    ///   - banner: Asked for one season of several, and for a series TMDB doesn't have.
+    ///   - backdrop: Asked for every series.
     ///   - includesEpisodes: Also the season's episodes; without them, only the series' pictures,
     ///     description and cast (a banner).
     ///   - policy: With `.fresh`, any copy kept on disk comes at once. When it was old and TMDB has
@@ -98,13 +101,13 @@ nonisolated enum TMDBMetadata {
     ///   - episode: An episode (AniList's number) the caller needs: a kept season without it is
     ///     asked again (`TMDBClient.season(_:of:_:needing:)`).
     static func details(for media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool = true,
-                        client: TMDBClient = .shared, placement: @escaping Placement = placed, banner: @escaping Banner = kitsuBanner,
+                        client: TMDBClient = .shared, placement: @escaping Placement = placed, backdrop: @escaping Backdrop = otherBackdrop,
                         policy: CachePolicy = .fresh, needing episode: Int? = nil,
                         changed: @escaping @Sendable (Int) -> Void = { NotificationCenter.postAnimeDataChanged($0) }) async -> TMDBDetails? {
         guard client.isEnabled else { return nil }
         let look = { @Sendable (use: TMDBClient.Use) -> TMDBDetails? in
             let (details, isAnswer) = await look(up: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client,
-                                                 placement: placement, banner: banner, use: use, needing: episode)
+                                                 placement: placement, backdrop: backdrop, use: use, needing: episode)
             if includesEpisodes, isAnswer { client.found.withLock { $0[media.id] = .some(details) } }
             return details
         }
@@ -118,7 +121,7 @@ nonisolated enum TMDBMetadata {
 
     /// - Returns: `isAnswer` is false when something couldn't be asked, so what is missing may be there.
     private static func look(up media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool, client: TMDBClient,
-                             placement: Placement, banner: Banner, use: TMDBClient.Use, needing episode: Int?) async -> (details: TMDBDetails?, isAnswer: Bool) {
+                             placement: Placement, backdrop: Backdrop, use: TMDBClient.Use, needing episode: Int?) async -> (details: TMDBDetails?, isAnswer: Bool) {
         var placed: TMDBPlacement?
         var isListKnown = true
         do { placed = try await placement(media.id) } catch { isListKnown = false }
@@ -131,21 +134,21 @@ nonisolated enum TMDBMetadata {
         } else {
             guard let placed, let tvID = placed.tvID else {
                 // Mostly a season so new that the list doesn't have it yet.
-                details.seasonBanner = isListKnown ? await banner(media, use) : nil
+                details.otherBackdrop = isListKnown ? await backdrop(media, nil, use) : nil
                 return (details.isEmpty ? nil : details, isListKnown)
             }
             details.seasonNumber = placed.season
             details.episodeOffset = placed.episodeOffset
             details.isShared = placed.isShared
             details.tvdbSeason = placed.tvdbSeason
-            async let own = placed.isShared ? banner(media, use) : nil
+            async let other = backdrop(media, placed, use)
             async let show = client.show(tvID, use)
             if includesEpisodes, let number = placed.season {
                 details.season = await client.season(number, of: tvID, use,
                                                      needing: episode.map { $0 + placed.episodeOffset })
             }
             details.show = await show
-            details.seasonBanner = await own
+            details.otherBackdrop = await other
         }
         return (details.isEmpty ? nil : details, details.show != nil || details.movie != nil)
     }
@@ -154,19 +157,19 @@ nonisolated enum TMDBMetadata {
     /// longer goes on in the background, and an open page hears of it when it brings more than what was
     /// kept. (Only then: the page asks again, so a part that never comes would have it ask forever.)
     static func details(for media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool = true,
-                        client: TMDBClient = .shared, placement: @escaping Placement = placed, banner: @escaping Banner = kitsuBanner,
+                        client: TMDBClient = .shared, placement: @escaping Placement = placed, backdrop: @escaping Backdrop = otherBackdrop,
                         policy: CachePolicy = .fresh, needing episode: Int? = nil, waitingAtMost limit: Duration,
                         changed: @escaping @Sendable (Int) -> Void = { NotificationCenter.postAnimeDataChanged($0) }) async -> TMDBDetails? {
         guard client.isEnabled else { return nil }
         let work = Task.detached(priority: .userInitiated) {
             await details(for: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client,
-                          placement: placement, banner: banner, policy: policy, needing: episode, changed: changed)
+                          placement: placement, backdrop: backdrop, policy: policy, needing: episode, changed: changed)
         }
         if let details = await withTimeLimit(limit, { await work.value }) { return details }
         // The limit is for the id list, which may be what takes so long.
         let shown = await withTimeLimit(.milliseconds(100)) {
             await look(up: media, mappings: mappings, includesEpisodes: includesEpisodes, client: client, placement: placement,
-                       banner: banner, use: TMDBClient.Use(keptOnly: true), needing: nil).details
+                       backdrop: backdrop, use: TMDBClient.Use(keptOnly: true), needing: nil).details
         } ?? nil
         Task.detached(priority: .utility) {
             if let late = await work.value, late != shown { changed(media.id) }

@@ -49,6 +49,7 @@ nonisolated enum AniListQueries {
     tags { name rank isGeneralSpoiler isMediaSpoiler }
     trailer { id site }
     streamingEpisodes { title thumbnail }
+    externalLinks { site url }
     airingSchedule(page: 1, perPage: 500) { nodes { episode airingAt } }
     relations { edges { relationType(version: 2) node { \(summary) } } }
     studios(sort: NAME, isMain: true) { nodes { name } }
@@ -73,6 +74,7 @@ nonisolated enum AniListQueries {
               seasonYear: $seasonYear, genre_in: $genre, genre_not_in: $genreNot, tag_in: $tag, tag_not_in: $tagNot,
               format_in: $format, format_not: MUSIC, isAdult: $isAdult) {
           \(card)
+          externalLinks { site url }
         }
       }
     }

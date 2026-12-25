@@ -3,8 +3,8 @@
 //  BocchiPlayer
 //
 //  Kitsu's banners. Like AniList it has an entry for every season, but banners as large as they were
-//  uploaded; TMDB's backdrops are of the whole show. Used for anime that share a show at TMDB
-//  (`TMDBMetadata`). Only the banner is asked for.
+//  uploaded; TMDB's backdrops are of the whole show. Our server asks it too: the app does so itself only when
+//  the server doesn't answer (`BackdropClient`).
 //
 
 import Foundation
@@ -12,25 +12,18 @@ import ImageIO
 import os
 import KitaCore
 
-actor KitsuClient {
+nonisolated struct KitsuClient: Sendable {
     static let shared = KitsuClient()
 
-    /// `banner` is nil when Kitsu has none.
-    private struct Kept: Codable { var fetched: Date; var banner: String? }
-
     private let session: URLSession
-    private let file: URL?
-    private let now: @Sendable () -> Date
-    /// By MyAnimeList id.
-    private lazy var kept: [Int: Kept] = read()
-    private var inFlight: [Int: Task<Kept?, Never>] = [:]
-    /// After a failure Kitsu isn't asked for a while, so pages don't wait for it one after another.
-    private var pausedUntil = Date.distantPast
+    private let kept: KeptAddresses
 
     init(session: URLSession = .uncached, folder: URL? = KitsuClient.defaultFolder, now: @escaping @Sendable () -> Date = { Date() }) {
         self.session = session
-        self.file = folder?.appendingPathComponent("banners.json")
-        self.now = now
+        // Banners rarely change; one that is missing may come any day, most of all a new season's.
+        kept = KeptAddresses(name: "Kitsu", file: folder?.appendingPathComponent("banners.json"),
+                             ages: .init(found: BocchiConstants.Cache.kitsu, missing: BocchiConstants.Cache.kitsuMissing,
+                                         standIn: BocchiConstants.Cache.kitsuMissing), now: now)
     }
 
     static var defaultFolder: URL? {
@@ -38,47 +31,11 @@ actor KitsuClient {
     }
 
     /// The address of an anime's banner; nil when Kitsu has none, or can't be reached and none is kept.
-    /// - Parameter use: As for TMDB. An old answer comes at once; what renewing it brings is there the next time.
     func banner(malID: Int, _ use: TMDBClient.Use = .init()) async -> String? {
-        let known = kept[malID]
-        if use.keptOnly { return known?.banner }
-        if use.policy == .fresh, let known {
-            if now().timeIntervalSince(known.fetched) < Self.maxAge(known.banner) { return known.banner }
-            if use.prefersKept, known.banner != nil {
-                Task { await ask(malID) }
-                return known.banner
-            }
-        }
-        if use.policy == .fresh, now() < pausedUntil { return known?.banner }
-        return await ask(malID)?.banner ?? known?.banner
+        await kept.answer(malID, use) { [session] in .init(address: try await Self.fetch(malID, session)) }?.address
     }
 
-    /// Banners rarely change; one that is missing may come any day, most of all a new season's.
-    private static func maxAge(_ banner: String?) -> TimeInterval {
-        banner == nil ? BocchiConstants.Cache.kitsuMissing : BocchiConstants.Cache.kitsu
-    }
-
-    /// One request for everyone asking about the anime meanwhile. It goes on when a caller stops waiting.
-    /// - Returns: Nil when Kitsu didn't answer.
-    @discardableResult private func ask(_ malID: Int) async -> Kept? {
-        if let running = inFlight[malID] { return await running.value }
-        let task = Task { () -> Kept? in
-            do {
-                let answer = Kept(fetched: now(), banner: try await Self.fetch(malID, session))
-                kept[malID] = answer
-                pausedUntil = .distantPast
-                write()
-                return answer
-            } catch {
-                pausedUntil = now().addingTimeInterval(BocchiConstants.Cache.kitsuPause)
-                Log.network.error("Kitsu \(malID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                return nil
-            }
-        }
-        inFlight[malID] = task
-        defer { inFlight[malID] = nil }
-        return await task.value
-    }
+    func clearCache() async { await kept.clear() }
 
     // MARK: - Requests
 
@@ -113,24 +70,5 @@ actor KitsuClient {
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
         return properties[kCGImagePropertyPixelWidth] as? Int
-    }
-
-    // MARK: - Keeping
-
-    func clearCache() {
-        kept = [:]
-        pausedUntil = .distantPast
-        if let file { try? FileManager.default.removeItem(at: file) }
-    }
-
-    private func read() -> [Int: Kept] {
-        guard let file, let data = try? Data(contentsOf: file) else { return [:] }
-        return (try? JSONDecoder().decode([Int: Kept].self, from: data)) ?? [:]
-    }
-
-    private func write() {
-        guard let file, let data = try? JSONEncoder().encode(kept) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
     }
 }

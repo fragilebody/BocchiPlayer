@@ -5,7 +5,7 @@ description: The projects BocchiPlayer is built on, and where the demo on this w
 
 ## The app
 
-BocchiPlayer is built on [other open source projects](https://github.com/fragilebody/BocchiPlayer#credits). Anime, lists and artwork come from AniList, ani.zip, TMDB and Kitsu.
+BocchiPlayer is built on [other open source projects](https://github.com/fragilebody/BocchiPlayer#credits). Anime, lists and artwork come from AniList, ani.zip, TMDB, Crunchyroll, Netflix and Kitsu.
 
 ## The demo on this website
 

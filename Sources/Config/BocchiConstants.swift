@@ -51,11 +51,17 @@ enum BocchiConstants {
         /// episodes, titles and stills are still coming.
         static let tmdbAiringSeason: TimeInterval = 12 * 3600
         static let tmdbSettledSeason: TimeInterval = 14 * 24 * 3600
+        /// Where a show's picture is (`BackdropClient`): it changes with a new season.
+        static let backdrop: TimeInterval = 7 * 24 * 3600
+        /// That there is none.
+        static let backdropMissing: TimeInterval = 24 * 3600
+        /// One that stood in for a service that didn't answer.
+        static let backdropStandIn: TimeInterval = 3600
         static let kitsu: TimeInterval = 14 * 24 * 3600
         /// That Kitsu has no banner.
         static let kitsuMissing: TimeInterval = 24 * 3600
-        /// How long Kitsu isn't asked after it couldn't be reached.
-        static let kitsuPause: TimeInterval = 5 * 60
+        /// How long Kitsu, or our server, isn't asked after it couldn't be reached.
+        static let picturePause: TimeInterval = 5 * 60
     }
 
     nonisolated enum Artwork {

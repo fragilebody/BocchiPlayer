@@ -233,7 +233,7 @@ struct InterfaceSettingsTab: View {
             }
             GridRow {
                 RowLabel()
-                Note("Titles and descriptions of shows come from AniList. Episode titles, pictures and descriptions, backdrops, logos and cast come from TMDB where it has the anime, otherwise from AniList and ani.zip. Backdrops of shows with several seasons come from Kitsu. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                Note("Titles and descriptions of shows come from AniList. Backdrops come from Crunchyroll, Netflix or Kitsu, found by BocchiPlayer's own server, which is told the anime. Episode titles, pictures and descriptions, logos, cast and other backdrops come from TMDB where it has the anime, otherwise from AniList and ani.zip. This product uses the TMDB API but is not endorsed or certified by TMDB.")
             }
 
             GroupDivider()

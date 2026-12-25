@@ -140,7 +140,7 @@ private final class StubKitsu: URLProtocol {
         #expect(asked == 2)
         // That was no answer: asked again once the pause is over.
         StubKitsu.state.withLock { $0.fails = false }
-        clock.advance(BocchiConstants.Cache.kitsuPause + 1)
+        clock.advance(BocchiConstants.Cache.picturePause + 1)
         #expect(await kitsu.banner(malID: 2) != nil)
     }
 }
@@ -152,7 +152,7 @@ private final class StubKitsu: URLProtocol {
         details.isShared = isShared
         details.episodeOffset = offset
         details.tvdbSeason = 4
-        details.seasonBanner = banner
+        details.otherBackdrop = banner
         return details
     }
 
@@ -189,21 +189,18 @@ private final class StubKitsu: URLProtocol {
         #expect(AniListMapper.overview(media(nil), tmdb: later) == "Season one.")
     }
 
-    /// Only one season of several, and a series TMDB doesn't have, need a banner of their own.
-    @Test func kitsuIsAskedOnlyForSeasons() async {
+    /// Another service's backdrop goes before TMDB's; films have only TMDB's.
+    @Test func everySeriesIsAskedFor() async {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FailingRequests.self]
         let client = TMDBClient(token: "a.b", session: URLSession(configuration: config), folder: nil)
-        let asked = OSAllocatedUnfairLock(initialState: 0)
-        func banner(_ media: ALMedia, _ place: TMDBPlacement?) async -> String? {
+        func backdrop(_ media: ALMedia, _ place: TMDBPlacement?) async -> String? {
             await TMDBMetadata.details(for: media, mappings: nil, client: client, placement: { _ in place },
-                                       banner: { _, _ in asked.withLock { $0 += 1 }; return "https://k/1.jpg" }, changed: { _ in })?.backdropToken
+                                       backdrop: { _, placed, _ in "https://k/\(placed?.tvID ?? 0).jpg" }, changed: { _ in })?.backdropToken
         }
-        #expect(await banner(makeMedia(), TMDBPlacement(tvID: 1, season: 1, episodeOffset: 0, movieID: nil)) == nil)
-        #expect(await banner(makeMedia(format: "MOVIE"), TMDBPlacement(tvID: nil, season: nil, episodeOffset: 0, movieID: 5)) == nil)
-        #expect(asked.withLock { $0 } == 0)
-        #expect(await banner(makeMedia(), TMDBPlacement(tvID: 1, season: 1, episodeOffset: 0, movieID: nil, isShared: true)) == "https://k/1.jpg")
-        #expect(await banner(makeMedia(), nil) == "https://k/1.jpg")
+        #expect(await backdrop(makeMedia(), TMDBPlacement(tvID: 1, season: 1, episodeOffset: 0, movieID: nil)) == "https://k/1.jpg")
+        #expect(await backdrop(makeMedia(), nil) == "https://k/0.jpg")
+        #expect(await backdrop(makeMedia(format: "MOVIE"), TMDBPlacement(tvID: nil, season: nil, episodeOffset: 0, movieID: 5)) == nil)
     }
 }
 

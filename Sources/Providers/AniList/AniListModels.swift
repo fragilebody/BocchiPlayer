@@ -158,6 +158,12 @@ nonisolated struct ALRecommendations: Codable, Hashable, Sendable {
     var nodes: [Node]?
 }
 
+/// Where an anime can be watched, and its own pages.
+nonisolated struct ALExternalLink: Codable, Hashable, Sendable {
+    var site: String?
+    var url: String?
+}
+
 nonisolated struct ALMedia: Codable, Hashable, Sendable, Identifiable {
     var id: Int
     var idMal: Int?
@@ -190,6 +196,8 @@ nonisolated struct ALMedia: Codable, Hashable, Sendable, Identifiable {
     var nextAiringEpisode: ALNextAiring?
     var trailer: ALTrailer?
     var streamingEpisodes: [ALStreamingEpisode]?
+    /// Nil where they weren't asked for (the user's lists).
+    var externalLinks: [ALExternalLink]?
     var mediaListEntry: ALListEntry?
     var airingSchedule: ALAiringConnection?
     var relations: ALRelations?
