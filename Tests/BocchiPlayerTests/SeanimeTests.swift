@@ -405,6 +405,24 @@ final class SeanimeFixtureProtocol: URLProtocol {
         "class Provider { getSettings() { return { episodeServers: ['x'], supportsDub: false } } async search(opts) { \(script) } }"
     }
 
+    /// Go's bytes are a plain array in Seanime. Providers that decrypt an answer check for one.
+    @Test func aResponsesBodyIsAnArray() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SeanimeFixtureProtocol.self]
+        let previousSession = SeanimeFetch.session
+        SeanimeFetch.session = URLSession(configuration: configuration)
+        defer { SeanimeFetch.session = previousSession }
+        let code = Self.searchProvider(#"""
+        const res = await fetch('https://seanime.test/episodes/x')
+        return [Array.isArray(res.body), res.body.length, new Uint8Array(res.body)[0], res.body.slice(0, 2).concat([1]).join(),
+                Buffer.from(res.body).toString(), res.text(), res.json().eps.length].map((title, i) => ({ id: String(i), title: String(title) }))
+        """#)
+        try await withProvider("fixture-body", code) { runtime, provider in
+            let results = try await runtime.search(provider, StreamSearchOptions(media: try Self.media(), query: "x", dub: false))
+            #expect(results.map(\.title) == ["true", "15", "123", "123,34,1", #"{"eps":[1,2,3]}"#, #"{"eps":[1,2,3]}"#, "3"])
+        }
+    }
+
     @Test func selectionsFollowGoquery() async throws {
         let code = Self.searchProvider(#"""
         const $ = LoadDoc(`<div id="outer"><div id="inner"><h3>Season 1</h3><h3 class="b">Season 2</h3>

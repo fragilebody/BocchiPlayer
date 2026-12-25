@@ -156,6 +156,7 @@
       if (!a || a.error) throw new Error((a && a.error) || 'The request failed');
       const bytes = fromB64(a.body);
       let text = null;
+      let list = null;
       let json;
       let parsed = false;
       const textOf = () => (text === null ? (text = dec8.decode(bytes)) : text);
@@ -172,7 +173,9 @@
         cookies: a.cookies || {},
         contentType: h['Content-Type'] || '',
         contentLength: a.contentLength,
-        body: bytes,
+        // Go's bytes are a plain array there: `Array.isArray(body)` is true, and `map` and `concat` give arrays.
+        // Few providers read it, so it is only made for those.
+        get body() { return list || (list = Array.from(bytes)); },
         text: textOf,
         json: () => {
           if (!parsed) {
