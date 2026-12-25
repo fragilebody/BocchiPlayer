@@ -302,6 +302,7 @@ private struct TouchHistoryView: View {
     @ObservedObject private var appState = AppState.shared
     @State private var model = HistoryModel()
     @State private var filter = ""
+    @State private var position = ScrollPosition()
     @State private var isConfirmingClear = false
 
     var body: some View {
@@ -333,8 +334,11 @@ private struct TouchHistoryView: View {
                 }
             }
         }
-        // Always there: one that goes with the scrolling only comes back at the very top.
-        .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter by title")
+        .scrollDismissesKeyboard(.immediately)
+        // What is found is shown from its start.
+        .scrollPosition($position)
+        .onChange(of: filter) { position.scrollTo(edge: .top) }
+        .scrollAwayBar { BarSearchField(prompt: "Filter by title", text: $filter) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Clear History…", systemImage: "trash") { isConfirmingClear = true }.disabled(model.rows.isEmpty)

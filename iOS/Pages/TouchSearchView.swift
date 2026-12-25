@@ -12,6 +12,7 @@ struct TouchSearchView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @StateObject private var model = AnimeSearchModel()
     @State private var isShowingFilters = false
+    @State private var position = ScrollPosition()
 
     private struct SearchKey: Equatable { var text: String; var filters: SearchFilters }
 
@@ -40,8 +41,10 @@ struct TouchSearchView: View {
             }
         }
         .scrollDismissesKeyboard(.immediately)
-        // Always there: one that goes with the scrolling only comes back at the very top.
-        .searchable(text: $navigation.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search anime")
+        // What is found is shown from its start.
+        .scrollPosition($position)
+        .onChange(of: navigation.searchText) { position.scrollTo(edge: .top) }
+        .scrollAwayBar { BarSearchField(prompt: "Search anime", text: $navigation.searchText) }
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inline)
         .toolbar {

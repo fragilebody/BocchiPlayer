@@ -12,6 +12,7 @@ struct TouchListsView: View {
     @Bindable var navigation: TouchNavigation
     @Environment(\.isBrowsingAsGuest) private var isGuest
     @State private var auth = AniListAuth()
+    @State private var filters = WatchlistFilters()
 
     var body: some View {
         Group {
@@ -25,9 +26,15 @@ struct TouchListsView: View {
                 }
             } else {
                 // Each list starts at its top, without the last one's filters.
-                ListPage(status: navigation.list)
+                ListPage(status: navigation.list, filters: $filters)
                     .id(navigation.list)
-                    .safeAreaBar(edge: .top) { ListPicker(list: $navigation.list, counts: WatchlistModel.shared.counts) }
+                    .onChange(of: navigation.list) { filters = WatchlistFilters() }
+                    .scrollAwayBar {
+                        VStack(spacing: 0) {
+                            BarSearchField(prompt: "Filter by title", text: $filters.text)
+                            ListPicker(list: $navigation.list, counts: WatchlistModel.shared.counts)
+                        }
+                    }
             }
         }
         .navigationTitle("Lists")
@@ -56,8 +63,8 @@ private struct ListPicker: View {
                             .foregroundStyle(isPicked ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
-                            .background(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .capsule)
                             .contentShape(.capsule)
+                            .glassEffect(isPicked ? .regular.tint(.accentColor).interactive() : .regular.interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(isPicked ? .isSelected : [])
@@ -67,6 +74,8 @@ private struct ListPicker: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.hidden)
+            // The glass has a shadow.
+            .scrollClipDisabled()
             .onChange(of: list, initial: true) { _, list in withAnimation { proxy.scrollTo(list, anchor: .center) } }
         }
     }
@@ -75,7 +84,8 @@ private struct ListPicker: View {
 private struct ListPage: View {
     let status: ALListStatus
     @Environment(\.titleLanguage) private var titleLanguage
-    @State private var filters = WatchlistFilters()
+    @Binding var filters: WatchlistFilters
+    @State private var position = ScrollPosition()
     @State private var isShowingFilters = false
     /// One order for every list.
     @AppStorage("watchlistSort") private var sort = WatchlistSort.default
@@ -112,8 +122,10 @@ private struct ListPage: View {
                                        description: Text("Anime you set to \(status.label) shows up here."))
             }
         }
-        // Always there: one that goes with the scrolling only comes back at the very top.
-        .searchable(text: $filters.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter by title")
+        .scrollDismissesKeyboard(.immediately)
+        // What is found is shown from its start.
+        .scrollPosition($position)
+        .onChange(of: filters.text) { position.scrollTo(edge: .top) }
         .refreshable {
             BocchiNavigation.shared.refresh()
             await load()
