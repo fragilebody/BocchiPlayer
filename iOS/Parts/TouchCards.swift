@@ -1,0 +1,271 @@
+//
+//  TouchCards.swift
+//  BocchiPlayer (iOS)
+//
+//  The cards of the pages' rows and grids: posters, and episodes to go on with.
+//
+
+import SwiftUI
+import KitaCore
+
+enum TouchLayout {
+    /// From the screen's edge to what a page shows.
+    static let margin: CGFloat = 20
+    static let radius: CGFloat = 12
+    static let cardSpacing: CGFloat = 12
+
+    /// A poster in a row.
+    static func posterWidth(_ size: UserInterfaceSizeClass?) -> CGFloat { size == .regular ? 150 : 124 }
+    /// An episode in a row.
+    static func episodeWidth(_ size: UserInterfaceSizeClass?) -> CGFloat { size == .regular ? 300 : 248 }
+}
+
+/// A titled row of cards that scrolls sideways. With `onShowAll` its title is a button.
+struct TouchShelf<Cards: View>: View {
+    let title: String
+    var onShowAll: (() -> Void)?
+    @ViewBuilder let cards: Cards
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ShelfTitle(title: title, onShowAll: onShowAll)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: TouchLayout.cardSpacing) { cards }
+                    .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, TouchLayout.margin, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+        }
+    }
+}
+
+struct ShelfTitle: View {
+    let title: String
+    var onShowAll: (() -> Void)?
+
+    var body: some View {
+        Group {
+            if let onShowAll {
+                Button(action: onShowAll) {
+                    HStack(spacing: 5) {
+                        Text(title)
+                        Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(title)
+            }
+        }
+        .font(.title3.bold())
+        .accessibilityAddTraits(.isHeader)
+        .padding(.horizontal, TouchLayout.margin)
+    }
+}
+
+/// An anime: its cover, the list it is in, and when it airs next. Without a `width` it fills its column.
+struct TouchPoster: View {
+    let media: ALMedia
+    var width: CGFloat?
+    @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.scoreFormat) private var scoreFormat
+
+    var body: some View {
+        let status = media.mediaListEntry?.status
+        let airing = AnimePosterCard.airingLabel(media.nextAiringEpisode, now: Date())
+        let score = AnimePosterCard.userScore(media, isGuest: isGuest)
+        Button { BocchiNavigation.shared.show(media) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                CoverPicture(media: media)
+                    .overlay(alignment: .topTrailing) {
+                        if let status {
+                            Image(systemName: status.systemImage)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(5)
+                                .background(.black.opacity(0.55), in: .circle)
+                                .padding(6)
+                                .accessibilityLabel(status.label)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) { if let airing { PictureLabel(text: airing).padding(6) } }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(media.title.display(titleLanguage))
+                        .font(.footnote.weight(.medium))
+                        .lineLimit(2)
+                    HStack(spacing: 4) {
+                        // The user's own score takes the place of the average: there is no room for both.
+                        Text(AnimePosterCard.subtitle(media, withAverage: score == nil)).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        if let score {
+                            UserRatingBadge(score: score, format: scoreFormat, compact: true)
+                        }
+                    }
+                    .font(.caption2)
+                    .lineLimit(1)
+                }
+                .multilineTextAlignment(.leading)
+            }
+            .frame(width: width)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .contextMenu { AnimeListMenu(media: media) }
+    }
+}
+
+struct CoverPicture: View {
+    let media: ALMedia
+
+    var body: some View {
+        // The picture in an overlay: it takes the shape it is given, not its own.
+        Color.clear
+            .aspectRatio(2 / 3, contentMode: .fit)
+            .overlay { AnimeCover(media: media, width: 480) }
+            .clipShape(.rect(cornerRadius: TouchLayout.radius))
+    }
+}
+
+/// White on dark, over a picture.
+struct PictureLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.black.opacity(0.65), in: .capsule)
+    }
+}
+
+/// What can be done with an anime from its card or page: the list it is in.
+struct AnimeListMenu: View {
+    let media: ALMedia
+    @Environment(\.isBrowsingAsGuest) private var isGuest
+
+    var body: some View {
+        if !isGuest {
+            ListStatusPicker(media: media)
+            if media.mediaListEntry != nil {
+                Button("Remove from List…", systemImage: "trash", role: .destructive) { TouchNavigation.shared.removing = media }
+            }
+        }
+    }
+}
+
+/// An episode's picture, how far it was watched, and whether it was.
+struct EpisodePicture: View {
+    let item: MediaItem
+    /// Passed apart from `item`: two items with the same id count as equal, so a change of these alone would not
+    /// draw it again.
+    let progress: Double
+    let isPlayed: Bool
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                CachedImage(Artwork.request(item, .thumb, width: AppConstants.Images.thumbWidth)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Rectangle().fill(.quaternary)
+                            .overlay(Image(systemName: "play.rectangle").font(.title2).foregroundStyle(.tertiary))
+                    }
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isPlayed {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.white, .green)
+                        .padding(7)
+                        .accessibilityLabel("Watched")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if progress > 0, !isPlayed { WatchedBar(progress: progress).padding(8) }
+            }
+            .clipShape(.rect(cornerRadius: TouchLayout.radius))
+    }
+}
+
+struct WatchedBar: View {
+    let progress: Double
+
+    var body: some View {
+        Capsule().fill(.black.opacity(0.45))
+            .overlay(alignment: .leading) {
+                GeometryReader { bar in
+                    Capsule().fill(.tint).frame(width: max(4, bar.size.width * min(progress, 1)))
+                }
+            }
+            .frame(height: 4)
+            .accessibilityLabel("\(Int(progress * 100)) percent watched")
+    }
+}
+
+/// An episode to go on with. A tap plays it; its anime is in the menu.
+struct ResumeCard: View {
+    let item: MediaItem
+    let progress: Double
+    let width: CGFloat
+    /// Takes it out of the row; nil offers no such thing.
+    var onRemove: (() -> Void)?
+
+    var body: some View {
+        Button { PlaybackManager.shared.startPlayback(item: item) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                EpisodePicture(item: item, progress: progress, isPlayed: false)
+                    .overlay {
+                        Image(systemName: "play.fill")
+                            .font(.title3)
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.black.opacity(0.4), in: .circle)
+                            .accessibilityHidden(true)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.seriesName ?? item.displayTitle).font(.footnote.weight(.medium))
+                    Text([item.seriesName == nil ? nil : item.displayTitle, item.timeLeft].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+            }
+            .frame(width: width)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Plays the episode")
+        .contextMenu {
+            Button("Show Anime", systemImage: "info.circle") { AppState.shared.showDetail(for: item) }
+            if let onRemove { Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive, action: onRemove) }
+        }
+    }
+}
+
+/// Posters in as many columns as fit.
+struct TouchPosterGrid: View {
+    let media: [ALMedia]
+    var onReachEnd: (() -> Void)?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 140 : 104), spacing: TouchLayout.cardSpacing, alignment: .top)],
+                  spacing: 20) {
+            ForEach(media) { media in
+                TouchPoster(media: media)
+                    .onAppear { if media.id == self.media.last?.id { onReachEnd?() } }
+            }
+        }
+        .padding(.horizontal, TouchLayout.margin)
+    }
+}

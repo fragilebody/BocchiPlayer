@@ -18,6 +18,7 @@ struct BocchiPlayerTouchApp: App {
         AppLaunch.setUp()
         ExtensionRuntime.shared.warmUp()
         SaveWhenLeaving.shared.start()
+        TouchPlayback.applySettings()
     }
 
     var body: some Scene {
@@ -49,11 +50,16 @@ final class TouchSceneDelegate: NSObject, UIWindowSceneDelegate {
 struct RootView: View {
     @ObservedObject private var appState = AppState.shared
     @ObservedObject private var picker = TorrentPickerPresenter.shared
+    @ObservedObject private var streamPicker = StreamPickerPresenter.shared
+    @ObservedObject private var router = BocchiRouter.shared
+    @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         ZStack {
-            if !appState.isPresentingPlayer { ProbeView() }
+            // Stays under the player, so the pages are as they were left.
+            TouchTabs(navigation: .shared)
+                .accessibilityHidden(appState.isPresentingPlayer)
 
             Color.black
                 .ignoresSafeArea()
@@ -69,7 +75,24 @@ struct RootView: View {
         }
         // Over the player too, which is already open while its torrent is chosen.
         .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
-            ProbePicker(search: request.search)
+            TouchTorrentPicker(request: request)
+        }
+        .sheet(item: $streamPicker.request) { TouchStreamPicker(request: $0) }
+        .sheet(isPresented: $router.isShowingOpenMagnet) { TouchMagnetSheet() }
+        .sheet(item: $router.choosingAnime) { TouchChooseAnime(file: $0) }
+        .preferredColorScheme(settings.appearance == .automatic ? nil : settings.appearance == .dark ? .dark : .light)
+        .overlay(alignment: .bottom) {
+            if picker.isSearching {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Searching sources…")
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .glassEffect(in: .capsule)
+                .padding(.bottom, 72)
+            }
         }
         .onChange(of: displayScale, initial: true) { _, scale in Artwork.displayScale = scale }
         .task {

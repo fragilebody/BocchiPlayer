@@ -1,0 +1,164 @@
+//
+//  TouchEpisodes.swift
+//  BocchiPlayer (iOS)
+//
+//  An anime's episodes: a row on its page, at the one to watch next, and all of them on a page of their own.
+//
+
+import SwiftUI
+import KitaCore
+
+struct AnimeEpisodes: View {
+    @ObservedObject var model: ItemDetailModel
+    let media: ALMedia?
+    let route: DetailRoute
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var position = ScrollPosition(idType: String.self)
+
+    var body: some View {
+        if model.isSeries, !model.episodes.isEmpty {
+            TouchShelf(title: "Episodes", onShowAll: { TouchNavigation.shared.open(.episodes(route)) }) {
+                ForEach(model.visibleEpisodes) { episode in
+                    EpisodeCard(episode: episode, progress: episode.resumePercentage, isPlayed: episode.isPlayed,
+                                width: TouchLayout.episodeWidth(sizeClass)) { model.play(episodeId: episode.id) }
+                        .contextMenu { EpisodeMenu(episode: episode, model: model, media: media) }
+                }
+            }
+            .scrollPosition($position, anchor: .leading)
+            .onChange(of: model.selectedEpisodeId, initial: true) { _, id in
+                if let id { position.scrollTo(id: id, anchor: .leading) }
+            }
+        } else if model.isSeries, let media, media.playableEpisodeCount == 0 {
+            NotYetAiredNote(media: media).padding(.horizontal, TouchLayout.margin)
+        }
+    }
+}
+
+private struct EpisodeCard: View {
+    let episode: MediaItem
+    let progress: Double
+    let isPlayed: Bool
+    let width: CGFloat
+    let play: () -> Void
+
+    var body: some View {
+        Button(action: play) {
+            VStack(alignment: .leading, spacing: 7) {
+                EpisodePicture(item: episode, progress: progress, isPlayed: isPlayed)
+                    // Watched ones step back.
+                    .opacity(isPlayed ? 0.6 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(episode.numberedTitle).font(.footnote.weight(.medium))
+                    Text(episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : " "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+            }
+            .frame(width: width)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Plays the episode")
+    }
+}
+
+private extension MediaItem {
+    /// "5. The Title", or "Episode 5" without one.
+    var numberedTitle: String {
+        guard let episodeNumber else { return title }
+        return title.isEmpty || title == "Episode \(episodeNumber)" ? "Episode \(episodeNumber)" : "\(episodeNumber). \(title)"
+    }
+}
+
+private struct EpisodeMenu: View {
+    let episode: MediaItem
+    let model: ItemDetailModel
+    let media: ALMedia?
+
+    var body: some View {
+        Button("Play", systemImage: "play") { model.play(episodeId: episode.id) }
+        Button(episode.isPlayed ? "Mark as Unwatched" : "Mark as Watched", systemImage: "checkmark.circle") {
+            model.select(episode.id)
+            model.togglePlayed()
+        }
+        if episode.resumePercentage > 0 {
+            Button("Clear Resume Point", systemImage: "arrow.counterclockwise") { model.clearResumePoint(of: episode) }
+        }
+        if let media, let number = episode.episodeNumber {
+            Section {
+                Button("Choose Torrent…", systemImage: "arrow.down.circle") { TorrentPickerPresenter.shared.choose(media: media, episode: number) }
+                if !StreamProviderStore.shared.enabledStreamingProviders.isEmpty {
+                    Button("Choose Stream…", systemImage: "play.tv") { StreamPickerPresenter.shared.choose(media: media, episode: number) }
+                }
+            }
+        }
+    }
+}
+
+struct TouchEpisodesView: View {
+    @StateObject private var model: ItemDetailModel
+    private let mediaId: Int?
+
+    init(route: DetailRoute) {
+        mediaId = AnimeID(route.itemId)?.mediaId
+        _model = StateObject(wrappedValue: ItemDetailModel(route: route, marking: ListEdits.shared.markingHooks))
+    }
+
+    var body: some View {
+        ScrollViewReader { list in
+            List(model.visibleEpisodes) { episode in
+                Button { model.play(episodeId: episode.id) } label: {
+                    EpisodeRow(episode: episode, progress: episode.resumePercentage, isPlayed: episode.isPlayed)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { EpisodeMenu(episode: episode, model: model, media: mediaId.flatMap { AnimeCatalog.shared.inMemory($0) }) }
+                .swipeActions(edge: .leading) {
+                    Button(episode.isPlayed ? "Unwatched" : "Watched", systemImage: "checkmark") {
+                        model.select(episode.id)
+                        model.togglePlayed()
+                    }
+                    .tint(.green)
+                }
+            }
+            .listStyle(.plain)
+            .onChange(of: model.isFilled, initial: true) { _, isFilled in
+                if isFilled, let id = model.selectedEpisodeId { list.scrollTo(id, anchor: .center) }
+            }
+        }
+        .navigationTitle(model.item?.title ?? "Episodes")
+        .toolbarTitleDisplayMode(.inline)
+        .task { await model.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
+            if let id = note.object as? Int, id == mediaId { Task { await model.load() } }
+        }
+        .modifier(MarkConfirmation(model: model))
+    }
+}
+
+private struct EpisodeRow: View {
+    let episode: MediaItem
+    let progress: Double
+    let isPlayed: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            EpisodePicture(item: episode, progress: progress, isPlayed: isPlayed)
+                .frame(width: 136)
+                .opacity(isPlayed ? 0.6 : 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(episode.numberedTitle).font(.subheadline.weight(.medium)).lineLimit(2)
+                if let line = episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : nil) {
+                    Text(line).font(.caption).foregroundStyle(.secondary)
+                }
+                if let overview = episode.overview, !overview.isEmpty {
+                    Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Plays the episode")
+    }
+}
