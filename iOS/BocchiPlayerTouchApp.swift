@@ -17,6 +17,7 @@ struct BocchiPlayerTouchApp: App {
     init() {
         AppLaunch.setUp()
         ExtensionRuntime.shared.warmUp()
+        SaveWhenLeaving.shared.start()
     }
 
     var body: some Scene {
