@@ -3,7 +3,7 @@
 //  BocchiPlayer
 //
 //  The backdrop of a series from another service than TMDB, whose own goes first while only one season is out.
-//  Our server (backdrops.invalid) picks it and says where it is; the picture itself comes from that service.
+//  Our server picks it and says where it is; the picture itself comes from that service.
 //  Crunchyroll and Netflix have one for a whole show, mostly of its newest season, so an older season takes
 //  Kitsu's banner, which is its own.
 //
