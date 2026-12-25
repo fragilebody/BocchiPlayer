@@ -58,6 +58,8 @@ export interface Details {
 	id: number;
 	description: string | null;
 	backdrop: string | null;
+	/** "Season 4", for one season of several. */
+	seasonName: string | null;
 	logo: { src: string; width: number; height: number } | null;
 	minutes: number;
 	favourite: boolean;

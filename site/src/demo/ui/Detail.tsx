@@ -70,10 +70,11 @@ export function Detail({ route }: { route: Route }) {
 						)}
 						{isSeries && focus && (
 							<div>
-								<div class="eyebrow">Episode {focus.n}</div>
+								<div class="eyebrow">{details?.seasonName ? `${details.seasonName} · ` : ''}Episode {focus.n}</div>
 								<div class="episode-name">{focus.title}</div>
 							</div>
 						)}
+						{!(isSeries && focus) && details?.seasonName && <div class="eyebrow">{details.seasonName}</div>}
 						<div class="facts">
 							{minutes > 0 && <span>{minutesLabel(minutes)}</span>}
 							{card.year && <span>{card.year}</span>}

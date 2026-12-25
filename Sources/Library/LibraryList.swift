@@ -138,7 +138,7 @@ enum LibraryActions {
         for case let episode? in LibraryModel.shared.anime.first(where: { $0.id == media.id })?.files.map(\.episode) ?? [] where episodes[episode] == nil {
             episodes[episode] = standIn(for: episode, of: current, history: history)
         }
-        return LibraryDetails(overview: tmdb?.overview ?? current.plainDescription, episodes: episodes)
+        return LibraryDetails(overview: AniListMapper.overview(current, tmdb: tmdb), episodes: episodes)
     }
 
     /// An episode AniList has nothing about yet, with how far it was watched.

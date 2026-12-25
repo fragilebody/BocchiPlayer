@@ -233,7 +233,7 @@ struct InterfaceSettingsTab: View {
             }
             GridRow {
                 RowLabel()
-                Note("Episode titles, pictures and descriptions, backdrops, logos and cast come from TMDB where it has the anime, otherwise from AniList and ani.zip. Titles of shows always come from AniList. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                Note("Titles and descriptions of shows come from AniList. Episode titles, pictures and descriptions, backdrops, logos and cast come from TMDB where it has the anime, otherwise from AniList and ani.zip. Backdrops of shows with several seasons come from Kitsu. This product uses the TMDB API but is not endorsed or certified by TMDB.")
             }
 
             GroupDivider()

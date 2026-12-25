@@ -270,11 +270,10 @@ struct HomeBanner: View {
                 picture = loaded
                 showing = remembered
             }
-            // TMDB's backdrop where it has one (the feed fetched it ahead), else AniList's banner. A
-            // remembered picture stays when TMDB doesn't answer in time.
-            let tmdb = await TMDBMetadata.backdrop(for: current)
+            // The season's own or TMDB's backdrop where there is one (the feed fetched it ahead), else
+            // AniList's banner. A remembered picture stays when they don't answer in time.
+            let resolved = await TMDBMetadata.backdrop(for: current, pixelWidth: Self.pictureWidth)
             guard !Task.isCancelled else { return }
-            let resolved = tmdb.flatMap { TMDBImage.url(token: $0, pixelWidth: Self.pictureWidth)?.absoluteString }
             guard let url = resolved ?? (showing == nil ? current.bannerImage : nil), url != showing else { return }
             guard let request = AnimeArtwork.request(id: current.id, kind: "banner", url: url, width: Self.pictureWidth) else {
                 if showing == nil { picture = nil }

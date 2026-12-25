@@ -6,9 +6,10 @@ import * as anilist from './anilist';
 import { artwork, tmdbPlaces, zip, zipTitle, type Artwork } from './extras';
 import { mapLimited } from './http';
 import { cacheFolder } from './pictures';
+import { seasonName } from './season';
 
 /** Goes up when the shape below changes: older copies are then left alone. */
-const version = 2;
+const version = 3;
 /** Builds within this time share one copy, and ask nobody. */
 const maxAge = 24 * 3600 * 1000;
 /** The most episodes shown of one anime, the newest. The Library's need their first. */
@@ -22,8 +23,10 @@ export interface SnapshotEpisode {
 	image: string | null;
 }
 
-export interface SnapshotAnime extends Artwork {
+export interface SnapshotAnime extends Omit<Artwork, 'show'> {
 	media: anilist.Media;
+	/** "Season 4", for one season of several. */
+	seasonName: string | null;
 	aired: number;
 	airings: Airing[];
 	episodes: SnapshotEpisode[];
@@ -57,12 +60,14 @@ async function ask(): Promise<Snapshot> {
 	const places = await tmdbPlaces().catch(failed);
 	const anime = await mapLimited(found, 4, async (media): Promise<SnapshotAnime> => {
 		const more = await zip(media.id).catch(failed);
-		const pictures = await artwork(places?.get(media.id), more).catch(failed);
+		const place = places?.get(media.id);
+		const pictures = await artwork(place, more).catch(failed);
 		const own = airings.get(media.id) ?? [];
 		const aired = playable(media, own);
 		const first = onDisk.some(({ id }) => id === media.id) ? 1 : Math.max(1, aired - maxEpisodes + 1);
 		return {
 			media,
+			seasonName: media.format === 'MOVIE' ? null : seasonName([media.title.english, media.title.romaji], pictures?.show ?? null, place?.season ?? null),
 			aired,
 			airings: own,
 			backdrop: pictures?.backdrop ?? null,

@@ -29,7 +29,7 @@ struct AccountSheet: View {
                     LabeledContent("Version", value: AppConstants.App.clientVersion)
                     LabeledContent("Playback Engine", value: "AetherEngine \(AetherEngine.version)")
                 } footer: {
-                    Text("Lists and titles come from AniList. Episode titles, pictures, logos and cast come from TMDB where it has the anime. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                    Text("Lists, titles and descriptions come from AniList. Episode titles, pictures, logos and cast come from TMDB where it has the anime, and backdrops of shows with several seasons from Kitsu. This product uses the TMDB API but is not endorsed or certified by TMDB.")
                 }
             }
             .navigationTitle("Settings")

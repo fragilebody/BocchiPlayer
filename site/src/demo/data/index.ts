@@ -97,6 +97,7 @@ async function make(site: URL | undefined): Promise<Demo | null> {
 			id: media.id,
 			description: plain(media.description),
 			backdrop: backdropOf(one),
+			seasonName: one.seasonName,
 			logo,
 			minutes: media.duration ?? 0,
 			favourite: favourites.has(media.id),

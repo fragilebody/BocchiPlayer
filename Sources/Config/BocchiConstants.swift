@@ -51,6 +51,16 @@ enum BocchiConstants {
         /// episodes, titles and stills are still coming.
         static let tmdbAiringSeason: TimeInterval = 12 * 3600
         static let tmdbSettledSeason: TimeInterval = 14 * 24 * 3600
+        static let kitsu: TimeInterval = 14 * 24 * 3600
+        /// That Kitsu has no banner.
+        static let kitsuMissing: TimeInterval = 24 * 3600
+        /// How long Kitsu isn't asked after it couldn't be reached.
+        static let kitsuPause: TimeInterval = 5 * 60
+    }
+
+    nonisolated enum Artwork {
+        /// Pixels wide. TMDB's picture of the whole show is better than a season's banner smaller than this.
+        static let smallestBanner = 1000
     }
 
     nonisolated enum TMDB {

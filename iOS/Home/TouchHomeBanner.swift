@@ -111,7 +111,7 @@ private struct BannerPage: View {
 private struct BannerDetails: View {
     let media: ALMedia
     @Environment(\.titleLanguage) private var titleLanguage
-    /// From TMDB, which has better ones than AniList; nil until it answered, or when it has none.
+    /// From TMDB; nil until it answered, or when it has none.
     @State private var logo: ArtworkRequest?
     @State private var overview: String?
     @State private var late = 0
@@ -153,7 +153,7 @@ private struct BannerDetails: View {
             let details = await TMDBMetadata.details(for: media, mappings: AniZipClient.shared.kept(anilistId: media.id)?.mappings,
                                                      includesEpisodes: false, waitingAtMost: BocchiConstants.TMDB.wait)
             guard !Task.isCancelled else { return }
-            overview = Self.oneParagraph(details?.overview)
+            overview = Self.oneParagraph(AniListMapper.overview(media, tmdb: details))
             logo = details?.logoToken.flatMap { TMDBImage.url(token: $0, pixelWidth: 500)?.absoluteString }
                 .flatMap { AnimeArtwork.request(id: media.id, kind: "logo", url: $0, width: 800) }
         }
@@ -231,7 +231,7 @@ private struct BannerProgress: View {
     }
 }
 
-/// TMDB's backdrop, or AniList's banner. The one it had last time comes from disk at once.
+/// The season's own or TMDB's backdrop, or AniList's banner. The one it had last time comes from disk at once.
 private struct BannerPicture: View {
     let media: ALMedia
     @State private var picture: CGImage?
@@ -257,7 +257,7 @@ private struct BannerPicture: View {
         var showing: String?
         if let remembered = HomeBannerPictures.url(for: media.id), await show(remembered) { showing = remembered }
         guard !Task.isCancelled else { return }
-        let backdrop = await TMDBMetadata.backdrop(for: media).flatMap { TMDBImage.url(token: $0, pixelWidth: Self.width)?.absoluteString }
+        let backdrop = await TMDBMetadata.backdrop(for: media, pixelWidth: Self.width)
         guard let url = backdrop ?? (showing == nil ? media.bannerImage : nil), url != showing, await show(url) else { return }
         HomeBannerPictures.remember(url, for: media.id)
     }

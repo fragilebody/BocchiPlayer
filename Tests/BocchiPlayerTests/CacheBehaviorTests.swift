@@ -320,7 +320,7 @@ private final class StubTMDB: URLProtocol {
         let tmdb = client(TestClock()), media = makeMedia()
         let place = TMDBPlacement(tvID: 1, season: nil, episodeOffset: 0, movieID: nil)
         func look(_ media: ALMedia, _ placement: @escaping TMDBMetadata.Placement) async -> TMDBDetails? {
-            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, changed: { _ in })
+            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, banner: { _, _ in nil }, changed: { _ in })
         }
         StubTMDB.state.withLock { $0.fails = true }
         #expect(await look(media) { _ in place } == nil)

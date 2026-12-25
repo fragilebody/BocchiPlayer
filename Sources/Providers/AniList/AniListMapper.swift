@@ -72,8 +72,8 @@ nonisolated enum AnimeID: Equatable, Hashable, Sendable {
 
 nonisolated enum AniListMapper {
     /// `mappings` (from ani.zip) adds the TV databases' ids, for skip-segment services that go by them.
-    /// `tmdb`, when TMDB has the entry, comes first for the description, backdrop, logo and cast; the
-    /// title and poster stay AniList's.
+    /// `tmdb`, when TMDB has the entry, comes first for the backdrop, logo and cast; the title, poster and
+    /// description stay AniList's.
     static func item(_ m: ALMedia, language: TitleLanguage, history: WatchHistory.Snapshot? = nil,
                      mappings: AniZipMappings? = nil, tmdb: TMDBDetails? = nil) -> MediaItem {
         let id = AnimeID.media(m.id).string
@@ -93,7 +93,7 @@ nonisolated enum AniListMapper {
             id: id,
             title: m.title.display(language),
             kind: m.isMovie ? .movie : .series,
-            overview: tmdb?.overview ?? m.plainDescription,
+            overview: overview(m, tmdb: tmdb),
             year: m.seasonYear ?? m.startDate?.year,
             endYear: m.endDate?.year,
             seriesStatus: m.isAiring ? .airing : (m.isFinished ? .ended : nil),
@@ -103,6 +103,7 @@ nonisolated enum AniListMapper {
             isPlayed: m.mediaListEntry?.status == .completed || (m.isMovie && (resume?.isPlayed ?? false)),
             isFavorite: m.isFavourite ?? false,
             lastPlayedDate: m.mediaListEntry?.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            seasonName: m.isMovie ? nil : seasonName(m, tmdb: tmdb),
             communityRating: m.averageScore.map { Double($0) / 10 },
             officialRating: formatLabel(m.format),
             genres: m.genres ?? [],
@@ -110,6 +111,24 @@ nonisolated enum AniListMapper {
             providerIDs: providers,
             people: tmdb?.people ?? []
         )
+    }
+
+    /// AniList's description, which is of this season; TMDB's is mostly of how the show began. One that says
+    /// next to nothing ("The third season of…") gives way to TMDB's of the same season.
+    static func overview(_ m: ALMedia, tmdb: TMDBDetails?) -> String? {
+        let own = m.plainDescription
+        let length = own?.replacing(#/\(Source:[^)]*\)/#, with: "").count ?? 0
+        if length >= shortDescription { return own }
+        return tmdb?.ownOverview ?? own ?? tmdb?.overview
+    }
+
+    /// Characters. Of 200 popular anime, 6 have a shorter one, and all of those say only which season it is.
+    private static let shortDescription = 100
+
+    /// "Season 4", for one season of several.
+    static func seasonName(_ m: ALMedia, tmdb: TMDBDetails?) -> String? {
+        SeasonName.of([m.title.english, m.title.romaji].compactMap { $0 },
+                      show: tmdb?.isShared == true ? tmdb?.show?.name : nil, number: tmdb?.tvdbSeason)
     }
 
     /// Every episode that can be played (aired so far), numbered as AniList counts them. Each field
@@ -121,6 +140,7 @@ nonisolated enum AniListMapper {
         let progress = m.mediaListEntry?.progress ?? 0
         let completed = m.mediaListEntry?.status == .completed
         let series = m.title.display(language)
+        let season = m.isMovie ? nil : seasonName(m, tmdb: tmdb)
         let airing = Dictionary((m.airingSchedule?.nodes ?? []).map { ($0.episode, $0.airingAt) }, uniquingKeysWith: { a, _ in a })
         var providers: [String: String] = ["anilist": String(m.id)]
         if let mal = m.idMal { providers["mal"] = String(mal) }
@@ -166,7 +186,7 @@ nonisolated enum AniListMapper {
                 lastPlayedDate: watched?.updatedAt,
                 seriesName: series,
                 seriesId: AnimeID.media(m.id).string,
-                seasonNumber: nil,
+                seasonName: season,
                 episodeNumber: number,
                 genres: m.genres ?? [],
                 artwork: artwork,
