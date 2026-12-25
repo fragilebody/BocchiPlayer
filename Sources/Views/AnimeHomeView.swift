@@ -176,6 +176,7 @@ struct HomeBanner: View {
     @State private var isScrolledIntoView = true
     /// The picture shown, which stays until the next one is loaded.
     @State private var picture: CGImage?
+    @State private var anchor = CrossfadeImage.Anchor.center
 
     /// How long each anime shows.
     private static let interval: Duration = .seconds(8)
@@ -199,7 +200,7 @@ struct HomeBanner: View {
             (Color(hex: current.coverImage?.color) ?? .black)
                 .frame(height: Self.height)
                 .frame(maxWidth: .infinity)
-                .overlay { CrossfadeImage(image: picture) }
+                .overlay { CrossfadeImage(image: picture, anchor: anchor) }
                 .clipped()
                 .overlay {
                     LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
@@ -268,6 +269,7 @@ struct HomeBanner: View {
                let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false) {
                 guard !Task.isCancelled else { return }
                 picture = loaded
+                anchor = .forBackdrop(request.url, else: .center)
                 showing = remembered
             }
             // The season's own or TMDB's backdrop where there is one (the feed fetched it ahead), else
@@ -281,6 +283,7 @@ struct HomeBanner: View {
             }
             if let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false), !Task.isCancelled {
                 picture = loaded
+                anchor = .forBackdrop(request.url, else: .center)
                 HomeBannerPictures.remember(url, for: current.id)
             }
         }
