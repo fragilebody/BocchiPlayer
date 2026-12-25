@@ -196,7 +196,7 @@ private final class StubKitsu: URLProtocol {
         let client = TMDBClient(token: "a.b", session: URLSession(configuration: config), folder: nil)
         func backdrop(_ media: ALMedia, _ place: TMDBPlacement?) async -> String? {
             await TMDBMetadata.details(for: media, mappings: nil, client: client, placement: { _ in place },
-                                       backdrop: { _, placed, _ in "https://k/\(placed?.tvID ?? 0).jpg" }, changed: { _ in })?.backdropToken
+                                       backdrop: { _, placed, _, _ in "https://k/\(placed?.tvID ?? 0).jpg" }, changed: { _ in })?.backdropToken
         }
         #expect(await backdrop(makeMedia(), TMDBPlacement(tvID: 1, season: 1, episodeOffset: 0, movieID: nil)) == "https://k/1.jpg")
         #expect(await backdrop(makeMedia(), nil) == "https://k/0.jpg")

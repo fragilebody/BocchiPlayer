@@ -2,7 +2,7 @@
 //  BackdropClient.swift
 //  BocchiPlayer
 //
-//  The backdrop of a series from another service than TMDB. Our server (backdrops.invalid) picks it and says where
+//  The backdrop of a series from another service than TMDB, whose own goes first while only one season is out. Our server (backdrops.invalid) picks it and says where
 //  it is; the picture itself comes from that service. Crunchyroll and Netflix have one for a whole show, mostly of
 //  its newest season, so an older season takes Kitsu's banner, which is its own.
 //
@@ -35,10 +35,20 @@ nonisolated struct BackdropClient: Sendable {
         AnimeCatalog.defaultFolder?.deletingLastPathComponent().appendingPathComponent("Backdrops", isDirectory: true)
     }
 
-    /// - Parameter placed: Where the series is at TMDB; nil when the anime id list doesn't have it, mostly as its
-    ///   season is new.
-    func backdrop(for media: ALMedia, placed: TMDBPlacement?, _ use: TMDBClient.Use = .init()) async -> String? {
+    /// - Parameters:
+    ///   - placed: Where the series is at TMDB; nil when the anime id list doesn't have it, mostly as its season
+    ///     is new.
+    ///   - hasTMDBs: Whether TMDB has one.
+    /// - Returns: Nil when there is none, or TMDB's is better.
+    func backdrop(for media: ALMedia, placed: TMDBPlacement?, hasTMDBs: Bool = false, _ use: TMDBClient.Use = .init()) async -> String? {
         let question = Question(media, placed)
+        if question.season == .only, hasTMDBs {
+            // A card can't tell that the next season is only announced: kept for it, as "none".
+            if placed?.hasNewerSeason == true, media.relations != nil, !use.keptOnly {
+                _ = await kept.answer(media.id, question: "tmdb", .init()) { .init(address: nil) }
+            }
+            return nil
+        }
         // A card knows neither all links nor the sequels: what the page found out is better.
         let answer = await kept.answer(media.id, question: media.relations == nil ? nil : question.query, use) { [session] in
             try await Self.fetch(question, session)
@@ -52,6 +62,7 @@ nonisolated struct BackdropClient: Sendable {
 
     /// What the server needs to know.
     struct Question: Sendable {
+        /// `only`: no other season is out.
         enum Season: String, Sendable { case only, newest, older }
 
         let season: Season
@@ -68,8 +79,14 @@ nonisolated struct BackdropClient: Sendable {
         }
 
         /// The newest is the last that has begun: the id list has seasons that are only announced, too.
-        private static func season(_ media: ALMedia, _ placed: TMDBPlacement?) -> Season {
+        static func season(_ media: ALMedia, _ placed: TMDBPlacement?) -> Season {
             if let placed, !placed.isShared { return .only }
+            let season = amongSeveral(media, placed)
+            // The later ones are only announced.
+            return season == .newest && placed?.hasOlderSeason == false ? .only : season
+        }
+
+        private static func amongSeveral(_ media: ALMedia, _ placed: TMDBPlacement?) -> Season {
             let sequels = media.relations?.edges?.filter { $0.relationType == "SEQUEL" }.map(\.node)
             if let sequels, sequels.contains(where: { $0.status != "NOT_YET_RELEASED" }) { return .older }
             guard let placed else { return .newest }

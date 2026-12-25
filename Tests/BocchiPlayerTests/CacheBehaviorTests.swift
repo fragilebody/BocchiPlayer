@@ -320,7 +320,7 @@ private final class StubTMDB: URLProtocol {
         let tmdb = client(TestClock()), media = makeMedia()
         let place = TMDBPlacement(tvID: 1, season: nil, episodeOffset: 0, movieID: nil)
         func look(_ media: ALMedia, _ placement: @escaping TMDBMetadata.Placement) async -> TMDBDetails? {
-            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, backdrop: { _, _, _ in nil }, changed: { _ in })
+            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, backdrop: { _, _, _, _ in nil }, changed: { _ in })
         }
         StubTMDB.state.withLock { $0.fails = true }
         #expect(await look(media) { _ in place } == nil)
@@ -348,7 +348,7 @@ private final class StubTMDB: URLProtocol {
         let page = { @Sendable in
             await TMDBMetadata.details(for: makeMedia(), mappings: nil, client: tmdb,
                                        placement: { _ in TMDBPlacement(tvID: 1, season: 1, episodeOffset: 0, movieID: nil) },
-                                       backdrop: { _, _, _ in nil }, waitingAtMost: .milliseconds(100), changed: { _ in told.withLock { $0 += 1 } })
+                                       backdrop: { _, _, _, _ in nil }, waitingAtMost: .milliseconds(100), changed: { _ in told.withLock { $0 += 1 } })
         }
         _ = await page()
         try await Task.sleep(for: .milliseconds(500))

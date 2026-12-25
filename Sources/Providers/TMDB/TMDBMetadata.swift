@@ -6,8 +6,8 @@
 //  for skip segments (Fribb/anime-lists: series, season and episode offset, or the film), so a
 //  second cour TMDB keeps in season 1 gets episodes 13 onwards.
 //
-//  Its backdrop comes from elsewhere first (`BackdropClient`): Crunchyroll's or Netflix's picture of the show, or
-//  the season's own at Kitsu for one season of several.
+//  Its backdrop is TMDB's while only one season is out. Of several, it comes from elsewhere first (`BackdropClient`):
+//  Crunchyroll's or Netflix's picture of the show for the newest, or the season's own at Kitsu.
 //
 
 import Foundation
@@ -27,7 +27,7 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
     var isShared = false
     /// The season at TVDB.
     var tvdbSeason: Int?
-    /// The address of a backdrop from another service.
+    /// The address of a backdrop from another service, when that goes before TMDB's.
     var otherBackdrop: String?
 
     /// TMDB's episode for the entry's episode `number`.
@@ -50,7 +50,10 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
     }
 
     var backdropToken: String? {
-        if let otherBackdrop { return otherBackdrop }
+        otherBackdrop ?? tmdbBackdrop
+    }
+
+    var tmdbBackdrop: String? {
         let images = show?.images ?? movie?.images
         return TMDBImage.token(images?.bestBackdrop ?? show?.backdrop_path ?? movie?.backdrop_path, .backdrop)
     }
@@ -79,14 +82,15 @@ nonisolated enum TMDBMetadata {
     /// By the anime id list.
     static let placed: Placement = { try await AnimeIDMap.shared.tmdbPlacement(aniList: $0) }
 
-    /// The address of an entry's backdrop at another service, by where the anime id list places the entry.
-    typealias Backdrop = @Sendable (ALMedia, TMDBPlacement?, TMDBClient.Use) async -> String?
+    /// The address of an entry's backdrop at another service, by where the anime id list places the entry and whether
+    /// TMDB has one.
+    typealias Backdrop = @Sendable (ALMedia, TMDBPlacement?, Bool, TMDBClient.Use) async -> String?
     static let otherBackdrop: Backdrop = {
         #if DEBUG
         // Tests run in the app: their made-up anime are neither asked for nor kept.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
         #endif
-        return await BackdropClient.shared.backdrop(for: $0, placed: $1, $2)
+        return await BackdropClient.shared.backdrop(for: $0, placed: $1, hasTMDBs: $2, $3)
     }
 
     /// `media`'s TMDB data, or nil when TMDB is off or has nothing for it.
@@ -134,21 +138,23 @@ nonisolated enum TMDBMetadata {
         } else {
             guard let placed, let tvID = placed.tvID else {
                 // Mostly a season so new that the list doesn't have it yet.
-                details.otherBackdrop = isListKnown ? await backdrop(media, nil, use) : nil
+                details.otherBackdrop = isListKnown ? await backdrop(media, nil, false, use) : nil
                 return (details.isEmpty ? nil : details, isListKnown)
             }
             details.seasonNumber = placed.season
             details.episodeOffset = placed.episodeOffset
             details.isShared = placed.isShared
             details.tvdbSeason = placed.tvdbSeason
-            async let other = backdrop(media, placed, use)
+            // With one season out, TMDB's goes first, and nobody else is asked when it has one.
+            let isOnlySeason = BackdropClient.Question.season(media, placed) == .only
+            async let other = isOnlySeason ? nil : backdrop(media, placed, false, use)
             async let show = client.show(tvID, use)
             if includesEpisodes, let number = placed.season {
                 details.season = await client.season(number, of: tvID, use,
                                                      needing: episode.map { $0 + placed.episodeOffset })
             }
             details.show = await show
-            details.otherBackdrop = await other
+            details.otherBackdrop = isOnlySeason ? await backdrop(media, placed, details.tmdbBackdrop != nil, use) : await other
         }
         return (details.isEmpty ? nil : details, details.show != nil || details.movie != nil)
     }

@@ -14,8 +14,9 @@ import Testing
 @Suite(.serialized, .timeLimit(.minutes(1))) struct BackdropTests {
     private let clock = TestClock()
     private let show = TMDBPlacement(tvID: 7, season: 1, episodeOffset: 0, movieID: nil)
-    private let newest = TMDBPlacement(tvID: 7, season: 1, episodeOffset: 12, movieID: nil, isShared: true)
-    private let older = TMDBPlacement(tvID: 7, season: 1, episodeOffset: 0, movieID: nil, isShared: true, hasNewerSeason: true)
+    private let newest = TMDBPlacement(tvID: 7, season: 1, episodeOffset: 12, movieID: nil, isShared: true, hasOlderSeason: true)
+    private let older = TMDBPlacement(tvID: 7, season: 2, episodeOffset: 0, movieID: nil, isShared: true, hasNewerSeason: true, hasOlderSeason: true)
+    private let first = TMDBPlacement(tvID: 7, season: 1, episodeOffset: 0, movieID: nil, isShared: true, hasNewerSeason: true)
 
     private func client(folder: URL? = nil) -> BackdropClient {
         StubServer.state.withLock { $0 = .init() }
@@ -61,6 +62,21 @@ import Testing
         #expect(season(media(sequel: "RELEASING"), show) == .only)
         // A card knows no sequels.
         #expect(season(media(nil), older) == .older && season(media(nil, status: "RELEASING"), older) == .newest)
+    }
+
+    /// The user's choice: nobody else is asked, as TMDB's picture can't be of another season.
+    @Test func withOneSeasonOutTMDBsGoesFirst() async {
+        let backdrops = client()
+        #expect(BackdropClient.Question.season(media(sequel: "NOT_YET_RELEASED"), first) == .only)
+        #expect(BackdropClient.Question.season(media(status: "RELEASING"), first) == .only)
+        #expect(BackdropClient.Question.season(media(sequel: "FINISHED"), first) == .older)
+        #expect(await backdrops.backdrop(for: media(), placed: show, hasTMDBs: true) == nil)
+        #expect(await backdrops.backdrop(for: media(sequel: "NOT_YET_RELEASED"), placed: first, hasTMDBs: true) == nil)
+        // A card can't tell, and shows what the page does.
+        #expect(await backdrops.backdrop(for: media(nil), placed: first) == nil)
+        #expect(asked.isEmpty)
+        #expect(await backdrops.backdrop(for: media(), placed: show) == "https://img/1.jpg")
+        #expect(await backdrops.backdrop(for: media(), placed: newest, hasTMDBs: true) == "https://img/1.jpg")
     }
 
     @Test func anAnswerIsKept() async {
