@@ -433,7 +433,8 @@ extension CatalogCacheTests {
     @MainActor @Test func anEditFromBeforeSwitchingAccountsStaysOutOfTheNewOne() async throws {
         let anilist = FakeEntry(watching(5))
         anilist.serve()
-        StubAniList.state.withLock { $0.delay = 0.2 }
+        // The account is switched before the answer comes, also when other tests hold up the main thread.
+        StubAniList.state.withLock { $0.delay = 1 }
         let catalog = makeCatalog(clock: TestClock())
         catalog.viewer = ALViewer(id: 5, name: "kita")
         let edit = Task { try await catalog.edit(7, by: .user) { _ in .change(.init(progress: 6)) } }
