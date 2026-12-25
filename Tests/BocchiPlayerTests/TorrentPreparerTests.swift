@@ -53,7 +53,7 @@ import KitaCore
         }
     }
 
-    private static func result(_ hash: String, _ title: String = "Show - 02") -> TorrentResult {
+    static func result(_ hash: String, _ title: String = "Show - 02") -> TorrentResult {
         TorrentResult(title: title, link: "magnet:?xt=urn:btih:\(hash)", hash: hash, seeders: 5)
     }
     private static let a = String(repeating: "a", count: 40), b = String(repeating: "b", count: 40)
@@ -133,7 +133,7 @@ import KitaCore
         handle.connectPeer(host: "127.0.0.1", port: seeder.listenPort)
         try await session.wait { handle.hasMetadata }
         #expect(session.service.torrents.isEmpty)
-        _ = try session.service.playbackSource(for: handle, file: try #require(handle.files.first))
+        _ = try await session.service.playbackSource(for: handle, file: try #require(handle.files.first))
         session.preparer.check(current: items.next, isPlaying: true)
         #expect(session.service.torrents == [handle])
 
@@ -372,7 +372,7 @@ import KitaCore
         let opened = try await session.service.open(.magnet(picked.link))
         #expect(opened == handle)
         let file = try #require(handle.files.first { $0.name.contains("02") })
-        let source = try session.service.playbackSource(for: handle, file: file, downloadOthers: true, startSeconds: 30)
+        let source = try await session.service.playbackSource(for: handle, file: file, downloadOthers: true, startSeconds: 30)
         #expect(source.input != nil && source.sourceId == "\(handle.infoHash):\(file.index)")
         // Both of its files, though none was wanted while it was prepared.
         try await session.wait { handle.files.allSatisfy { $0.progress >= 1 } }

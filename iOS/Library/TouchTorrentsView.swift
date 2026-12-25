@@ -12,6 +12,7 @@ import TorrentKit
 struct TouchTorrentsView: View {
     @ObservedObject private var manager = TorrentManager.shared
     @State private var removing: TorrentRemoval?
+    @State private var unkeeping: TorrentManager.Row?
 
     var body: some View {
         List(manager.rows) { row in
@@ -19,6 +20,7 @@ struct TouchTorrentsView: View {
                 .contentShape(.rect)
                 .contextMenu {
                     pauseButton(row)
+                    keepButton(row)
                     if let mediaId = row.mediaId {
                         Button("Show Anime", systemImage: "info.circle") { BocchiNavigation.shared.show(mediaId: mediaId) }
                     }
@@ -52,12 +54,24 @@ struct TouchTorrentsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.message) }
+        .alert("Stop keeping “\(unkeeping?.name ?? "")”?", item: $unkeeping) { row in
+            Button("Stop Keeping", role: .destructive) { manager.setKeep(false, row.hash) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Its files are deleted the next time the app opens.") }
     }
 
     private func pauseButton(_ row: TorrentManager.Row) -> some View {
-        Button(row.status.isPaused ? "Resume" : "Pause", systemImage: row.status.isPaused ? "play" : "pause") {
-            if row.status.isPaused { manager.resume(row.hash) } else { manager.pause(row.hash) }
+        // One that waits for Wi-Fi goes on by itself.
+        let isPaused = row.status.isPaused && !row.isWaiting
+        return Button(isPaused ? "Resume" : "Pause", systemImage: isPaused ? "play" : "pause") {
+            if isPaused { manager.resume(row.hash) } else { manager.pause(row.hash) }
         }
+    }
+
+    private func keepButton(_ row: TorrentManager.Row) -> some View {
+        Toggle("Keep on Disk", systemImage: "square.and.arrow.down", isOn: Binding(get: { row.keep }, set: { keep in
+            if !keep, !BocchiSettings.shared.keepFiles { unkeeping = row } else { manager.setKeep(keep, row.hash) }
+        }))
     }
 
     private func ask(_ row: TorrentManager.Row) { removing = TorrentRemoval(rows: [row], hasFiles: manager.knowsFiles(row.hash)) }

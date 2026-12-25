@@ -8,9 +8,9 @@
 
 import Foundation
 import KitaCore
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
-import UniformTypeIdentifiers
 #endif
 
 enum LibraryLayout: String, CaseIterable, Identifiable {
@@ -245,13 +245,15 @@ enum LibraryActions {
         }
     }
 
+    static let videoTypes = [.movie] + BocchiConstants.Torrent.videoExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+
     #if os(macOS)
     /// File ▸ Add to Library…: videos and folders, added where they are.
     static func add() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.movie] + BocchiConstants.Torrent.videoExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = videoTypes
         panel.prompt = "Add"
         panel.message = "Choose videos or folders. They stay where they are, and new videos in a folder show up by themselves."
         guard panel.runModal() == .OK else { return }

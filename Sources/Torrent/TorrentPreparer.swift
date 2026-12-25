@@ -41,6 +41,8 @@ final class TorrentPreparer {
             return
         }
         drop()
+        // Not before the user agreed to mobile data: nobody has chosen this one.
+        guard service.askFirst == nil else { return }
         // One the session has already is being taken care of.
         guard service.engine.torrent(infoHash: hash) == nil else { return }
         service.preparedHash = hash

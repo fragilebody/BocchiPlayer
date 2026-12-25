@@ -19,6 +19,8 @@ nonisolated enum LibraryScanner {
         /// What earlier scans found, to notice what is gone and what is only out of reach.
         var known: [String: LibraryRecord]
         var namesKnown: Set<String>
+        /// Folders and files that couldn't be opened (`LibraryStore.closed`).
+        var closed: Set<String> = []
     }
 
     struct Result: Sendable {
@@ -44,7 +46,7 @@ nonisolated enum LibraryScanner {
             records[path] = record
         }
 
-        var unreachableRoots = Set((request.folders + request.files).filter { !isReachable($0) })
+        var unreachableRoots = Set((request.folders + request.files).filter { request.closed.contains($0) || !isReachable($0) })
         for folder in request.folders where !unreachableRoots.contains(folder) {
             // Paths as the folder's is written, also when it is reached through a link: torrents' files
             // and the user's removals are told by their path.

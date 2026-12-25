@@ -40,14 +40,17 @@ final class TorrentLibrary: ObservableObject {
     /// By path. The clean-up at launch leaves these alone.
     @Published private(set) var leftFiles: [String: LeftFile] = [:]
     private let folder: URL?
+    private let paths: StoredPaths
     /// What was remembered couldn't be read, now or at an earlier launch: files may be here that nothing
     /// accounts for anymore, so none may be deleted for that.
     private(set) var hasLostTrack = false
 
-    init(folder: URL? = TorrentLibrary.defaultFolder) {
+    init(folder: URL? = TorrentLibrary.defaultFolder, paths: StoredPaths = .app) {
         self.folder = folder
+        self.paths = paths
         entries = read("library.json") ?? [:]
-        leftFiles = read(Self.leftFilesName) ?? [:]
+        let left: [String: LeftFile] = read(Self.leftFilesName) ?? [:]
+        leftFiles = Dictionary(left.map { (paths.path($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// One that can't be read is set aside, as the next change writes a new one.
@@ -136,7 +139,9 @@ final class TorrentLibrary: ObservableObject {
     private static let leftFilesName = "left-files.json"
 
     @discardableResult
-    private func saveLeftFiles() -> Bool { write(leftFiles, Self.leftFilesName) }
+    private func saveLeftFiles() -> Bool {
+        write(Dictionary(leftFiles.map { (paths.stored($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }), Self.leftFilesName)
+    }
 
     private func save() { write(entries, "library.json") }
 

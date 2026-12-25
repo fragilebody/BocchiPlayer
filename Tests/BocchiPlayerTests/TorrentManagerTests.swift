@@ -22,7 +22,8 @@ import KitaCore
         let service: TorrentService
         let manager: TorrentManager
 
-        init(root: URL? = nil) throws {
+        /// - Parameter isMoving: As on iOS, where `root` is the app's folder and has another path after an update.
+        init(root: URL? = nil, isMoving: Bool = false) throws {
             let root = root ?? self.root
             downloads = root.appendingPathComponent("Downloads")
             let data = root.appendingPathComponent("Data")
@@ -30,9 +31,9 @@ import KitaCore
             var settings = TorrentSettings()
             settings.loopbackOnly = true
             settings.extraTrackers = ["udp://127.0.0.1:9/announce"]
-            library = TorrentLibrary(folder: data)
+            library = TorrentLibrary(folder: data, paths: StoredPaths(home: isMoving ? root.path : nil))
             service = TorrentService(settings: settings, folder: downloads)
-            manager = TorrentManager(service: service, library: library, ownFolder: downloads)
+            manager = TorrentManager(service: service, library: library, ownFolder: downloads, movesWithApp: isMoving)
         }
 
         var home: URL { downloads.deletingLastPathComponent() }
@@ -111,6 +112,108 @@ import KitaCore
         #expect(next.exists("Show - 01.mkv") && next.exists("Batch/Batch - 01.mkv") && next.exists("Batch/Batch - 02.mkv"))
         #expect(!next.exists("nobody's.mkv"))
         next.service.engine.shutdown()
+    }
+
+    /// iOS moves the app's folder when it updates the app. The clean-up at launch must not take what was kept for leftovers.
+    @Test func keptFilesOutliveTheAppsFolderMoving() async throws {
+        let session = try Session(isMoving: true)
+        let kept = try await session.addFinished("Kept", files: ["Kept - 01.mkv", "Kept - 02.mkv"], mediaId: 5)
+        let left = try await session.addFinished("Left - 01.mkv", mediaId: 6)
+        _ = try await session.addFinished("Streamed - 01.mkv", mediaId: 7)
+        session.library.setKeep(true, kept.infoHash)
+        session.manager.remove(left.infoHash, deleteFiles: false)
+        try Data("x".utf8).write(to: session.downloads.appendingPathComponent("nobody's.mkv"))
+        try await session.saveResumeData()
+        session.service.engine.shutdown()
+        let moved = session.home.deletingLastPathComponent().appendingPathComponent("torrents-moved-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: session.home, to: moved)
+        defer { try? FileManager.default.removeItem(at: moved) }
+
+        let next = try Session(root: moved, isMoving: true)
+        next.manager.restore(keepFiles: false)
+        #expect(next.exists("Kept/Kept - 01.mkv") && next.exists("Kept/Kept - 02.mkv") && next.exists("Left - 01.mkv"))
+        #expect(!next.exists("nobody's.mkv"))
+        try await next.wait { !next.exists("Streamed - 01.mkv") }
+        #expect(next.library.leftFiles.keys.map { $0 } == [next.downloads.appendingPathComponent("Left - 01.mkv").path])
+        #expect(next.library.entries.keys.map { $0 } == [kept.infoHash])
+        let restored = try #require(next.service.engine.torrent(infoHash: kept.infoHash))
+        try await next.wait { restored.status.state == .seeding }
+        #expect(restored.savePath.standardizedFileURL.path == next.downloads.standardizedFileURL.path)
+        next.service.engine.shutdown()
+    }
+
+    // MARK: - When torrents may run (iOS)
+
+    @Test func torrentsFollowTheRule() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let shared = try await session.addFinished("Show - 01.mkv")
+        let paused = try await session.addFinished("Show - 02.mkv")
+        session.manager.pause(paused.infoHash)
+        session.manager.rule = TorrentRule()
+        #expect(!shared.status.isPaused && !session.manager.isSuspended)
+
+        // Seeding waits for Wi-Fi, also when the user allowed mobile data.
+        session.manager.rule = TorrentRule(network: .mobile, allowsMobileData: true)
+        try await session.wait { shared.status.isPaused }
+        #expect(session.manager.waiting == [shared.infoHash] && !session.manager.isSuspended)
+        session.manager.rule = TorrentRule(network: .mobile)
+        #expect(session.manager.isSuspended)
+
+        // The user's own pause stays.
+        session.manager.rule = TorrentRule()
+        try await session.wait { !shared.status.isPaused }
+        #expect(paused.status.isPaused && session.manager.waiting.isEmpty && !session.manager.isSuspended)
+
+        // Nothing goes on once the app is left, and one paused meanwhile stays so.
+        session.manager.rule = TorrentRule(isAppOpen: false)
+        #expect(session.manager.isSuspended)
+        session.manager.pause(shared.infoHash)
+        session.manager.rule = TorrentRule()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(shared.status.isPaused && !session.manager.isSuspended)
+        session.service.engine.shutdown()
+    }
+
+    /// With the app left, iOS lets what is kept go on, and only that.
+    @Test func onlyWhatIsKeptGoesOnWithATask() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        let handles = try ["Kept", "Streamed"].map { name in
+            let folder = session.root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let video = folder.appendingPathComponent("\(name) - 01.mkv")
+            try Data(repeating: 9, count: 300_000).write(to: video)
+            return try session.service.engine.add(.torrentFile(TorrentEngine.makeTorrent(for: video, pieceSize: 16_384)), savePath: session.downloads)
+        }
+        session.library.note(handle: handles[0], mediaId: 1, title: "Kept", keep: true)
+        session.library.note(handle: handles[1], mediaId: 2, title: "Streamed")
+        try await session.wait { handles.allSatisfy { $0.status.state == .downloading } }
+        session.manager.rule = TorrentRule(isAppOpen: false, hasTask: true)
+        try await session.wait { handles[1].status.isPaused }
+        #expect(!handles[0].status.isPaused && !session.manager.isSuspended)
+        // On mobile data it waits too, and the list says so.
+        session.manager.rule = TorrentRule(network: .mobile, allowsMobileData: true)
+        try await session.wait { handles[0].status.isPaused }
+        session.manager.rule = TorrentRule(network: .mobile)
+        #expect(session.manager.rows.count == 2 && session.manager.rows.allSatisfy(\.isWaiting))
+        session.service.engine.shutdown()
+    }
+
+    /// Nothing is added, and no other joined, for a user who doesn't want to use mobile data.
+    @Test func noTorrentGoesBeforeTheUserAgreed() async throws {
+        let session = try Session()
+        defer { try? FileManager.default.removeItem(at: session.home) }
+        session.service.askFirst = { throw CancellationError() }
+        let magnet = "magnet:?xt=urn:btih:" + String(repeating: "a", count: 40)
+        await #expect(throws: CancellationError.self) { try await session.service.open(.magnet(magnet)) }
+        TorrentPreparer(service: session.service).prepare(TorrentPreparerTests.result(String(repeating: "b", count: 40)))
+        #expect(session.service.engine.torrents.isEmpty && session.service.preparedHash == nil)
+
+        // What is on disk needs none.
+        let done = try await session.addFinished("Show - 01.mkv")
+        #expect(try await session.service.playbackSource(for: done, file: try #require(done.files.first)).input == nil)
+        session.service.engine.shutdown()
     }
 
     /// Added again to stream another of its episodes, the batch is cleared at the next launch, but not what was to stay.

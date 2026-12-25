@@ -28,7 +28,11 @@ nonisolated final class TorrentService: @unchecked Sendable {
     private struct State {
         var folder: URL
         var preparedHash: String?
+        var openedHash: String?
+        var askFirst: Permission?
     }
+    /// Throws when the user says no.
+    typealias Permission = @MainActor @Sendable () async throws -> Void
     private let state: OSAllocatedUnfairLock<State>
     private let memoryFile: URL?
     /// Of the last session. Its port is used while Settings leave the port to the system.
@@ -77,6 +81,15 @@ nonisolated final class TorrentService: @unchecked Sendable {
         set { state.withLock { $0.preparedHash = newValue } }
     }
 
+    /// The torrent last opened to be played, which may still be waiting for its file list.
+    var openedHash: String? { state.withLock { $0.openedHash } }
+
+    /// Set while a torrent may only use the network once the user was asked: the iPhone on mobile data.
+    var askFirst: Permission? {
+        get { state.withLock { $0.askFirst } }
+        set { state.withLock { $0.askFirst = newValue } }
+    }
+
     /// The user's torrents: all but the one that is only prepared.
     var torrents: [TorrentHandle] {
         let prepared = preparedHash
@@ -98,7 +111,9 @@ nonisolated final class TorrentService: @unchecked Sendable {
 
     /// Adds a torrent (or finds the one already added) and waits for its file list.
     func open(_ source: TorrentSource) async throws -> TorrentHandle {
+        try await askFirst?()
         let handle = try add(source)
+        state.withLock { $0.openedHash = handle.infoHash }
         try await handle.waitForMetadata(timeout: BocchiConstants.Torrent.metadataTimeout)
         return handle
     }
@@ -124,13 +139,15 @@ nonisolated final class TorrentService: @unchecked Sendable {
     ///   - downloadOthers: Keep downloading the torrent's other files too (a batch kept on disk).
     ///   - startSeconds: Where the player will start: that part is fetched first.
     func playbackSource(for handle: TorrentHandle, file: TorrentFile, downloadOthers: Bool = false,
-                        startSeconds: Double = 0) throws -> PlaybackSource {
+                        startSeconds: Double = 0) async throws -> PlaybackSource {
         adopt(handle)
         let url = handle.url(of: file)
         let sourceId = "\(handle.infoHash):\(file.index)"
         if file.progress >= 1, FileManager.default.fileExists(atPath: url.path), !Self.forcesStreaming {
             return PlaybackSource(url: url, method: .directPlay, sourceId: sourceId)
         }
+        try await askFirst?()
+        state.withLock { $0.openedHash = handle.infoHash }
         if downloadOthers, handle.selectsNothing {
             // Prepared before it was chosen, when none of its files were wanted.
             let count = (handle.files.map(\.index).max() ?? file.index) + 1

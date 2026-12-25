@@ -104,6 +104,22 @@ struct RootView: View {
             #endif
         }
         .modifier(ErrorAlert(isOnTop: !TouchNavigation.shared.isShowingSettings))
+        .modifier(MobileDataQuestion())
+    }
+}
+
+private struct MobileDataQuestion: ViewModifier {
+    private let mobileData = MobileData.shared
+
+    func body(content: Content) -> some View {
+        // Closing it is an answer too, which the buttons give.
+        content.alert("Use mobile data?", isPresented: Binding(get: { mobileData.isAsking }, set: { _ in })) {
+            Button("Use Mobile Data") { mobileData.answer(.once) }
+            Button("Always Use It") { mobileData.answer(.always) }
+            Button("Cancel", role: .cancel) { mobileData.answer(.no) }
+        } message: {
+            Text("You're not on Wi-Fi. An episode from a torrent is often more than 1 GB. What you keep on disk waits for Wi-Fi.")
+        }
     }
 }
 

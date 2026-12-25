@@ -81,6 +81,8 @@ final class LibraryModel {
     /// What the Library asks of the rest of the app; tests answer for it.
     struct Surroundings {
         var downloadFolder: () -> URL
+        /// The user's folder in the app's own, always looked through: BocchiPlayer's in Files, on iOS.
+        var ownFolder: () -> String? = { nil }
         var torrents: () -> [TorrentManager.Video]
         /// Files removed torrents left, and what they were for.
         var leftFiles: () -> [String: TorrentLibrary.LeftFile]
@@ -215,9 +217,11 @@ final class LibraryModel {
     }
 
     func scan() async {
+        await store.reopen()
         let videos = around.torrents()
         let left = around.leftFiles()
         let downloads = around.downloadFolder().path
+        let folders = [downloads] + [around.ownFolder()].compactMap(\.self)
         noteTorrents(videos)
         // A torrent says what is finished: its files are full size, or nearly, long before.
         var skipped = store.removed
@@ -227,12 +231,12 @@ final class LibraryModel {
 
         let finished = videos.filter { $0.progress >= 1 }.map(\.path) + left.keys.filter { !isTorrents.contains($0) }
         let request = LibraryScanner.Request(
-            folders: [downloads] + store.folders.filter { $0 != downloads },
+            folders: folders + store.folders.filter { !folders.contains($0) },
             files: store.files + finished.filter { !LibraryStore.isInside($0, downloads) },
-            skipped: skipped, known: store.records, namesKnown: Set(names.keys))
+            skipped: skipped, known: store.records, namesKnown: Set(names.keys), closed: store.closed)
         let result = await LibraryScanner.scan(request)
         // Taken off the list while the folders were read: it stays off.
-        let roots = Set([downloads] + store.folders + store.files + finished)
+        let roots = Set(folders + store.folders + store.files + finished)
         var records = result.records.filter { !store.removed.contains($0.key) && roots.contains($0.value.root) }
         names.merge(result.names) { _, new in new }
         let checking = Set(videos.filter(\.isChecking).map(\.path))
@@ -453,8 +457,15 @@ final class LibraryModel {
         var folders: [String] = [], files: [String] = []
         for url in urls where url.isFileURL {
             var isFolder: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { continue }
-            if isFolder.boolValue { folders.append(url.path) } else if LibraryScanner.isVideo(url.path) { files.append(url.path) }
+            guard let path = store.open(url) else { continue }
+            let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
+            if exists, isFolder.boolValue {
+                folders.append(path)
+            } else if exists, LibraryScanner.isVideo(path) {
+                files.append(path)
+            } else {
+                store.close([path])
+            }
         }
         guard !folders.isEmpty || !files.isEmpty else { return false }
         store.add(folders: folders, files: files)
@@ -679,6 +690,13 @@ extension LibraryModel.Surroundings {
                 if let folder = DebugLibrary.downloads { return folder }
                 #endif
                 return BocchiSettings.downloadFolder
+             },
+             ownFolder: {
+                #if os(iOS)
+                URL.documentsDirectory.path
+                #else
+                nil
+                #endif
              },
              torrents: { TorrentManager.shared.videos },
              leftFiles: { TorrentLibrary.shared.leftFiles },

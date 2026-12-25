@@ -94,10 +94,19 @@ enum BocchiConstants {
         static let videoExtensions: Set<String> = ["mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "flv"]
         /// Where torrents are saved unless Settings say otherwise.
         static var defaultDownloadFolder: URL {
-            let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            #if os(iOS)
+            // iOS empties Caches when space runs low, also of what is to be kept.
+            return folder(in: .applicationSupportDirectory, "Downloads")
+            #else
+            return folder(in: .cachesDirectory, "Torrents")
+            #endif
+        }
+
+        static func folder(in directory: FileManager.SearchPathDirectory, _ name: String) -> URL {
+            let base = FileManager.default.urls(for: directory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
             return base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "BocchiPlayer", isDirectory: true)
-                .appendingPathComponent("Torrents", isDirectory: true)
+                .appendingPathComponent(name, isDirectory: true)
         }
         /// How long a torrent may take to send its file list before playback gives up.
         static let metadataTimeout: Duration = .seconds(90)

@@ -202,6 +202,7 @@ private struct TouchDisplaySettings: View {
 
 private struct TouchTorrentSettings: View {
     @ObservedObject private var settings = BocchiSettings.shared
+    @AppStorage(MobileData.alwaysKey) private var usesMobileData = false
 
     var body: some View {
         Form {
@@ -210,6 +211,11 @@ private struct TouchTorrentSettings: View {
                 Toggle("Download whole torrents", isOn: $settings.streamedDownload)
             } footer: {
                 Text("Streamed files are otherwise deleted the next time the app opens. Whole torrents include the rest of a batch, not only the episode playing.")
+            }
+            Section {
+                Toggle("Use mobile data without asking", isOn: $usesMobileData)
+            } footer: {
+                Text("For the episode you play. What you keep on disk, the rest of a torrent and seeding wait for Wi-Fi.")
             }
             Section("Seeding") {
                 Stepper("Up to \(settings.seedingLimit) torrents", value: $settings.seedingLimit, in: 0...50)

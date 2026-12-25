@@ -194,7 +194,7 @@ final class SourceResolver {
             if TorrentLibrary.shared.entries[handle.infoHash] == nil {
                 TorrentLibrary.shared.note(handle: handle, mediaId: media.id, title: title)
             }
-            let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
+            let source = try await torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
                                                      startSeconds: startSeconds)
             BufferingStatus.watch(handle, file: file, episode: (media, episode))
             return source
@@ -235,6 +235,8 @@ final class SourceResolver {
         let magnet = TorrentRanker.magnet(for: result, trackers: TrackerScraper.defaultTrackers)
         let hash = TorrentRanker.infoHash(of: result)
         Log.playback.notice("Opening \(result.title, privacy: .public)")
+        // Before the wait for peers begins.
+        try await torrents.askFirst?()
         PlaybackManager.shared.preparationMessage = "Finding peers…"
         let began = ContinuousClock.now
         leaveUnanswered(for: hash, attempt)
@@ -271,7 +273,7 @@ final class SourceResolver {
         }
         remember(ChosenTorrent(hash: handle.infoHash, magnet: magnet, title: result.title, isBatch: result.isBatch), for: media.id)
         TorrentLibrary.shared.note(handle: handle, mediaId: media.id, title: result.title)
-        let source = try torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
+        let source = try await torrents.playbackSource(for: handle, file: file, downloadOthers: downloadsOthers(handle),
                                                  startSeconds: startSeconds)
         if attempt.isCurrent { BufferingStatus.watch(handle, file: file, listTime: listTime, episode: (media, episode)) }
         return source

@@ -25,6 +25,8 @@ final class TorrentManager: ObservableObject {
         var mediaId: Int?
         var keep: Bool
         var savePath: URL
+        /// Held back until there is Wi-Fi.
+        var isWaiting = false
         var id: String { hash }
     }
 
@@ -42,16 +44,19 @@ final class TorrentManager: ObservableObject {
     private var doneVideos: [String: (entry: TorrentLibrary.Entry?, folder: URL, videos: [Video])] = [:]
     /// The app's own download folder, whose leftovers are deleted at launch.
     private let ownFolder: URL
+    /// The app's folder has another path after an update (iOS), so the torrents' files are always in today's.
+    private let movesWithApp: Bool
     /// The torrent playing as a stream: a status line now and then, and when its data stops.
     private var stallWatch = TorrentStallWatch()
     private var lastStreamStatus = Date.distantPast
     static let streamStatusInterval: TimeInterval = 30
 
     init(service: TorrentService = .shared, library: TorrentLibrary = .shared,
-         ownFolder: URL = BocchiConstants.Torrent.defaultDownloadFolder) {
+         ownFolder: URL = BocchiConstants.Torrent.defaultDownloadFolder, movesWithApp: Bool = StoredPaths.app.home != nil) {
         self.service = service
         self.library = library
         self.ownFolder = ownFolder
+        self.movesWithApp = movesWithApp
     }
 
     /// At launch: bring back the torrents of the last session and start watching them.
@@ -81,7 +86,7 @@ final class TorrentManager: ObservableObject {
             }
             do {
                 // Where the files were saved, not today's folder: Settings may have moved new downloads elsewhere.
-                let savePath = Self.savePath(inResumeData: data) ?? service.downloadFolder
+                let savePath = (movesWithApp ? nil : Self.savePath(inResumeData: data)) ?? service.downloadFolder
                 let handle = try service.engine.add(.resumeData(data), savePath: savePath)
                 // Its resume data may be from while another torrent streamed.
                 Self.hold(handle, false)
@@ -93,6 +98,8 @@ final class TorrentManager: ObservableObject {
                     // Adding a torrent starts it.
                     handle.pause()
                 }
+                // Quit on mobile data, when only the episode playing was wanted of it (`follow`).
+                if movesWithApp, entry.keep { Self.wantAll(of: handle) }
             } catch {
                 Log.playback.error("Could not restore torrent \(entry.title, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 library.forget(entry.hash)
@@ -202,6 +209,7 @@ final class TorrentManager: ObservableObject {
             let handle = service.engine.torrent(infoHash: hash)
             Log.playback.notice("Torrent \(hash, privacy: .public) metadata: \(self.displayName(hash), privacy: .public), \(handle?.files.count ?? 0) files")
             handle?.requestResumeData()
+            follow()
         case .finished(let hash):
             // "Has all it wants", said of one that wants nothing yet: prepared, or chosen a moment ago.
             guard hash != service.preparedHash, service.engine.torrent(infoHash: hash)?.selectsNothing != true else { return }
@@ -221,11 +229,13 @@ final class TorrentManager: ObservableObject {
     }
 
     private func tick() {
+        follow()
         let fresh = service.torrents.map { handle in
             let entry = library.entries[handle.infoHash]
             let status = handle.status
             return Row(hash: handle.infoHash, name: status.name.isEmpty ? entry?.title ?? handle.infoHash : status.name,
-                       status: status, mediaId: entry?.mediaId, keep: entry?.keep ?? false, savePath: handle.savePath)
+                       status: status, mediaId: entry?.mediaId, keep: entry?.keep ?? false, savePath: handle.savePath,
+                       isWaiting: rule?.network == .mobile && status.progress < 1 && waiting.contains(handle.infoHash))
         }.sorted { ($0.status.state == .seeding ? 1 : 0, $0.name) < ($1.status.state == .seeding ? 1 : 0, $1.name) }
         if fresh != rows { rows = fresh }
         enforceSeedingLimit()
@@ -344,6 +354,75 @@ final class TorrentManager: ObservableObject {
         handle.setMaxConnections(on ? heldConnections : 0)
     }
 
+    // MARK: - When torrents may run (iOS)
+
+    /// Nil: always.
+    var rule: TorrentRule? {
+        didSet { if rule != oldValue { tick() } }
+    }
+    /// Paused by the rule. They go on by themselves once it lets them.
+    private(set) var waiting: Set<String> = []
+    private(set) var isSuspended = false
+    /// The stream whose torrent's other files wait for Wi-Fi.
+    private var narrowed: String?
+
+    /// The torrent the user waits for: the episode playing isn't all there, or its file list is on the way.
+    private(set) var isNeededNow = false
+
+    /// Pauses and resumes the torrents, and the whole session, as `rule` says.
+    func follow() {
+        guard let rule else { return }
+        let playback = PlaybackManager.shared, stream = playingStream
+        let isOpening = playback.currentItem != nil && playback.currentSource == nil
+        let wanted = stream?.hash ?? (isOpening ? service.openedHash : nil)
+        // With the app left, a paused video is no reason to go on.
+        let isPlaying = rule.isAppOpen || isOpening || [.playing, .loading].contains(AetherPlayer.shared.playbackState)
+        var uses: [TorrentRule.Use] = [], still: Set<String> = []
+        isNeededNow = false
+        for handle in service.torrents {
+            let hash = handle.infoHash, status = handle.status, entry = library.entries[hash]
+            let use: TorrentRule.Use = if hash == wanted, isPlaying { .streaming }
+                else if !handle.hasMetadata { .fileList }
+                else if Self.isDone(status) || status.progress >= 1 { .sharing }
+                else { entry?.keep == true ? .keeping : .rest }
+            if use == .streaming { isNeededNow = !handle.files.contains { $0.index == stream?.index && $0.progress >= 1 } }
+            if !status.isPaused || waiting.contains(hash) { uses.append(use) }
+            if rule.allows(use) {
+                if waiting.contains(hash), entry?.isPaused != true { handle.resume() }
+            } else if !status.isPaused {
+                handle.pause()
+                still.insert(hash)
+            } else if waiting.contains(hash) {
+                still.insert(hash)
+            }
+        }
+        waiting = still
+        narrow(to: rule.network == .unlimited ? nil : stream)
+
+        guard isSuspended == rule.runs(for: uses) else { return }
+        isSuspended.toggle()
+        if isSuspended { service.engine.suspend() } else { service.engine.resume() }
+        Log.playback.notice("Torrents \(self.isSuspended ? "stopped" : "go on", privacy: .public): app \(rule.isAppOpen ? "open" : "left", privacy: .public), \(String(describing: rule.network), privacy: .public) network\(rule.hasTask ? ", with a task" : "", privacy: .public)")
+    }
+
+    /// On mobile data only the episode is downloaded, not the rest of its torrent.
+    private func narrow(to stream: (sourceId: String, hash: String, index: Int)?) {
+        guard narrowed != stream?.sourceId else { return }
+        if let old = narrowed?.split(separator: ":").first.map(String.init), old != stream?.hash, wantsAll(old),
+           let handle = service.engine.torrent(infoHash: old) { Self.wantAll(of: handle) }
+        narrowed = nil
+        guard let stream, wantsAll(stream.hash), let handle = service.engine.torrent(infoHash: stream.hash) else { return }
+        handle.selectOnly(fileIndex: stream.index)
+        narrowed = stream.sourceId
+    }
+
+    private func wantsAll(_ hash: String) -> Bool { library.isKept(hash) || BocchiSettings.streamedDownload }
+
+    private static func wantAll(of handle: TorrentHandle) {
+        let count = (handle.files.map(\.index).max() ?? -1) + 1
+        handle.setPriorities(Array(repeating: .normal, count: count))
+    }
+
     /// A torrent's videos by name (none until its file list is known).
     func videoFiles(of hash: String) -> [TorrentFile] {
         #if DEBUG
@@ -358,6 +437,7 @@ final class TorrentManager: ObservableObject {
 
     func pause(_ hash: String) {
         resumedByUser.remove(hash)
+        waiting.remove(hash)
         library.setPaused(true, hash)
         service.engine.torrent(infoHash: hash)?.pause()
         tick()
@@ -370,6 +450,7 @@ final class TorrentManager: ObservableObject {
             if handle.status.progress >= 1 { resumedByUser.insert(hash) }
             handle.resume()
         }
+        if library.isKept(hash) { startedKeeping?() }
         tick()
     }
 
@@ -385,6 +466,7 @@ final class TorrentManager: ObservableObject {
         if playingHash == hash { PlaybackManager.shared.stopPlayback() }
         resumedByUser.remove(hash)
         doneVideos[hash] = nil
+        waiting.remove(hash)
         if let handle {
             if deleteFiles { library.forgetLeftFiles(handle.files.map { handle.url(of: $0).path }) }
             service.engine.remove(handle, deleteFiles: deleteFiles)
@@ -428,16 +510,19 @@ final class TorrentManager: ObservableObject {
         library.setKeep(keep, hash)
         if keep, let handle = service.engine.torrent(infoHash: hash) {
             let files = handle.files
-            let count = (files.map(\.index).max() ?? -1) + 1
-            handle.setPriorities(Array(repeating: .normal, count: max(count, 0)))
+            Self.wantAll(of: handle)
             // One that has everything stays paused if it was: it would only start sharing.
             if files.isEmpty || files.contains(where: { $0.progress < 1 }) {
                 library.setPaused(false, hash)
                 handle.resume()
+                startedKeeping?()
             }
         }
         tick()
     }
+
+    /// Called when the user has a torrent kept on disk that isn't all there: iOS then lets it go on with the app left.
+    var startedKeeping: (() -> Void)?
 
     /// A torrent's video, for the Library.
     struct Video: Equatable, Sendable {

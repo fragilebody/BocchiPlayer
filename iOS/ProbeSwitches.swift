@@ -6,7 +6,6 @@
 //
 
 #if DEBUG
-import BackgroundTasks
 import CoreGraphics
 import Foundation
 import KitaCore
@@ -88,37 +87,16 @@ enum ProbeSwitches {
         }
     }
 
-    /// `BOCCHI_KEEP_MAGNET=<magnet>` downloads all of it and says how it goes, as a task that goes on once the app
-    /// is left, unless `BOCCHI_KEEP_PLAIN=1`.
+    /// `BOCCHI_KEEP_MAGNET=<magnet>` keeps it on disk, as "Keep on Disk…" does once a torrent was picked.
     private static func keep(_ magnet: String) async {
         do {
-            let handle = try await TorrentService.shared.open(.magnet(magnet))
-            handle.setPriorities(Array(repeating: .normal, count: (handle.files.map(\.index).max() ?? 0) + 1))
-            var task: BGContinuedProcessingTask?
-            if environment["BOCCHI_KEEP_PLAIN"] == nil {
-                let id = "\(Bundle.main.bundleIdentifier ?? "").download.probe"
-                let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { started in
-                    MainActor.assumeIsolated {
-                        task = started as? BGContinuedProcessingTask
-                        Log.playback.notice("Keep probe: the task runs")
-                        started.expirationHandler = { Log.playback.notice("Keep probe: the task was ended by iOS") }
-                    }
-                }
-                let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Keeping \(handle.status.name)", subtitle: "Starting…")
-                request.strategy = .fail
-                try BGTaskScheduler.shared.submit(request)
-                Log.playback.notice("Keep probe: registered \(registered), submitted")
-            }
-            while true {
-                let status = handle.status
-                task?.progress.totalUnitCount = 1000
-                task?.progress.completedUnitCount = Int64(status.progress * 1000)
-                task?.updateTitle(task?.title ?? "", subtitle: "\(Int(status.progress * 100)) %")
-                let state = ["active", "inactive", "background"][UIApplication.shared.applicationState.rawValue]
-                Log.playback.notice("Keep probe: \(Int(status.progress * 1000)) ‰, \(status.downloadRate / 1000) KB/s, \(status.peers) peers, app \(state, privacy: .public)")
-                if status.progress >= 1 { task?.setTaskCompleted(success: true); return }
-                try await Task.sleep(for: .seconds(3))
-            }
+            try await TorrentService.shared.askFirst?()
+            let handle = try TorrentService.shared.add(.magnet(magnet))
+            TorrentLibrary.shared.note(handle: handle, mediaId: nil, title: "Kept", keep: true)
+            handle.resume()
+            TorrentManager.shared.startedKeeping?()
+            try await handle.waitForMetadata()
+            TorrentManager.shared.setKeep(true, handle.infoHash)
         } catch {
             Log.playback.error("Keep probe: \(error.localizedDescription, privacy: .public)")
         }

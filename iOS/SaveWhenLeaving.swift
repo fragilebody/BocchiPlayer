@@ -35,7 +35,7 @@ final class SaveWhenLeaving {
             .store(in: &subscriptions)
     }
 
-    private func save() {
+    func save() {
         let previous = saving
         let time = BackgroundTime("Saving")
         saving = Task {

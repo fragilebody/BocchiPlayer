@@ -175,6 +175,7 @@ private struct AnimeActions: View {
     @ObservedObject var model: ItemDetailModel
     let isPlayed: Bool
     @ObservedObject private var streams = StreamProviderStore.shared
+    @ObservedObject private var picker = TorrentPickerPresenter.shared
     @Environment(\.isBrowsingAsGuest) private var isGuest
     @Environment(\.scoreFormat) private var scoreFormat
     @State private var isRating = false
@@ -206,6 +207,8 @@ private struct AnimeActions: View {
                 Button("Choose Torrent…", systemImage: "arrow.down.circle") { TorrentPickerPresenter.shared.choose(media: media, episode: episode) }
                 Button("Choose Stream…", systemImage: "play.tv") { StreamPickerPresenter.shared.choose(media: media, episode: episode) }
                     .disabled(streams.enabledStreamingProviders.isEmpty)
+                Divider()
+                Button("Keep on Disk…", systemImage: "square.and.arrow.down") { KeepOnDisk.start(media) }.disabled(picker.isSearching)
             } label: {
                 ActionLabel(title: "Sources", symbol: "square.stack.3d.down.right")
             }

@@ -7,6 +7,7 @@
 
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 import KitaCore
 
 enum TouchLibraryPart: String, CaseIterable, Identifiable {
@@ -45,6 +46,8 @@ private struct LibraryFilesPart: View {
     @Environment(\.titleLanguage) private var titleLanguage
     @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage("librarySort") private var sort = LibrarySort.added
+    @State private var isAdding = false
+    @State private var isShowingFolders = false
     private let library = LibraryModel.shared
 
     var body: some View {
@@ -66,16 +69,18 @@ private struct LibraryFilesPart: View {
             if anime.isEmpty, library.unidentified.isEmpty {
                 if library.hasScanned {
                     ContentUnavailableView("Nothing on This Device", systemImage: "square.stack",
-                                           description: Text("Episodes you keep and videos you copy into BocchiPlayer's folder in Files show up here."))
+                                           description: Text("Episodes you keep on disk show up here, and videos you add or copy into BocchiPlayer's folder in Files."))
                 } else {
                     DelayedLoadingIndicator()
                 }
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Add Videos or Folders…", systemImage: "plus") { isAdding = true }
                 Menu("More", systemImage: "ellipsis") {
                     Picker("Sort By", selection: $sort) { ForEach(LibrarySort.allCases) { Text($0.label).tag($0) } }
+                    Button("Folders…", systemImage: "folder") { isShowingFolders = true }
                     let watched = library.watched(library.trashable(library.anime.flatMap(\.files)))
                     Button("Delete Watched Episodes…", systemImage: "trash", role: .destructive) {
                         TouchNavigation.shared.deleting = LibraryActions.question(for: watched, areWatched: true)
@@ -84,11 +89,57 @@ private struct LibraryFilesPart: View {
                 }
             }
         }
+        .fileImporter(isPresented: $isAdding, allowedContentTypes: [.folder] + LibraryActions.videoTypes, allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): LibraryActions.add(urls)
+            case .failure(let error): AppState.shared.errorMessage = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: $isShowingFolders) { TouchLibraryFolders() }
         .refreshable {
             library.retryUnidentified()
             await library.scan()
         }
         .onAppear { library.rebuild() }
+    }
+}
+
+/// Where the Library looks for videos.
+private struct TouchLibraryFolders: View {
+    @Environment(\.dismiss) private var dismiss
+    private let library = LibraryModel.shared
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Label("Downloads", systemImage: "arrow.down.circle")
+                    Label("BocchiPlayer in Files", systemImage: "folder")
+                } footer: {
+                    Text("Copy videos into the BocchiPlayer folder with the Files app or from a computer.")
+                }
+                if !library.folders.isEmpty {
+                    Section {
+                        ForEach(library.folders) { folder in
+                            LabeledContent {
+                                if !folder.isConnected { Text("Not connected") }
+                            } label: {
+                                Label((folder.path as NSString).lastPathComponent, systemImage: "folder")
+                            }
+                        }
+                        .onDelete { offsets in offsets.map { library.folders[$0].path }.forEach(library.removeFolder) }
+                    } header: {
+                        Text("Added")
+                    } footer: {
+                        Text("Swipe a folder to take it off the list. Its files stay where they are.")
+                    }
+                }
+            }
+            .navigationTitle("Folders")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .close) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

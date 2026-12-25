@@ -48,6 +48,11 @@ enum AppLaunch {
             #else
             let startsTorrents = true
             #endif
+            #if os(iOS)
+            // First: a torrent restored starts at once, whatever the network.
+            StoredPaths.prepareDownloads()
+            if startsTorrents { TorrentRunner.shared.start() }
+            #endif
             if startsTorrents { TorrentManager.shared.start() }
             LibraryModel.shared.start()
             AppNotifications.shared.setUp()
