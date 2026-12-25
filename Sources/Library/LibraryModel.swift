@@ -116,7 +116,7 @@ final class LibraryModel {
     /// Entries asked for because nothing else in the app had them.
     @ObservationIgnored private var loaded: [Int: ALMedia] = [:]
     /// Episode id → its files on disk, complete and in reach.
-    @ObservationIgnored private var playable: [String: [LibraryFile]] = [:]
+    private var playable: [String: [LibraryFile]] = [:]
     @ObservationIgnored private var asked: (episodeId: String, path: String)?
     /// Path → "hash:index", what the player knows a torrent's file by.
     @ObservationIgnored private var torrentIDs: [String: String] = [:]
@@ -638,6 +638,13 @@ final class LibraryModel {
     func files(for itemId: String) -> [LibraryFile] {
         guard let id = AnimeID(itemId) else { return [] }
         return (playable[AnimeID.episode(id.mediaId, id.episode ?? 1).string] ?? []).sorted { $0.added > $1.added }
+    }
+
+    /// How many episodes of an anime play without the network.
+    func episodesOnDisk(of mediaId: Int) -> Int {
+        // By the list: `playable` has every anime's.
+        guard let files = anime.first(where: { $0.id == mediaId })?.files else { return 0 }
+        return Set(files.filter { $0.isConnected && !$0.isDownloading && !$0.isIncomplete }.compactMap(\.episode)).count
     }
 
     /// The next play of its episode uses this file, also when there is another one or a torrent was picked.

@@ -48,7 +48,10 @@ final class TorrentRunner {
             .sink { [weak self] _ in self?.update() }.store(in: &subscriptions)
         manager.startedKeeping = { DownloadTask.shared.start() }
         DownloadTask.shared.onChange = { [weak self] in self?.update() }
-        manager.$rows.receive(on: DispatchQueue.main).sink { DownloadTask.shared.update($0) }.store(in: &subscriptions)
+        manager.$rows.receive(on: DispatchQueue.main).sink { rows in
+            DownloadTask.shared.update(rows)
+            ShownDownloads.shared.update(rows)
+        }.store(in: &subscriptions)
     }
 
     private func appOpened(_ isOpen: Bool) {

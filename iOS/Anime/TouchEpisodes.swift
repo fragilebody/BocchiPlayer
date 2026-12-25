@@ -48,8 +48,7 @@ private struct EpisodeCard: View {
                     .opacity(episode.isPlayed ? 0.6 : 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(episode.numberedTitle).font(.footnote.weight(.medium))
-                    Text(episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : " "))
-                        .font(.caption).foregroundStyle(.secondary)
+                    EpisodeLine(id: episode.id, text: episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : " "))
                 }
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .multilineTextAlignment(.leading)
@@ -61,6 +60,24 @@ private struct EpisodeCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Plays the episode")
+    }
+}
+
+/// How long it is, and whether it plays without the network.
+private struct EpisodeLine: View {
+    let id: String
+    let text: String?
+
+    var body: some View {
+        let isOnDisk = !LibraryModel.shared.files(for: id).isEmpty
+        if isOnDisk || text != nil {
+            HStack(spacing: 4) {
+                if isOnDisk { Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint).accessibilityLabel("On disk") }
+                if let text { Text(text) }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -153,9 +170,7 @@ private struct EpisodeRow: View {
                 .opacity(episode.isPlayed ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 Text(episode.numberedTitle).font(.subheadline.weight(.medium)).lineLimit(2)
-                if let line = episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : nil) {
-                    Text(line).font(.caption).foregroundStyle(.secondary)
-                }
+                EpisodeLine(id: episode.id, text: episode.timeLeft ?? (episode.durationSeconds > 0 ? episode.formattedDuration : nil))
                 if let overview = episode.overview, !overview.isEmpty {
                     Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }

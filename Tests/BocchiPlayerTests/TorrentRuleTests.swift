@@ -156,4 +156,30 @@ import TorrentKit
         // One episode was streamed on mobile data; the rest of the batch waits.
         #expect(!DownloadState([row("a", 100, of: 100, isPaused: true, isWaiting: true, isNarrowed: true)]).isDone)
     }
+
+    @Test func timeLeft() {
+        #expect(DownloadState.timeLeft(bytes: 60_000_000, rate: 6_000_000) == "1 min left")
+        #expect(DownloadState.timeLeft(bytes: 1_300_000_000, rate: 6_000_000) == "4 min left")
+        #expect(DownloadState.timeLeft(bytes: 7_200_000_000, rate: 1_000_000) == "2 hr left")
+        #expect(DownloadState.timeLeft(bytes: 4_800_000_000, rate: 1_000_000) == "1 hr 20 min left")
+        // Nothing comes in, or it takes days.
+        #expect(DownloadState.timeLeft(bytes: 1_000_000, rate: 0) == nil)
+        #expect(DownloadState.timeLeft(bytes: 1_000_000_000, rate: 2000) == nil)
+    }
+
+    @Test func eachAnimesDownload() {
+        func of(_ rows: [TorrentManager.Row]) -> AnimeDownload? {
+            AnimeDownload.all(rows.map { var row = $0; row.mediaId = 7; return row })[7]
+        }
+        #expect(of([row("a", 20, of: 100), row("b", 0, of: 100, isPaused: true)]) == AnimeDownload(state: .downloading, percent: 10))
+        #expect(of([row("a", 50, of: 100, isPaused: true)]) == AnimeDownload(state: .paused, percent: 50))
+        #expect(of([row("a", 50, of: 100, isPaused: true, isWaiting: true)]) == AnimeDownload(state: .waiting, percent: 50))
+        #expect(of([row("a", 0, of: 0)]) == AnimeDownload(state: .downloading, percent: nil))
+        #expect(of([row("done", 9, of: 9), row("streamed", 1, of: 9, keep: false)]) == nil)
+        // At launch the files are looked through before it is known that they are all there.
+        var checking = row("a", 0, of: 100)
+        checking.status = TorrentStatus(name: "a", state: .checkingFiles, totalWanted: 100)
+        #expect(of([checking]) == nil)
+        #expect(AnimeDownload.all([row("a", 20, of: 100)]).isEmpty)
+    }
 }

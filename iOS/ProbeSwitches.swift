@@ -49,6 +49,7 @@ enum ProbeSwitches {
             try? await Task.sleep(for: .seconds(6))
             TouchScrollBenchmark.shared.start(speed: speed)
         }
+        if let sample = environment["BOCCHI_SAMPLE_DOWNLOAD"] { await ShownDownloads.shared.runSample(sample) }
         if let then = environment["BOCCHI_THEN"] { await playNext(then) }
         if let magnet = environment["BOCCHI_KEEP_MAGNET"] { await keep(magnet) }
         if let seeks = environment["BOCCHI_SEEKS"] { await seek(seeks) }

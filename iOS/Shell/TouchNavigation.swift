@@ -87,6 +87,13 @@ final class TouchNavigation {
 
     func open(_ page: TouchPage) { self[path: tab].append(page) }
 
+    /// The torrents, also with a page open over the Library's first.
+    func showTorrents() {
+        library = .torrents
+        self[path: .library] = []
+        tab = .library
+    }
+
     /// A tab, as the shared code names it.
     private func go(to section: BocchiSection) {
         switch section {

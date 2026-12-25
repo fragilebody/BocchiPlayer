@@ -214,26 +214,103 @@ private struct AnimeActions: View {
                 ActionLabel(title: "Sources", symbol: "square.stack.3d.down.right")
             }
             .disabled(media.playableEpisodeCount == 0)
+            OnDiskAction(media: media)
         }
         .buttonStyle(.plain)
     }
 }
 
-private struct ActionLabel: View {
+/// How far Keep on Disk is, then what is on disk. Leads to the files.
+private struct OnDiskAction: View {
+    let media: ALMedia
+    private let downloads = ShownDownloads.shared
+    private let library = LibraryModel.shared
+
+    var body: some View {
+        let count = library.episodesOnDisk(of: media.id)
+        if let download = downloads.anime[media.id] {
+            Button { if count > 0 { LibraryActions.showFiles(of: media.id) } else { TouchNavigation.shared.showTorrents() } } label: {
+                ActionLabel(title: download.label) { DownloadRing(download: download) }
+            }
+            .accessibilityLabel("Keep on Disk")
+            .accessibilityValue(download.label)
+        } else if count > 0 {
+            let isAll = count >= media.playableEpisodeCount
+            Button { LibraryActions.showFiles(of: media.id) } label: {
+                ActionLabel(title: isAll ? "On Disk" : "\(count) on Disk", symbol: isAll ? "arrow.down.circle.fill" : "arrow.down.circle.dotted", tint: .accentColor)
+            }
+            .accessibilityHint("Shows the files")
+        }
+    }
+}
+
+private struct DownloadRing: View {
+    let download: AnimeDownload
+    @ScaledMetric(relativeTo: .title3) private var size = 23.0
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: 3)
+            Circle().trim(from: 0, to: Double(download.percent ?? 0) / 100)
+                .stroke(download.state == .downloading ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary), style: .init(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.3), value: download.percent)
+            Image(systemName: symbol).font(.system(size: size * 0.43, weight: .bold))
+                .foregroundStyle(download.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var symbol: String {
+        switch download.state {
+        case .downloading: "arrow.down"
+        case .waiting: "wifi"
+        case .failed: "exclamationmark"
+        case .paused: "pause.fill"
+        }
+    }
+}
+
+private extension AnimeDownload {
+    var label: String {
+        switch state {
+        case .downloading: percent.map { "\($0)%" } ?? "Starting…"
+        case .waiting: "Needs Wi-Fi"
+        case .failed: "Stopped"
+        case .paused: "Paused"
+        }
+    }
+}
+
+private struct ActionLabel<Icon: View>: View {
     let title: String
-    let symbol: String
-    var tint: Color?
+    @ViewBuilder let icon: Icon
+    @ScaledMetric(relativeTo: .title3) private var iconHeight = 26.0
 
     var body: some View {
         VStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
-                .frame(height: 26)
-            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            icon.frame(height: iconHeight)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, minHeight: 50)
         .contentShape(.rect)
+    }
+}
+
+private struct ActionSymbol: View {
+    let name: String
+    let tint: Color?
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.title3)
+            .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
+    }
+}
+
+extension ActionLabel where Icon == ActionSymbol {
+    init(title: String, symbol: String, tint: Color? = nil) {
+        self.init(title: title) { ActionSymbol(name: symbol, tint: tint) }
     }
 }
 
