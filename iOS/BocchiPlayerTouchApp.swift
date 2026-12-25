@@ -74,7 +74,7 @@ struct RootView: View {
             if appState.isPresentingPlayer { TouchPlayerView() }
         }
         // Over the player too, which is already open while its torrent is chosen.
-        .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
+        .sheet(item: $picker.request, onDismiss: picker.sheetClosed) { request in
             TouchTorrentPicker(request: request)
         }
         .sheet(item: $streamPicker.request) { TouchStreamPicker(request: $0) }
@@ -103,8 +103,19 @@ struct RootView: View {
             await ProbeSwitches.run()
             #endif
         }
-        .alert("BocchiPlayer", isPresented: Binding(get: { appState.errorMessage != nil },
-                                                    set: { if !$0 { appState.errorMessage = nil } })) {
+        .modifier(ErrorAlert(isOnTop: !TouchNavigation.shared.isShowingSettings))
+    }
+}
+
+/// Says what went wrong anywhere in the app.
+struct ErrorAlert: ViewModifier {
+    /// A page under a sheet can't show an alert; the sheet does then.
+    var isOnTop = true
+    @ObservedObject private var appState = AppState.shared
+
+    func body(content: Content) -> some View {
+        content.alert("BocchiPlayer", isPresented: Binding(get: { isOnTop && appState.errorMessage != nil },
+                                                           set: { if !$0, isOnTop { appState.errorMessage = nil } })) {
             Button("OK") {}
         } message: {
             Text(appState.errorMessage ?? "")

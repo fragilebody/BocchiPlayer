@@ -41,7 +41,8 @@ struct TouchAnimeHeader: View {
         // The title over the artwork's faded end.
         .padding(.top, max(artworkHeight - 96, 0))
         .background(alignment: .top) {
-            AnimeBackdrop(request: Artwork.request(item, .backdrop, width: size.width), tint: Color(hex: media?.coverImage?.color))
+            AnimeBackdrop(request: Artwork.request(item, .backdrop, width: size.width),
+                          fallback: Artwork.request(item, .thumb, width: size.width), tint: Color(hex: media?.coverImage?.color))
                 .frame(height: artworkHeight)
         }
     }
@@ -51,7 +52,11 @@ struct TouchAnimeHeader: View {
 
 private struct AnimeBackdrop: View {
     let request: ArtworkRequest?
+    /// Shown when that one can't be loaded.
+    let fallback: ArtworkRequest?
     let tint: Color?
+
+    private var colour: Color { (tint ?? .gray).opacity(0.5) }
 
     var body: some View {
         Color.clear
@@ -59,8 +64,12 @@ private struct AnimeBackdrop: View {
                 CachedImage(request) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
+                    } else if case .failure = phase, let fallback, fallback != request {
+                        CachedImage(fallback) { phase in
+                            if let image = phase.image { image.resizable().scaledToFill() } else { colour }
+                        }
                     } else {
-                        (tint ?? .gray).opacity(0.5)
+                        colour
                     }
                 }
                 // Another request is another picture.

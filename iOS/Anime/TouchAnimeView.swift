@@ -41,20 +41,7 @@ struct TouchAnimeView: View {
             }
         }
         .ignoresSafeArea(edges: .top)
-        .overlay {
-            if model.item == nil {
-                if model.loadFailed {
-                    ContentUnavailableView {
-                        Label(model.isUnavailableOffline ? "Not available offline" : "Couldn't load this anime",
-                              systemImage: model.isUnavailableOffline ? "wifi.slash" : "exclamationmark.triangle")
-                    } actions: {
-                        Button("Try Again") { Task { await model.load() } }
-                    }
-                } else {
-                    DelayedLoadingIndicator()
-                }
-            }
-        }
+        .overlay { if model.item == nil { AnimePageNote(model: model) } }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 220 } action: { _, scrolled in
             withAnimation(.easeInOut(duration: 0.2)) { isScrolled = scrolled }
@@ -85,6 +72,24 @@ struct TouchAnimeView: View {
         await model.load()
         if let media = anime.media { await AnimeServer.renewDetails(of: media) }
         await model.load()
+    }
+}
+
+/// While a page has nothing to show.
+struct AnimePageNote: View {
+    @ObservedObject var model: ItemDetailModel
+
+    var body: some View {
+        if model.loadFailed {
+            ContentUnavailableView {
+                Label(model.isUnavailableOffline ? "Not available offline" : "Couldn't load this anime",
+                      systemImage: model.isUnavailableOffline ? "wifi.slash" : "exclamationmark.triangle")
+            } actions: {
+                Button("Try Again") { Task { await model.load() } }
+            }
+        } else {
+            DelayedLoadingIndicator()
+        }
     }
 }
 

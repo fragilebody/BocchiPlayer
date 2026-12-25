@@ -44,15 +44,16 @@ actor KeptAddresses {
 
     /// The picture of the anime `id`; nil when that isn't known: the service can't be reached and nothing is kept.
     /// - Parameters:
-    ///   - question: What is asked. An answer to another question about the anime counts as old. Nil takes any.
+    ///   - question: What is asked. An answer to another question about the anime counts as old. Nil takes any,
+    ///     and asks the same as last time when that is old.
     ///   - use: As for TMDB. An old address comes at once, and `renewed` is told when there is another.
     func answer(_ id: Int, question: String? = nil, _ use: TMDBClient.Use,
-                fetch: @escaping @Sendable () async throws -> Answer) async -> Answer? {
-        let known = kept[id]
+                fetch: @escaping @Sendable (_ question: String?) async throws -> Answer) async -> Answer? {
+        let known = kept[id], question = question ?? known?.question
         let old = known.map { Answer(address: $0.banner) }
         if use.keptOnly { return old }
         if use.policy == .fresh, let known {
-            if isFresh(known), question == nil || question == known.question { return old }
+            if isFresh(known), question == known.question { return old }
             if use.prefersKept, known.banner != nil {
                 Task {
                     if let new = await ask(id, question, fetch), new.banner != known.banner { use.renewed() }
@@ -71,12 +72,12 @@ actor KeptAddresses {
 
     /// Goes on when a caller stops waiting.
     /// - Returns: Nil when the service didn't answer.
-    private func ask(_ id: Int, _ question: String?, _ fetch: @escaping @Sendable () async throws -> Answer) async -> Kept? {
+    private func ask(_ id: Int, _ question: String?, _ fetch: @escaping @Sendable (String?) async throws -> Answer) async -> Kept? {
         let key = "\(id) \(question ?? "")"
         if let running = inFlight[key] { return await running.value }
         let task = Task { () -> Kept? in
             do {
-                let answer = try await fetch()
+                let answer = try await fetch(question)
                 let new = Kept(fetched: now(), banner: answer.address, question: question, isStandIn: answer.isStandIn ? true : nil)
                 kept[id] = new
                 pausedUntil = .distantPast

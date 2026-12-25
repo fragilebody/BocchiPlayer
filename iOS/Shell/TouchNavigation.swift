@@ -23,9 +23,14 @@ enum TouchPage: Hashable {
     /// AniList's answer to a search: a row's "Show All", or a genre.
     case browse(title: String, SearchFilters)
 
-    var route: DetailRoute? {
-        if case .anime(let route) = self { return route }
-        return nil
+    /// What the shared code knows it by. Those that aren't an anime's are named too: with one on top, the anime
+    /// below isn't the page on screen, and can be opened again.
+    var route: DetailRoute {
+        switch self {
+        case .anime(let route): route
+        case .episodes(let route): DetailRoute(itemId: "episodes:\(route.itemId)")
+        case .browse(let title, _): DetailRoute(itemId: "browse:\(title)")
+        }
     }
 }
 
@@ -97,7 +102,7 @@ final class TouchNavigation {
         }
     }
 
-    private var routes: [DetailRoute] { self[path: tab].compactMap(\.route) }
+    private var routes: [DetailRoute] { self[path: tab].map(\.route) }
 
     private func tellAppState() {
         guard appState.detailPath != routes else { return }
@@ -105,14 +110,11 @@ final class TouchNavigation {
         appState.restoreDetailPages(routes, selection: kept)
     }
 
-    /// The shared code opened an anime, or closed them all.
+    /// The shared code opened an anime, closed them, or both at once.
     private func follow() {
-        let theirs = appState.detailPath, ours = routes
-        guard theirs != ours else { return }
-        if theirs.starts(with: ours) {
-            paths[tab, default: []] += theirs.dropFirst(ours.count).map(TouchPage.anime)
-        } else if theirs.isEmpty {
-            paths[tab] = []
-        }
+        let theirs = appState.detailPath, pages = self[path: tab]
+        guard theirs != routes else { return }
+        let same = zip(theirs, pages).prefix { $0 == $1.route }.count
+        paths[tab] = Array(pages.prefix(same)) + theirs.dropFirst(same).map(TouchPage.anime)
     }
 }

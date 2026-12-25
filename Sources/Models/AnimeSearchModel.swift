@@ -84,6 +84,8 @@ final class AnimeSearchModel: ObservableObject {
     private var page = 1
     private var hasMore = true
     private var current: ALSearch?
+    /// What `results` are of.
+    private var answered: ALSearch?
     /// The end was reached while an answer was still on its way.
     private var wantsMore = false
     private let catalog: AnimeCatalog
@@ -92,12 +94,15 @@ final class AnimeSearchModel: ObservableObject {
         self.catalog = catalog ?? .shared
     }
 
+    /// Whether `results` are what `search` found: a page come back to keeps them, and its place.
+    func shows(_ search: ALSearch) -> Bool { answered == search && error == nil && !results.isEmpty }
+
     func run(_ search: ALSearch) async {
         current = search
         page = 1
         hasMore = true
         error = nil
-        if let kept = catalog.cachedSearch(search, page: 1) { results = kept }
+        if let kept = catalog.cachedSearch(search, page: 1) { (results, answered) = (kept, search) }
         await load(reset: true)
     }
 
@@ -124,7 +129,7 @@ final class AnimeSearchModel: ObservableObject {
             let answer = try await catalog.search(search, page: page)
             guard search == current else { return }
             if reset {
-                results = answer.media
+                (results, answered) = (answer.media, search)
             } else {
                 let seen = Set(results.map(\.id))
                 results += answer.media.filter { !seen.contains($0.id) }

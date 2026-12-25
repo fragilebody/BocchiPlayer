@@ -29,11 +29,16 @@ enum ProbeSwitches {
         if let burn = environment["BOCCHI_BURN_SIGNS"] { SettingsStore.shared.player.lockStyledASSToVideo = burn == "1" }
     }
 
-    /// `BOCCHI_LANDSCAPE=1` turns the player as it opens; `BOCCHI_PIP_AFTER=<s>` opens picture in picture.
+    /// `BOCCHI_LANDSCAPE=1` turns the player as it opens; `BOCCHI_PIP_AFTER=<s>` opens picture in picture;
+    /// `BOCCHI_ERROR_AFTER=<s>` says that something went wrong.
     static func run() async {
         if environment["BOCCHI_LANDSCAPE"] != nil {
             while AetherPlayer.shared.videoSize == .zero { try? await Task.sleep(for: .milliseconds(100)) }
             TouchPlayerPresenter.shared.setLandscape(true)
+        }
+        if let seconds = environment["BOCCHI_ERROR_AFTER"].flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(seconds))
+            AppState.shared.errorMessage = "This is a test."
         }
         if let seconds = environment["BOCCHI_PIP_AFTER"].flatMap(Double.init) {
             try? await Task.sleep(for: .seconds(seconds))

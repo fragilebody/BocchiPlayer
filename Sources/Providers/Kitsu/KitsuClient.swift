@@ -32,7 +32,7 @@ nonisolated struct KitsuClient: Sendable {
 
     /// The address of an anime's banner; nil when Kitsu has none, or can't be reached and none is kept.
     func banner(malID: Int, _ use: TMDBClient.Use = .init()) async -> String? {
-        await kept.answer(malID, use) { [session] in .init(address: try await Self.fetch(malID, session)) }?.address
+        await kept.answer(malID, use) { [session] _ in .init(address: try await Self.fetch(malID, session)) }?.address
     }
 
     func clearCache() async { await kept.clear() }

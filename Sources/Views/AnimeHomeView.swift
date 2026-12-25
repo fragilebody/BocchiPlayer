@@ -283,17 +283,13 @@ struct HomeBanner: View {
             }
             // The season's own or TMDB's backdrop where there is one (the feed fetched it ahead), else
             // AniList's banner. A remembered picture stays when they don't answer in time.
-            let resolved = await TMDBMetadata.backdrop(for: current, pixelWidth: Self.pictureWidth)
-            guard !Task.isCancelled else { return }
-            guard let url = resolved ?? (showing == nil ? current.bannerImage : nil), url != showing else { return }
-            guard let request = AnimeArtwork.request(id: current.id, kind: "banner", url: url, width: Self.pictureWidth) else {
-                if showing == nil { picture = nil }
-                return
-            }
-            if let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false), !Task.isCancelled {
+            for url in await HomeBannerPictures.choices(for: current, pixelWidth: Self.pictureWidth, showing: showing) {
+                guard let request = AnimeArtwork.request(id: current.id, kind: "banner", url: url, width: Self.pictureWidth),
+                      let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false) else { continue }
+                guard !Task.isCancelled else { return }
                 picture = loaded
                 anchor = .forBackdrop(request.url, else: .right)
-                HomeBannerPictures.remember(url, for: current.id)
+                return HomeBannerPictures.remember(url, for: current.id)
             }
         }
         .onScrollVisibilityChange(threshold: 0.3) { isScrolledIntoView = $0 }

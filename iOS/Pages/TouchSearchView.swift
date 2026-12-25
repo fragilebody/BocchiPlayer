@@ -59,6 +59,7 @@ struct TouchSearchView: View {
         }
         .sheet(isPresented: $isShowingFilters) { FilterSheet { SearchFilterForm(filters: $navigation.searchFilters) } }
         .task(id: SearchKey(text: navigation.searchText, filters: navigation.searchFilters)) {
+            guard !model.shows(navigation.searchFilters.search(text: navigation.searchText)) else { return }
             // Typing settles before asking.
             if !navigation.searchText.isEmpty { try? await Task.sleep(for: AppConstants.API.searchDebounce) }
             guard !Task.isCancelled else { return }

@@ -193,6 +193,15 @@ nonisolated enum HomeBannerPictures {
         }
     }
 
+    /// What the banner tries to show, one after the other: the season's own or TMDB's backdrop where there is one
+    /// (the feed fetched it ahead), else AniList's banner. Those not as good as `showing`, which is there already,
+    /// are left out, so a remembered picture stays when they don't answer in time.
+    static func choices(for media: ALMedia, pixelWidth: Int, showing: String?) async -> [String] {
+        let found = await TMDBMetadata.backdrops(for: media, pixelWidth: pixelWidth)
+        guard let showing else { return found + [media.bannerImage].compactMap { $0 } }
+        return Array(found.prefix { $0 != showing })
+    }
+
     static func remember(_ url: String, for id: Int) {
         let changed: [Entry]? = entries.withLock { state in
             var list = state ?? read()

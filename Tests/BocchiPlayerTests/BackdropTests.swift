@@ -29,10 +29,10 @@ import Testing
     private var asked: [String] { StubServer.state.withLock { $0.asked } }
 
     /// An anime's page; a card without `links`.
-    private func media(_ links: [String: String]? = [:], status: String = "FINISHED", sequel: String? = nil) -> ALMedia {
+    private func media(_ links: [String: String]? = [:], status: String = "FINISHED", sequel: String? = nil, format: String = "TV") -> ALMedia {
         var media = makeMedia(id: 5, status: status, episodes: 12)
         media.relations = links == nil ? nil : ALRelations(edges: sequel.map {
-            [ALRelationEdge(relationType: "SEQUEL", node: ALMediaSummary(id: 6, status: $0))]
+            [ALRelationEdge(relationType: "SEQUEL", node: ALMediaSummary(id: 6, format: format, status: $0))]
         } ?? [])
         media.idMal = 9
         media.externalLinks = links?.map { ALExternalLink(site: $0.key, url: $0.value) }
@@ -60,6 +60,9 @@ import Testing
         #expect(season(media(sequel: "RELEASING"), newest) == .older)
         #expect(season(media(sequel: "RELEASING"), nil) == .older)
         #expect(season(media(sequel: "RELEASING"), show) == .only)
+        // A film is no season, but one may come after it.
+        #expect(season(media(sequel: "FINISHED", format: "MOVIE"), newest) == .newest)
+        #expect(season(media(sequel: "FINISHED", format: "MOVIE"), first) == .older)
         // A card knows no sequels.
         #expect(season(media(nil), older) == .older && season(media(nil, status: "RELEASING"), older) == .newest)
     }
@@ -72,7 +75,9 @@ import Testing
         #expect(BackdropClient.Question.season(media(sequel: "FINISHED"), first) == .older)
         #expect(await backdrops.backdrop(for: media(), placed: show, hasTMDBs: true) == nil)
         #expect(await backdrops.backdrop(for: media(sequel: "NOT_YET_RELEASED"), placed: first, hasTMDBs: true) == nil)
-        // A card can't tell, and shows what the page does.
+        // A card can't tell, and shows what the page does, however long ago that was.
+        #expect(await backdrops.backdrop(for: media(nil), placed: first) == nil)
+        clock.advance(100 * 24 * 3600)
         #expect(await backdrops.backdrop(for: media(nil), placed: first) == nil)
         #expect(asked.isEmpty)
         #expect(await backdrops.backdrop(for: media(), placed: show) == "https://img/1.jpg")
@@ -91,6 +96,15 @@ import Testing
         await next.clearCache()
         #expect(await next.backdrop(for: media(), placed: show) != nil)
         #expect(asked.count == 1)
+    }
+
+    /// The page knew that this is the newest season out, the card doesn't.
+    @Test func aCardRenewsWhatThePageAsked() async {
+        let backdrops = client()
+        _ = await backdrops.backdrop(for: media(sequel: "NOT_YET_RELEASED"), placed: older)
+        clock.advance(BocchiConstants.Cache.backdrop + 60)
+        _ = await backdrops.backdrop(for: media(nil), placed: older)
+        #expect(asked.count == 2 && asked.allSatisfy { $0.contains("season=newest") })
     }
 
     /// A new season makes this one an older one, whose picture is another.

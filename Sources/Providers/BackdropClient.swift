@@ -2,9 +2,10 @@
 //  BackdropClient.swift
 //  BocchiPlayer
 //
-//  The backdrop of a series from another service than TMDB, whose own goes first while only one season is out. Our server (backdrops.invalid) picks it and says where
-//  it is; the picture itself comes from that service. Crunchyroll and Netflix have one for a whole show, mostly of
-//  its newest season, so an older season takes Kitsu's banner, which is its own.
+//  The backdrop of a series from another service than TMDB, whose own goes first while only one season is out.
+//  Our server (backdrops.invalid) picks it and says where it is; the picture itself comes from that service.
+//  Crunchyroll and Netflix have one for a whole show, mostly of its newest season, so an older season takes
+//  Kitsu's banner, which is its own.
 //
 //  Without the server, seasons still get Kitsu's, and everything else TMDB's.
 //
@@ -45,18 +46,23 @@ nonisolated struct BackdropClient: Sendable {
         if question.season == .only, hasTMDBs {
             // A card can't tell that the next season is only announced: kept for it, as "none".
             if placed?.hasNewerSeason == true, media.relations != nil, !use.keptOnly {
-                _ = await kept.answer(media.id, question: "tmdb", .init()) { .init(address: nil) }
+                _ = await kept.answer(media.id, question: Self.tmdbs, .init()) { _ in .init(address: nil) }
             }
             return nil
         }
         // A card knows neither all links nor the sequels: what the page found out is better.
-        let answer = await kept.answer(media.id, question: media.relations == nil ? nil : question.query, use) { [session] in
-            try await Self.fetch(question, session)
+        let answer = await kept.answer(media.id, question: media.relations == nil ? nil : question.query, use) { [session] asked in
+            // Old, but the page's question: as the card's, it might be answered with another season's picture.
+            if asked == Self.tmdbs { return .init(address: nil) }
+            return try await Self.fetch(asked ?? question.query, session)
         }
         if let answer { return answer.address }
         guard question.season != .only, let id = media.idMal else { return nil }
         return await kitsu(id, use)
     }
+
+    /// Kept instead of a question to the server, when the page found that TMDB's picture goes first.
+    private static let tmdbs = "tmdb"
 
     func clearCache() async { await kept.clear() }
 
@@ -88,8 +94,11 @@ nonisolated struct BackdropClient: Sendable {
 
         private static func amongSeveral(_ media: ALMedia, _ placed: TMDBPlacement?) -> Season {
             let sequels = media.relations?.edges?.filter { $0.relationType == "SEQUEL" }.map(\.node)
-            if let sequels, sequels.contains(where: { $0.status != "NOT_YET_RELEASED" }) { return .older }
+            let begun = sequels?.filter { $0.status != "NOT_YET_RELEASED" } ?? []
+            // A film is no later season, but one may come after it.
+            if begun.contains(where: { ["TV", "TV_SHORT", "ONA", nil].contains($0.format) }) { return .older }
             guard let placed else { return .newest }
+            if !begun.isEmpty, placed.hasNewerSeason { return .older }
             if media.isAiring { return .newest }
             if media.status == "NOT_YET_RELEASED" { return .older }
             return sequels == nil && placed.hasNewerSeason ? .older : .newest
@@ -108,8 +117,8 @@ nonisolated struct BackdropClient: Sendable {
         var isFinal: Bool?
     }
 
-    @concurrent private static func fetch(_ question: Question, _ session: URLSession) async throws -> KeptAddresses.Answer {
-        guard let url = URL(string: "https://backdrops.invalid/bocchi/backdrop?\(question.query)") else { throw URLError(.badURL) }
+    @concurrent private static func fetch(_ query: String, _ session: URLSession) async throws -> KeptAddresses.Answer {
+        guard let url = URL(string: "https://backdrops.invalid/bocchi/backdrop?\(query)") else { throw URLError(.badURL) }
         let (data, response) = try await session.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         let reply = try JSONDecoder().decode(Reply.self, from: data)

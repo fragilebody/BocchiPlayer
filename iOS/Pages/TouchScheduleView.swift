@@ -15,6 +15,10 @@ final class TouchScheduleModel {
         var week: Date?
         var mode = Schedule.Mode.sub
         var slots: [ScheduleSlot] = []
+
+        /// Changes when there is something to show for other days, or for the first time.
+        struct Opening: Equatable { var week: Date?; var mode: Schedule.Mode; var isEmpty: Bool }
+        var opening: Opening { Opening(week: week, mode: mode, isEmpty: slots.isEmpty) }
     }
 
     private(set) var answer = Answer()
@@ -98,7 +102,8 @@ struct TouchScheduleView: View {
                 dayInView.reset()
                 open(at: shown.isEmpty ? nil : today, isFirst: today == days.first, with: proxy)
             }
-            .onChange(of: model.answer) { open(at: shown.isEmpty ? nil : today, isFirst: today == days.first, with: proxy) }
+            // Not for another answer about the same days: the user may have scrolled on.
+            .onChange(of: model.answer.opening) { open(at: shown.isEmpty ? nil : today, isFirst: today == days.first, with: proxy) }
             .onChange(of: todayRequests) { if let today { show(today, with: proxy) } }
         }
         .navigationTitle("Schedule")

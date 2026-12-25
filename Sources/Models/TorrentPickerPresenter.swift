@@ -23,6 +23,8 @@ final class TorrentPickerPresenter: ObservableObject {
     }
 
     @Published var request: Request?
+    /// The one `pick` waits for. A sheet pulled down has emptied `request` already.
+    private var pending: Request?
     /// "Choose Torrent…" is searching.
     @Published var isSearching = false
     private let preparer: TorrentPreparer
@@ -37,22 +39,29 @@ final class TorrentPickerPresenter: ObservableObject {
         // As if the user had closed the one still open: what it prepared goes with it.
         finish(nil)
         let choice: TorrentResult? = await withCheckedContinuation { continuation in
-            request = Request(media: media, episode: episode, search: search, autoplay: autoplay && search.best != nil) { result in
+            pending = Request(media: media, episode: episode, search: search, autoplay: autoplay && search.best != nil) { result in
                 continuation.resume(returning: result)
             }
+            request = pending
         }
         guard let choice else { throw CancellationError() }
         return choice
     }
 
     func finish(_ result: TorrentResult?) {
-        guard let pending = request else { return }
+        guard let pending else { return }
+        self.pending = nil
         request = nil
         // One that is kept goes on, for when the torrent picked gives nothing.
         if !SourceResolver.shared.keeps(pending.search) { pending.search.cancel() }
         // One that was chosen goes on where preparing it got to.
         if result == nil, pending.autoplay { preparer.drop() }
         pending.completion(result)
+    }
+
+    /// The sheet is gone. Another may be open by now.
+    func sheetClosed() {
+        if request == nil { finish(nil) }
     }
 
     /// "Choose Torrent…" on an anime's page: search, let the user pick, then play that episode.

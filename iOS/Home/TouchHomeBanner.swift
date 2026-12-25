@@ -22,6 +22,9 @@ struct TouchHomeBanner: View {
 
     private static let interval: Duration = .seconds(8)
 
+    /// The loop goes through the anime it began with, so others start it anew.
+    private struct Turning: Equatable { var turns: Bool; var ids: [Int] }
+
     private var turns: Bool {
         media.count > 1 && isInView && !isTouched && !reduceMotion && scenePhase == .active
             && !appState.isPresentingPlayer && appState.detailPath.isEmpty
@@ -47,7 +50,8 @@ struct TouchHomeBanner: View {
         .overlay(alignment: .bottom) { PageDots(ids: media.map(\.id), shown: shown ?? media.first?.id) }
         .onScrollPhaseChange { _, phase in if phase == .interacting { isTouched = true } }
         .onScrollVisibilityChange(threshold: 0.3) { isInView = $0 }
-        .task(id: turns) {
+        .onChange(of: media.map(\.id)) { _, ids in if let shown, !ids.contains(shown) { self.shown = ids.first } }
+        .task(id: Turning(turns: turns, ids: media.map(\.id))) {
             while turns, (try? await Task.sleep(for: Self.interval)) != nil {
                 let place = media.firstIndex { $0.id == shown } ?? 0
                 withAnimation(.smooth(duration: 0.7)) { shown = media[(place + 1) % media.count].id }
@@ -265,9 +269,10 @@ private struct BannerPicture: View {
         var showing: String?
         if let remembered = HomeBannerPictures.url(for: media.id), await show(remembered) { showing = remembered }
         guard !Task.isCancelled else { return }
-        let backdrop = await TMDBMetadata.backdrop(for: media, pixelWidth: Self.width)
-        guard let url = backdrop ?? (showing == nil ? media.bannerImage : nil), url != showing, await show(url) else { return }
-        HomeBannerPictures.remember(url, for: media.id)
+        for url in await HomeBannerPictures.choices(for: media, pixelWidth: Self.width, showing: showing) {
+            guard await show(url) else { continue }
+            return HomeBannerPictures.remember(url, for: media.id)
+        }
     }
 
     private func show(_ url: String) async -> Bool {

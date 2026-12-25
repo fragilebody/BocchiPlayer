@@ -183,11 +183,12 @@ nonisolated enum TMDBMetadata {
         return shown
     }
 
-    /// The address of an anime's backdrop for Home's banner, waiting no longer than `limit` for one not
-    /// kept yet; nil when TMDB is off, there is none, or it takes longer.
-    static func backdrop(for media: ALMedia, pixelWidth: Int, waitingAtMost limit: Duration = BocchiConstants.TMDB.wait) async -> String? {
-        await details(for: media, mappings: AniZipClient.shared.kept(anilistId: media.id)?.mappings,
-                      includesEpisodes: false, waitingAtMost: limit)?.backdropToken.map {
+    /// The addresses of an anime's backdrops for Home's banner, the best first, waiting no longer than `limit`
+    /// for one not kept yet; none when TMDB is off, there are none, or it takes longer.
+    static func backdrops(for media: ALMedia, pixelWidth: Int, waitingAtMost limit: Duration = BocchiConstants.TMDB.wait) async -> [String] {
+        let found = await details(for: media, mappings: AniZipClient.shared.kept(anilistId: media.id)?.mappings,
+                                  includesEpisodes: false, waitingAtMost: limit)
+        return [found?.otherBackdrop, found?.tmdbBackdrop].compactMap { $0 }.map {
             TMDBImage.url(token: $0, pixelWidth: pixelWidth)?.absoluteString ?? $0
         }
     }

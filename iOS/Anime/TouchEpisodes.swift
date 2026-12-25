@@ -123,10 +123,15 @@ struct TouchEpisodesView: View {
                 if isFilled, let id = model.selectedEpisodeId { list.scrollTo(id, anchor: .center) }
             }
         }
+        .overlay { if model.item == nil { AnimePageNote(model: model) } }
         .navigationTitle(model.item?.title ?? "Episodes")
         .toolbarTitleDisplayMode(.inline)
         .task { await model.load() }
         .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
+            if let id = note.object as? Int, id == mediaId { Task { await model.load() } }
+        }
+        // TMDB or ani.zip took longer than a page waits.
+        .onReceive(NotificationCenter.default.publisher(for: .animeDataChanged)) { note in
             if let id = note.object as? Int, id == mediaId { Task { await model.load() } }
         }
         .modifier(MarkConfirmation(model: model))

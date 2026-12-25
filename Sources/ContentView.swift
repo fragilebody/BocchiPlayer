@@ -50,7 +50,7 @@ struct ContentView: View {
         .sheet(item: $router.choosingAnime) { file in
             ChooseAnimeSheet(file: file)
         }
-        .sheet(item: $picker.request, onDismiss: { picker.finish(nil) }) { request in
+        .sheet(item: $picker.request, onDismiss: picker.sheetClosed) { request in
             TorrentPickerSheet(request: request)
         }
         .sheet(item: $streamPicker.request) { request in

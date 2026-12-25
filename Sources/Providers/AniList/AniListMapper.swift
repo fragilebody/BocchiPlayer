@@ -81,7 +81,11 @@ nonisolated enum AniListMapper {
         let aired = m.playableEpisodeCount
         var artwork: [ArtworkKind: String] = [:]
         if let cover = m.coverImage?.best { artwork[.poster] = cover }
-        if let backdrop = tmdb?.backdropToken ?? m.bannerImage { artwork[.backdrop] = backdrop; artwork[.thumb] = backdrop }
+        if let backdrop = tmdb?.backdropToken ?? m.bannerImage {
+            artwork[.backdrop] = backdrop
+            // Also stands in for the other service's picture when that can't be loaded.
+            artwork[.thumb] = tmdb?.tmdbBackdrop ?? m.bannerImage ?? backdrop
+        }
         else if let cover = m.coverImage?.best { artwork[.thumb] = cover }
         if let logo = tmdb?.logoToken { artwork[.logo] = logo }
         var providers: [String: String] = ["anilist": String(m.id)]

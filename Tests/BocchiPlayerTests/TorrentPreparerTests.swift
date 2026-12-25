@@ -167,6 +167,26 @@ import KitaCore
         #expect(try await second.value == found && session.service.preparedHash == Self.a)
     }
 
+    /// SwiftUI empties `request` before it says that the sheet is gone: playback would wait forever.
+    @Test func aPickerPulledDownIsCancelled() async throws {
+        let session = try Session()
+        defer { session.end() }
+        let request = try SeanimeTorrentTests.request(), found = Self.result(Self.a)
+        let search = SourceSearch([SeanimeTorrentTests.FakeSource(id: "a", name: "A", answer: .success([found]))], request) { $0 }
+        await search.untilComplete()
+        let presenter = TorrentPickerPresenter(preparer: session.preparer)
+        let pick = Task { try await presenter.pick(media: request.media, episode: 3, search: search, autoplay: true) }
+        try await session.wait { presenter.request != nil }
+        session.preparer.prepare(found)
+        // Told late about one closed before.
+        presenter.sheetClosed()
+        #expect(presenter.request != nil)
+        presenter.request = nil
+        presenter.sheetClosed()
+        await #expect(throws: CancellationError.self) { try await pick.value }
+        #expect(session.service.preparedHash == nil)
+    }
+
     // MARK: - Another torrent instead
 
     /// What a torrent gave up on said doesn't show over the next one, for the same episode too.
