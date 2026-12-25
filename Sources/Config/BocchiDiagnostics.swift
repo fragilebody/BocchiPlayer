@@ -21,7 +21,7 @@ enum BocchiDiagnostics {
     static func install() {
         Diagnostics.issueReporter = issueReporter
         Diagnostics.appSection = { section() }
-        if let token = TMDBClient.configuredToken { LogScrubber.register(token) }
+        for secret in Secrets.hidden { LogScrubber.register(secret) }
         EngineLogFile.install()
     }
 

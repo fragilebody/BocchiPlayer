@@ -7,7 +7,7 @@
 //  Crunchyroll and Netflix have one for a whole show, mostly of its newest season, so an older season takes
 //  Kitsu's banner, which is its own.
 //
-//  Without the server, seasons still get Kitsu's, and everything else TMDB's.
+//  Without the server (its address is in `Secrets.plist`), seasons still get Kitsu's, and everything else TMDB's.
 //
 
 import Foundation
@@ -19,12 +19,14 @@ nonisolated struct BackdropClient: Sendable {
     /// Kitsu's banner by MyAnimeList id.
     typealias Kitsu = @Sendable (Int, TMDBClient.Use) async -> String?
 
+    private let server: String?
     private let session: URLSession
     private let kitsu: Kitsu
     private let kept: KeptAddresses
 
-    init(session: URLSession = .uncached, folder: URL? = BackdropClient.defaultFolder,
+    init(server: String? = Secrets.backdropServer, session: URLSession = .uncached, folder: URL? = BackdropClient.defaultFolder,
          kitsu: @escaping Kitsu = { await KitsuClient.shared.banner(malID: $0, $1) }, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.server = server
         self.session = session
         self.kitsu = kitsu
         kept = KeptAddresses(name: "Backdrops", file: folder?.appendingPathComponent("backdrops.json"),
@@ -54,7 +56,7 @@ nonisolated struct BackdropClient: Sendable {
         let answer = await kept.answer(media.id, question: media.relations == nil ? nil : question.query, use) { [session] asked in
             // Old, but the page's question: as the card's, it might be answered with another season's picture.
             if asked == Self.tmdbs { return .init(address: nil) }
-            return try await Self.fetch(asked ?? question.query, session)
+            return try await Self.fetch(server, asked ?? question.query, session)
         }
         if let answer { return answer.address }
         guard question.season != .only, let id = media.idMal else { return nil }
@@ -117,8 +119,8 @@ nonisolated struct BackdropClient: Sendable {
         var isFinal: Bool?
     }
 
-    @concurrent private static func fetch(_ query: String, _ session: URLSession) async throws -> KeptAddresses.Answer {
-        guard let url = URL(string: "https://backdrops.invalid/bocchi/backdrop?\(query)") else { throw URLError(.badURL) }
+    @concurrent private static func fetch(_ server: String?, _ query: String, _ session: URLSession) async throws -> KeptAddresses.Answer {
+        guard let server, let url = URL(string: "\(server)?\(query)") else { throw URLError(.badURL) }
         let (data, response) = try await session.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         let reply = try JSONDecoder().decode(Reply.self, from: data)

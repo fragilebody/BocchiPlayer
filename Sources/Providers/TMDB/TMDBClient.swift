@@ -46,13 +46,7 @@ nonisolated final class TMDBClient: Sendable {
     var isEnabled: Bool { token != nil }
 
     /// The token from the app's `Secrets.plist` (`TMDBReadAccessToken`), which is kept out of git.
-    static var configuredToken: String? {
-        guard let url = Bundle.main.url(forResource: "Secrets", withExtension: "plist"),
-              let values = NSDictionary(contentsOf: url),
-              let token = (values["TMDBReadAccessToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !token.isEmpty else { return nil }
-        return token
-    }
+    static var configuredToken: String? { Secrets.tmdbToken }
 
     /// TMDB's settings page gives two credentials: the API Read Access Token (a JWT, sent in the
     /// Authorization header) and the short API Key (sent as `api_key`). Either works here.

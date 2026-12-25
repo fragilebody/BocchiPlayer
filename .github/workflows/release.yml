@@ -16,9 +16,10 @@ jobs:
           MONOREPO_TOKEN: ${{ secrets.MONOREPO_TOKEN }}
           MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+          BACKDROP_SERVER: ${{ secrets.BACKDROP_SERVER }}
         run: |
-          if [[ -z "$MONOREPO_TOKEN" || -z "$MONOREPO_REPO" || -z "$TMDB_TOKEN" ]]; then
-            echo "ERROR: Configure MONOREPO_TOKEN, MONOREPO_REPO and TMDB_TOKEN in repository Actions secrets." >&2
+          if [[ -z "$MONOREPO_TOKEN" || -z "$MONOREPO_REPO" || -z "$TMDB_TOKEN" || -z "$BACKDROP_SERVER" ]]; then
+            echo "ERROR: Configure MONOREPO_TOKEN, MONOREPO_REPO, TMDB_TOKEN and BACKDROP_SERVER in repository Actions secrets." >&2
             exit 1
           fi
 
@@ -61,10 +62,14 @@ jobs:
             exit 1
           }
 
-      - name: Add the TMDB token
+      - name: Add the app's secrets
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
-        run: plutil -create xml1 Secrets.plist && plutil -insert TMDBReadAccessToken -string "$TMDB_TOKEN" Secrets.plist
+          BACKDROP_SERVER: ${{ secrets.BACKDROP_SERVER }}
+        run: |
+          plutil -create xml1 Secrets.plist
+          plutil -insert TMDBReadAccessToken -string "$TMDB_TOKEN" Secrets.plist
+          plutil -insert BackdropServer -string "$BACKDROP_SERVER" Secrets.plist
         working-directory: _monorepo/BocchiPlayer/Sources/Config
 
       - name: Build and audit Release DMG

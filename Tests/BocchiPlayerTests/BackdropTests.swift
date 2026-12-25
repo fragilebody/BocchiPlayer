@@ -22,7 +22,7 @@ import Testing
         StubServer.state.withLock { $0 = .init() }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubServer.self]
-        return BackdropClient(session: URLSession(configuration: config), folder: folder,
+        return BackdropClient(server: "https://backdrops.test/find", session: URLSession(configuration: config), folder: folder,
                               kitsu: { id, _ in "https://media.kitsu.app/\(id).png" }, now: { [clock] in clock.now })
     }
 
