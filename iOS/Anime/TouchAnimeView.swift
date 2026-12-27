@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import Combine
 import KitaCore
 
 struct TouchAnimeView: View {
@@ -54,6 +55,8 @@ struct TouchAnimeView: View {
             async let extra: Void = anime.load()
             _ = await (page, extra)
         }
+        // This page stays below the player, unlike the Mac's.
+        .onReceive(AppState.shared.$watchStateRevision.dropFirst()) { _ in Task { await model.watchStateChanged() } }
         .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
             guard let id = note.object as? Int, id == anime.mediaId else { return }
             anime.refreshFromCatalog()

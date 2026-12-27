@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 import KitaCore
 
 struct AnimeEpisodes: View {
@@ -148,6 +149,7 @@ struct TouchEpisodesView: View {
         .navigationTitle(model.item?.title ?? "Episodes")
         .toolbarTitleDisplayMode(.inline)
         .task { await model.load() }
+        .onReceive(AppState.shared.$watchStateRevision.dropFirst()) { _ in Task { await model.watchStateChanged() } }
         .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
             if let id = note.object as? Int, id == mediaId { Task { await model.load() } }
         }

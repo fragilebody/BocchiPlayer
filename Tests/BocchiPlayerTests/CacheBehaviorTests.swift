@@ -110,7 +110,8 @@ extension CatalogCacheTests {
         _ = try await before.media(7)
         clock.advance(2 * 3600)
         _ = try await before.search(search)
-        for _ in 0..<100 where ((try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.count ?? 0) < 2 {
+        // Not the one being written.
+        for _ in 0..<100 where ((try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.filter { $0.hasSuffix(".json") }.count ?? 0) < 2 {
             try await Task.sleep(for: .milliseconds(20))
         }
 
