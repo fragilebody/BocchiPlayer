@@ -71,6 +71,7 @@ final class TorrentRunner {
 
     private func appOpened(_ isOpen: Bool) {
         isAppOpen = isOpen
+        if isOpen { DownloadTask.shared.appOpened() }
         update()
     }
 

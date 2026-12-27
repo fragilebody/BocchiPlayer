@@ -27,8 +27,17 @@ final class DownloadTask {
     /// It began or ended.
     var onChange: () -> Void = {}
 
-    /// Asks iOS for one, for all torrents kept that aren't finished. Only works with the app open, right after the
-    /// user has asked for a download.
+    /// One may be asked for without the user starting anything: once each time the app is opened, as they or iOS may
+    /// have ended the last one while there was more to download.
+    private var mayAskAgain = true
+
+    func appOpened() {
+        mayAskAgain = true
+        // One that never began: asking again replaces it.
+        if task == nil { isRequested = false }
+    }
+
+    /// Asks iOS for one, for all that is kept or copied and isn't finished. Only works with the app open.
     func start() {
         guard task == nil, !isRequested, UIApplication.shared.applicationState != .background else { return }
         if !isRegistered {
@@ -74,7 +83,13 @@ final class DownloadTask {
 
     /// Every second: how far it is.
     func update(_ rows: [TorrentManager.Row]) {
-        guard let task else { return }
+        guard let task else {
+            guard mayAskAgain, UIApplication.shared.applicationState == .active else { return }
+            let state = DownloadState(rows.filter { !TorrentManager.isChecking($0.status) })
+            guard !state.isDone, state.waitsFor == nil else { return }
+            mayAskAgain = false
+            return start()
+        }
         let state = DownloadState(rows, following: hashes)
         hashes = state.hashes
         guard !state.isDone else {
