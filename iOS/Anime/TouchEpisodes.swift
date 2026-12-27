@@ -71,11 +71,16 @@ private struct EpisodeLine: View {
 
     var body: some View {
         let isOnDisk = !LibraryModel.shared.files(for: id).isEmpty
-        let isOnMac = !isOnDisk && MacLibrary.shared.contains(id)
-        if isOnDisk || isOnMac || text != nil {
+        let copied = isOnDisk ? nil : MacCopying.percent(id)
+        let isOnMac = !isOnDisk && copied == nil && MacLibrary.shared.contains(id)
+        if isOnDisk || isOnMac || copied != nil || text != nil {
             HStack(spacing: 4) {
                 if isOnDisk { Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint).accessibilityLabel("On disk") }
                 if isOnMac { Image(systemName: "macbook").foregroundStyle(.tint).accessibilityLabel("On your Mac") }
+                if let copied {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.tint).accessibilityHidden(true)
+                    Text(text == nil ? "\(copied)%" : "\(copied)% ·").monospacedDigit().accessibilityLabel("Copying from your Mac, \(copied) percent")
+                }
                 if let text { Text(text) }
             }
             .font(.caption)
@@ -89,6 +94,21 @@ private extension MediaItem {
     var numberedTitle: String {
         guard let episodeNumber else { return title }
         return title.isEmpty || title == "Episode \(episodeNumber)" ? "Episode \(episodeNumber)" : "\(episodeNumber). \(title)"
+    }
+}
+
+private struct CopyEpisodeButton: View {
+    let id: String
+
+    var body: some View {
+        if MacCopying.percent(id) != nil {
+            Button("Stop Copying", systemImage: "xmark.circle") { MacCopying.stop(id) }
+        } else if LibraryModel.shared.files(for: id).isEmpty, let file = MacLibrary.shared.sharedFile(for: id) {
+            Button { MacCopying.start([file]) } label: {
+                Label("Copy from Mac", systemImage: "macbook.and.iphone")
+                Text(file.size.formatted(.byteCount(style: .file)))
+            }
+        }
     }
 }
 
@@ -106,6 +126,7 @@ private struct EpisodeMenu: View {
         if episode.resumePercentage > 0 {
             Button("Clear Resume Point", systemImage: "arrow.counterclockwise") { model.clearResumePoint(of: episode) }
         }
+        CopyEpisodeButton(id: episode.id)
         if let media, let number = episode.episodeNumber {
             Section {
                 Button("Choose Torrent…", systemImage: "arrow.down.circle") { TorrentPickerPresenter.shared.choose(media: media, episode: number) }

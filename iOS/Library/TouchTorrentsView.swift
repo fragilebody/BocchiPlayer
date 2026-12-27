@@ -15,8 +15,10 @@ struct TouchTorrentsView: View {
     @State private var unkeeping: TorrentManager.Row?
 
     var body: some View {
-        List(manager.rows) { row in
-            TorrentLine(row: row)
+        List {
+            CopySection()
+            ForEach(manager.rows) { row in
+                TorrentLine(row: row)
                 .contentShape(.rect)
                 .contextMenu {
                     pauseButton(row)
@@ -32,10 +34,11 @@ struct TouchTorrentsView: View {
                     Button("Remove", systemImage: "trash") { ask(row) }.tint(.red)
                     pauseButton(row)
                 }
+            }
         }
         .listStyle(.plain)
         .overlay {
-            if manager.rows.isEmpty {
+            if manager.rows.isEmpty, MacCopies.shared.copies.isEmpty {
                 ContentUnavailableView("No Torrents", systemImage: BocchiSection.torrents.systemImage,
                                        description: Text("Torrents you stream or keep show up here."))
             }
@@ -78,6 +81,54 @@ struct TouchTorrentsView: View {
 
     private func remove(_ removal: TorrentRemoval, deleteFiles: Bool) {
         for row in removal.rows { manager.remove(row.hash, deleteFiles: deleteFiles) }
+    }
+}
+
+/// What is copied from the user's Mac, by anime.
+private struct CopySection: View {
+    private let copies = MacCopies.shared
+
+    var body: some View {
+        let ids = copies.copies.map(\.file.mediaId).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
+        if !ids.isEmpty {
+            Section("From Your Mac") {
+                ForEach(ids, id: \.self) { id in
+                    CopyLine(mediaId: id, files: copies.copies.map(\.file).filter { $0.mediaId == id })
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button("Stop", systemImage: "xmark") { copies.stop { $0.mediaId == id } }.tint(.red)
+                        }
+                        .contextMenu {
+                            Button("Show Anime", systemImage: "info.circle") { BocchiNavigation.shared.show(mediaId: id) }
+                            Button("Stop Copying", systemImage: "xmark.circle", role: .destructive) { copies.stop { $0.mediaId == id } }
+                        }
+                }
+            }
+        }
+    }
+}
+
+private struct CopyLine: View {
+    let mediaId: Int
+    let files: [SharedFile]
+    private let copies = MacCopies.shared
+
+    var body: some View {
+        let done = files.reduce(0) { $0 + (copies.done[$1.id] ?? 0) }, size = files.reduce(0) { $0 + $1.size }
+        VStack(alignment: .leading, spacing: 7) {
+            Text(AnimeCatalog.shared.cached(mediaId)?.title.display(BocchiSettings.titleLanguage) ?? "Anime").font(.subheadline).lineLimit(2)
+            ProgressView(value: Double(done) / Double(max(size, 1))).tint(copies.isWaiting ? Color.secondary : .accentColor)
+            HStack(spacing: 10) {
+                Text(copies.isWaiting ? "Waiting for your Mac" : files.count == 1 ? "Episode \(files[0].episode)" : "\(files.count) episodes left")
+                Spacer(minLength: 0)
+                Text("\(done.formatted(.byteCount(style: .file))) of \(size.formatted(.byteCount(style: .file)))")
+            }
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 

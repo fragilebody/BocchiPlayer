@@ -120,6 +120,8 @@ final class LibraryModel {
     @ObservationIgnored var onPlayableChange: (() -> Void)?
     /// Asked for an episode that isn't on this device (`MacLibrary`).
     @ObservationIgnored var elsewhere: ((_ itemId: String) -> PlaybackSource?)?
+    /// Copies from the Mac the folders weren't read for yet, with what they are there.
+    @ObservationIgnored private var adopted: [String: FileIdentifier.Match] = [:]
     @ObservationIgnored private var asked: (episodeId: String, path: String)?
     /// Path → "hash:index", what the player knows a torrent's file by.
     @ObservationIgnored private var torrentIDs: [String: String] = [:]
@@ -255,6 +257,10 @@ final class LibraryModel {
         for (path, record) in store.records where records[path] != nil {
             records[path]?.match = record.match
             records[path]?.triedAt = record.triedAt
+        }
+        for (path, match) in adopted where records[path] != nil {
+            records[path]?.match = match
+            adopted[path] = nil
         }
         unreachable = result.unreachable
         unreachableFolders = result.unreachableRoots
@@ -476,6 +482,17 @@ final class LibraryModel {
         rebuild()
         scanSoon()
         return true
+    }
+
+    /// A finished copy from the user's Mac: it is there what it was on the Mac, also where they corrected it.
+    func adopt(_ path: String, _ match: FileIdentifier.Match, size: Int64) {
+        adopted[path] = match
+        names[path] = LibraryScanner.name(path: path, root: downloadFolder)
+        var records = store.records
+        records[path] = LibraryRecord(root: downloadFolder, size: size, added: Self.wholeSeconds(Date()), match: match)
+        store.setRecords(records)
+        rebuild()
+        scanSoon()
     }
 
     var downloadFolder: String { around.downloadFolder().path }

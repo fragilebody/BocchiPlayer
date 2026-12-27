@@ -56,6 +56,11 @@ enum AppLaunch {
             if startsTorrents { TorrentManager.shared.start() }
             LibraryModel.shared.start()
             PairedDevices.shared.start()
+            #if os(iOS)
+            // After the torrents' clean-up, and once the Mac is looked for.
+            MacLibrary.shared.onChange = { MacCopies.shared.goOn() }
+            MacCopies.shared.start()
+            #endif
             AppNotifications.shared.setUp()
         }
     }

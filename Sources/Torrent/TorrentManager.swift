@@ -35,8 +35,16 @@ final class TorrentManager: ObservableObject {
 
         enum Wait: Sendable {
             case wifi, connection
+            /// It is copied from there (`MacCopies`).
+            case mac
 
-            var label: String { self == .wifi ? "Waiting for Wi-Fi" : "No connection" }
+            var label: String {
+                switch self {
+                case .wifi: "Waiting for Wi-Fi"
+                case .connection: "No connection"
+                case .mac: "Waiting for your Mac"
+                }
+            }
         }
     }
 

@@ -32,6 +32,8 @@ nonisolated enum DeviceLink {
             case watch
             /// Bytes of a file.
             case read
+            /// What a file is called: only asked for one the user copies.
+            case name
         }
 
         var kind: Kind
@@ -45,6 +47,7 @@ nonisolated enum DeviceLink {
         /// So many bytes follow.
         var bytes: Int?
         var problem: String?
+        var name: String?
     }
 
     /// The file isn't shared, or can't be read: asking again is no use.
@@ -141,6 +144,13 @@ nonisolated final class DeviceConnection: Sendable {
                 }
             }
         } onCancel: { connection.cancel() }
+    }
+
+    func name(of file: String) async throws -> String {
+        try await send(DeviceLink.Request(kind: .name, file: file))
+        let reply = try await receive(DeviceLink.Reply.self, most: DeviceLink.mostRequest)
+        guard let name = reply.name else { throw DeviceLink.Refused(problem: reply.problem ?? "no name") }
+        return name
     }
 
     /// Bytes of a file.

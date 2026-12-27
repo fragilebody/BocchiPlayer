@@ -101,7 +101,7 @@ nonisolated struct AnimeDownload: Equatable, Sendable {
                 if let wait = row.waitsFor { return .waiting(wait) }
                 return row.status.isPaused ? .paused : .downloading
             }
-            let state = [State.downloading, .waiting(.connection), .waiting(.wifi), .failed].first(where: states.contains) ?? .paused
+            let state = [State.downloading, .waiting(.connection), .waiting(.wifi), .waiting(.mac), .failed].first(where: states.contains) ?? .paused
             return AnimeDownload(state: state, percent: total > 0 ? Int(Double(done) / Double(total) * 100) : nil)
         }
     }

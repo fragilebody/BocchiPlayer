@@ -496,6 +496,20 @@ import KitaCore
         #expect(world.model.watched(world.model.anime[0].files).map(\.episode) == [1, 3, 5])
     }
 
+    /// It is there what it was on the Mac, though its name says nothing, or something else.
+    @Test func aCopyFromTheMacKeepsItsAnime() async throws {
+        let world = try World()
+        world.add(5, "Another Show")
+        let path = try world.file("From Mac/Another Show - 03.mkv")
+        // The folders were read before it was adopted.
+        await world.refresh()
+        world.model.adopt(path, .init(mediaId: 9, episode: 1), size: 1000)
+        #expect(world.model.files(for: "al:9:1").map(\.path) == [path])
+        await world.refresh()
+        #expect(world.model.files(for: "al:9:1").map(\.path) == [path] && world.model.files(for: "al:5:3").isEmpty)
+        #expect(world.model.trashable(world.model.files(for: "al:9:1")).count == 1)
+    }
+
     // MARK: - Playing
 
     @Test func theMacIsAskedLast() async throws {

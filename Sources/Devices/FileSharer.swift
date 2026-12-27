@@ -125,6 +125,9 @@ nonisolated final class FileSharer: @unchecked Sendable {
             case .watch:
                 try await watch(link)
                 return
+            case .name:
+                let url = request.file.flatMap { id in state.withLock { $0.places[id] } }
+                try await link.send(url.map { DeviceLink.Reply(name: $0.lastPathComponent) } ?? DeviceLink.Reply(problem: "not shared"))
             case .read:
                 guard let id = request.file, let offset = request.offset, let length = request.length,
                       offset >= 0, length > 0, length <= DeviceLink.mostBytes,

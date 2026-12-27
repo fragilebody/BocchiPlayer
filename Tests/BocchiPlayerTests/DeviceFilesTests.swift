@@ -15,7 +15,7 @@ import Testing
 @Suite(.serialized)
 struct DeviceFilesTests {
     /// A sharer with one file of made-up bytes.
-    private final class Mac {
+    final class Mac {
         let keys = DeviceKeys.random(), folder: URL, bytes: Data, sharer: FileSharer, file: SharedFile
 
         init(size: Int = 9_000_000) async throws {

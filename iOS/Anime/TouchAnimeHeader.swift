@@ -210,6 +210,7 @@ private struct AnimeActions: View {
                     .disabled(streams.enabledStreamingProviders.isEmpty)
                 Divider()
                 Button("Keep on Disk…", systemImage: "square.and.arrow.down") { KeepOnDisk.start(media) }.disabled(picker.isSearching)
+                CopyAllButton(media: media)
             } label: {
                 ActionLabel(title: "Sources", symbol: "square.stack.3d.down.right")
             }
@@ -217,6 +218,21 @@ private struct AnimeActions: View {
             OnDiskAction(media: media)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// For the episodes that are on the user's Mac and not here.
+private struct CopyAllButton: View {
+    let media: ALMedia
+
+    var body: some View {
+        let files = MacCopying.files(of: media)
+        if !files.isEmpty {
+            Button { MacCopying.start(files) } label: {
+                Label(files.count == 1 ? "Copy from Mac" : "Copy \(files.count) Episodes from Mac", systemImage: "macbook.and.iphone")
+                Text(files.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file)))
+            }
+        }
     }
 }
 
@@ -264,7 +280,9 @@ private struct DownloadRing: View {
     private var symbol: String {
         switch download.state {
         case .downloading: "arrow.down"
-        case .waiting(let wait): wait == .wifi ? "wifi" : "wifi.slash"
+        case .waiting(.wifi): "wifi"
+        case .waiting(.connection): "wifi.slash"
+        case .waiting(.mac): "macbook"
         case .failed: "exclamationmark"
         case .paused: "pause.fill"
         }
@@ -275,7 +293,9 @@ private extension AnimeDownload {
     var label: String {
         switch state {
         case .downloading: percent.map { "\($0)%" } ?? "Starting…"
-        case .waiting(let wait): wait == .wifi ? "Needs Wi-Fi" : "No Connection"
+        case .waiting(.wifi): "Needs Wi-Fi"
+        case .waiting(.connection): "No Connection"
+        case .waiting(.mac): "Needs Mac"
         case .failed: "Stopped"
         case .paused: "Paused"
         }

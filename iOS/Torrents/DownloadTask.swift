@@ -59,7 +59,7 @@ final class DownloadTask {
         hashes = []
         began = .now
         onChange()
-        update(TorrentManager.shared.rows)
+        update(TorrentRunner.shared.downloads)
     }
 
     private func end(success: Bool) {

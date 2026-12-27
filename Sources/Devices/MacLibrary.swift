@@ -34,6 +34,9 @@ final class MacLibrary {
     @ObservationIgnored private var silence: Task<Void, Never>?
     @ObservationIgnored private var subscription: AnyCancellable?
 
+    /// What a Mac shares changed, or it is back.
+    @ObservationIgnored var onChange: (() -> Void)?
+
     var isReachable: Bool { macs.values.contains { $0.files != nil } }
 
     /// When it began to look: at launch, and on coming back to the app.
@@ -131,6 +134,7 @@ final class MacLibrary {
                     skipped = []
                     macs[name]?.files = Dictionary(grouping: files) { AnimeID.episode($0.mediaId, $0.episode).string }
                         .mapValues { $0.sorted { $0.added > $1.added } }
+                    onChange?()
                 }
             } catch {
                 Log.network.info("The Mac doesn't answer: \(String(describing: error), privacy: .public)")
@@ -153,6 +157,27 @@ final class MacLibrary {
         let episode = AnimeID.episode(id.mediaId, id.episode ?? 1).string
         guard !skipped.contains(episode) else { return nil }
         return macs.values.lazy.compactMap { mac in mac.files?[episode]?.first.map { ($0, mac.endpoint) } }.first
+    }
+
+    /// The Mac's file of an episode, the newest.
+    func sharedFile(for itemId: String) -> SharedFile? { file(for: itemId)?.0 }
+
+    /// The newest of each episode of an anime, in order.
+    func sharedFiles(of mediaId: Int) -> [SharedFile] {
+        let newest = macs.values.flatMap { ($0.files ?? [:]).values.compactMap(\.first) }.filter { $0.mediaId == mediaId }
+        return Dictionary(newest.map { ($0.episode, $0) }, uniquingKeysWith: { $0.added > $1.added ? $0 : $1 }).values.sorted { $0.episode < $1.episode }
+    }
+
+    /// A file as it is now, and how to get it. It has another id once the devices were paired anew.
+    func access(to wanted: SharedFile) -> (file: SharedFile, connect: @Sendable () -> DeviceConnection)? {
+        guard let keys else { return nil }
+        let episode = AnimeID.episode(wanted.mediaId, wanted.episode).string
+        for mac in macs.values {
+            guard let files = mac.files?[episode],
+                  let file = files.first(where: { $0.id == wanted.id }) ?? files.first(where: { $0.size == wanted.size }) else { continue }
+            return (file, { [endpoint = mac.endpoint] in DeviceConnection(to: endpoint, keys) })
+        }
+        return nil
     }
 
     func source(for itemId: String) -> PlaybackSource? {

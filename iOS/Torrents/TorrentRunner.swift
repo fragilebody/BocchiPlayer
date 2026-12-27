@@ -20,6 +20,7 @@ final class TorrentRunner {
 
     private let manager = TorrentManager.shared
     private let mobileData = MobileData.shared
+    private let copies = MacCopies.shared
     private let monitor = NWPathMonitor()
     private var subscriptions = Set<AnyCancellable>()
     private var isAppOpen = true
@@ -50,10 +51,17 @@ final class TorrentRunner {
             .sink { [weak self] _ in self?.update() }.store(in: &subscriptions)
         manager.startedKeeping = { DownloadTask.shared.start() }
         DownloadTask.shared.onChange = { [weak self] in self?.update() }
-        manager.$rows.receive(on: DispatchQueue.main).sink { [weak self] rows in
-            DownloadTask.shared.update(rows)
-            self?.show(rows)
-        }.store(in: &subscriptions)
+        manager.$rows.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showDownloads() }.store(in: &subscriptions)
+        copies.onChange = { [weak self] in self?.showDownloads() }
+    }
+
+    /// The torrents, and what is copied from the user's Mac.
+    var downloads: [TorrentManager.Row] { manager.rows + copies.rows }
+
+    private func showDownloads() {
+        let rows = downloads
+        DownloadTask.shared.update(rows)
+        show(rows)
     }
 
     /// Not before iOS has named the network: all are held back until then, and would show as waiting for a moment.
@@ -72,7 +80,7 @@ final class TorrentRunner {
         defer {
             manager.isOffline = !isThere
             // Held back until now; with a network they go on, and the next update shows that.
-            if isFirst, !isThere { show(manager.rows) }
+            if isFirst, !isThere { show(downloads) }
         }
         // Without any, what there was last counts: nothing can be sent anyway.
         guard isThere else { return }
