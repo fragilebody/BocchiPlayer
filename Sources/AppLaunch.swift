@@ -55,6 +55,7 @@ enum AppLaunch {
             #endif
             if startsTorrents { TorrentManager.shared.start() }
             LibraryModel.shared.start()
+            PairedDevices.shared.start()
             AppNotifications.shared.setUp()
         }
     }
@@ -124,6 +125,12 @@ enum AppLaunch {
         if let name = ProcessInfo.processInfo.environment["BOCCHI_SECTION"],
            let section = BocchiSection(name: name) {
             BocchiNavigation.shared.section = section
+        }
+        // `BOCCHI_PAIR=<code>` pairs with the device that shows that code, without asking.
+        if let code = ProcessInfo.processInfo.environment["BOCCHI_PAIR"], !code.isEmpty {
+            Task {
+                do { try PairedDevices.shared.join(await PairedDevices.shared.lookUp(code)) } catch { Log.ui.error("BOCCHI_PAIR: \(error.localizedDescription, privacy: .public)") }
+            }
         }
         // `BOCCHI_FORCE_ONLINE=1` streams from the Seanime providers this run (the setting is not saved).
         if ProcessInfo.processInfo.environment["BOCCHI_FORCE_ONLINE"] != nil { StreamResolver.forceOnline = true }

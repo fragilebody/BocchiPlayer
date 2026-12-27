@@ -87,11 +87,12 @@ final class ExtensionStore: ObservableObject {
 
     // MARK: - Adding and removing
 
-    /// Adds every source the manifest at `address` lists. Returns how many were added or updated.
+    /// Adds every source the manifest at `address` lists, or only the one with the id `only`. Returns how many
+    /// were added or updated.
     @discardableResult
-    func add(_ address: String) async throws -> Int {
+    func add(_ address: String, only: String? = nil) async throws -> Int {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let configs = try await Self.loadManifest(trimmed, depth: 0)
+        let configs = try await Self.loadManifest(trimmed, depth: 0).filter { only == nil || $0.0.id == only }
         guard !configs.isEmpty else { throw ExtensionError.noSources }
         for (config, manifestURL) in configs {
             let installed = InstalledSource(config: config, manifestURL: manifestURL,
@@ -109,6 +110,11 @@ final class ExtensionStore: ObservableObject {
         return configs.count
     }
 
+    #if DEBUG
+    /// As if it had been added, without fetching anything.
+    func insertForTesting(_ source: InstalledSource) { sources.append(source) }
+    #endif
+
     func remove(_ id: String) {
         sources.removeAll { $0.id == id }
         ExtensionRuntime.shared.unload(id)
@@ -120,6 +126,16 @@ final class ExtensionStore: ObservableObject {
         guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
         sources[index].enabled = enabled
         save()
+    }
+
+    /// Sets a source up as it is on another device.
+    func configure(_ id: String, enabled: Bool, settings: [String: JSONValue]) {
+        guard let index = sources.firstIndex(where: { $0.id == id }),
+              sources[index].enabled != enabled || sources[index].settings != settings else { return }
+        sources[index].enabled = enabled
+        sources[index].settings = settings
+        save()
+        ExtensionRuntime.shared.updateSettings(sources[index])
     }
 
     func setSetting(_ value: JSONValue?, key: String, for id: String) {

@@ -15,7 +15,7 @@ import AetherEngine
 
 struct BocchiSettingsView: View {
     enum Tab: String {
-        case general, sources, torrents, playback, subtitles, interface, notifications, advanced
+        case general, devices, sources, torrents, playback, subtitles, interface, notifications, advanced
     }
 
     /// Opens on the tab used last, as Apple's guidelines ask.
@@ -26,6 +26,11 @@ struct BocchiSettingsView: View {
             GeneralSettingsTab()
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(Tab.general)
+            if PairedDevices.shared.isAvailable {
+                DevicesSettingsTab()
+                    .tabItem { Label("Devices", systemImage: "macbook.and.iphone") }
+                    .tag(Tab.devices)
+            }
             SourcesSettingsTab()
                 .tabItem { Label("Sources", systemImage: "shippingbox") }
                 .tag(Tab.sources)

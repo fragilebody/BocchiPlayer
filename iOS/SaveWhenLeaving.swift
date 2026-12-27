@@ -43,7 +43,9 @@ final class SaveWhenLeaving {
             await previous?.value
             await PlaybackManager.shared.reportPosition()
             WatchHistory.shared.flush()
+            async let synced: Void = PairedDevices.shared.sync(atMost: .seconds(5))
             await TorrentManager.shared.saveAll()
+            await synced
             Log.playback.notice("Saved while in the background")
             time.giveBack()
         }

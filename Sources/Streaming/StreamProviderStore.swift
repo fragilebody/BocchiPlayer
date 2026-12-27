@@ -95,15 +95,16 @@ final class StreamProviderStore: ObservableObject {
         return try await add(manifests, from: trimmed)
     }
 
-    /// Adds the providers at `address`, which must be a Seanime manifest or a list of them.
+    /// Adds the providers at `address`, which must be a Seanime manifest or a list of them, or only the one with
+    /// the id `only`.
     @discardableResult
-    func add(_ address: String) async throws -> Int {
+    func add(_ address: String, only: String? = nil) async throws -> Int {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = Self.manifestURL(trimmed) else { throw StreamProviderError.badURL(trimmed) }
         let data: Data
         do { data = try await Self.fetch(url) } catch { throw StreamProviderError.manifest(error.localizedDescription) }
         guard let manifests = Self.manifests(in: data) else { throw StreamProviderError.noProviders }
-        return try await add(manifests, from: trimmed)
+        return try await add(manifests.filter { only == nil || $0.id == only }, from: trimmed)
     }
 
     private func add(_ manifests: [SeanimeManifest], from address: String) async throws -> Int {
@@ -171,6 +172,24 @@ final class StreamProviderStore: ObservableObject {
         streaming.move(fromOffsets: offsets, toOffset: target)
         providers = streaming + torrentProviders
         save()
+    }
+
+    /// Puts the streaming providers in the order of `ids`; others keep theirs, at the end.
+    func orderStreamingProviders(by ids: [String]) {
+        let ordered = TorrentSources.sorted(streamingProviders, by: ids) { $0.id }
+        guard ordered.map(\.id) != streamingProviders.map(\.id) else { return }
+        providers = ordered + torrentProviders
+        save()
+    }
+
+    /// Sets a provider up as it is on another device.
+    func configure(_ id: String, enabled: Bool, values: [String: String]) {
+        guard let index = providers.firstIndex(where: { $0.id == id }),
+              providers[index].enabled != enabled || providers[index].values != values else { return }
+        providers[index].enabled = enabled
+        providers[index].values = values
+        save()
+        SeanimeRuntime.shared.unload(id)
     }
 
     /// Saves a setting's value; the provider is made again with it before its next answer.

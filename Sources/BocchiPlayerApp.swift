@@ -121,7 +121,10 @@ final class BocchiAppDelegate: NSObject, NSApplicationDelegate {
         WatchHistory.shared.flush()
         // libtorrent says goodbye to trackers and writes what it has; off the main thread.
         Task { @MainActor in
+            // For the user's other devices.
+            async let synced: Void = PairedDevices.shared.sync(atMost: .seconds(2))
             await TorrentManager.shared.saveAll()
+            await synced
             TorrentService.shared.engine.shutdown()
             await MainActor.run { sender.reply(toApplicationShouldTerminate: true) }
         }

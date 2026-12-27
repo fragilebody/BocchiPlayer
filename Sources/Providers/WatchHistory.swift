@@ -2,7 +2,7 @@
 //  WatchHistory.swift
 //  BocchiPlayer
 //
-//  Where each episode was left off and when it was played, kept on this Mac: AniList counts episodes
+//  Where each episode was left off and when it was played, kept on this device: AniList counts episodes
 //  watched but has neither. A guest's watched episodes live here too.
 //
 
@@ -20,6 +20,9 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         var updatedAt: Date
         /// nil only in a file from before this was kept (`converted`).
         var viewing: Viewing? = Viewing()
+        /// For the user's other devices (`SyncedHistory`): when it was changed, if that isn't `updatedAt`, which
+        /// doesn't move when a position is cleared and goes back with Undo.
+        var changedAt: Date?
 
         /// What the History page shows.
         struct Viewing: Codable, Equatable, Sendable {
@@ -46,10 +49,14 @@ nonisolated final class WatchHistory: @unchecked Sendable {
             return entry
         }
 
+        /// Says nothing. Kept as Undo removed something another device may have.
+        var isBlank: Bool { positionSeconds == 0 && durationSeconds == 0 && !isPlayed && viewing?.at == nil }
+
         /// The same but for what History shows.
         func isSame(as other: Entry?) -> Bool {
             var other = other
             other?.viewing = viewing
+            other?.changedAt = changedAt
             return self == other
         }
     }
@@ -67,6 +74,7 @@ nonisolated final class WatchHistory: @unchecked Sendable {
     private let state: OSAllocatedUnfairLock<[String: Entry]>
     /// Changes not yet on disk, and when the file was last written (`save(within:)`).
     private let disk = OSAllocatedUnfairLock(initialState: (unsaved: false, written: Date.distantPast))
+    private let listener = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     /// Writes one at a time, in order.
     private let writer = DispatchQueue(label: "WatchHistory.writer", qos: .utility)
 
@@ -91,9 +99,9 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         return dir.appendingPathComponent("watch-history.json")
     }
 
-    var snapshot: Snapshot { Snapshot(entries: state.withLock { $0 }) }
+    var snapshot: Snapshot { Snapshot(entries: state.withLock { $0.filter { !$0.value.isBlank } }) }
 
-    func entry(_ id: String) -> Entry? { state.withLock { $0[id] } }
+    func entry(_ id: String) -> Entry? { state.withLock { $0[id] }.flatMap { $0.isBlank ? nil : $0 } }
 
     /// Remembers where `id` stopped. Near the end counts as watched, and starts over next time.
     /// - Parameter saveWithin: How old the file may get before this change goes to disk. Playback
@@ -127,6 +135,7 @@ nonisolated final class WatchHistory: @unchecked Sendable {
             entry.isPlayed = played
             entry.positionSeconds = 0
             entry.updatedAt = Date()
+            entry.changedAt = nil
             entries[id] = entry
         }
         save(within: 0)
@@ -137,6 +146,7 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         let changed = state.withLock { entries in
             guard let entry = entries[id], entry.positionSeconds != 0 else { return false }
             entries[id]?.positionSeconds = 0
+            entries[id]?.changedAt = Date()
             return true
         }
         if changed { save(within: 0) }
@@ -144,16 +154,19 @@ nonisolated final class WatchHistory: @unchecked Sendable {
 
     /// Every episode of an anime, by id.
     func entries(of mediaId: Int) -> [String: Entry] {
-        state.withLock { $0.filter { AnimeID($0.key)?.mediaId == mediaId } }
+        state.withLock { $0.filter { !$0.value.isBlank && AnimeID($0.key)?.mediaId == mediaId } }
     }
 
     /// Puts back the episodes that differ between two copies (Undo), leaving alone those played since.
     func replace(_ from: [String: Entry], with to: [String: Entry]) {
         state.withLock { entries in
             for id in Set(from.keys).union(to.keys) where from[id] != to[id] {
-                let current = entries[id]
+                let current = entries[id].flatMap { $0.isBlank ? nil : $0 }
                 guard current?.isSame(as: from[id]) ?? (from[id] == nil) else { continue }
-                entries[id] = to[id]
+                // Not taken out: another device would bring it back.
+                let now = Date()
+                entries[id] = to[id] ?? Entry(positionSeconds: 0, durationSeconds: 0, isPlayed: false, updatedAt: now)
+                entries[id]?.changedAt = now
                 // Taken off the History page meanwhile: that stays.
                 if let current { entries[id]?.viewing = current.viewing }
             }
@@ -181,6 +194,26 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         save(within: 0)
     }
 
+    // MARK: - The user's other devices
+
+    /// Called after every change made here, on any thread. Not for what `merge` brought.
+    func onChange(_ call: (@Sendable () -> Void)?) { listener.withLock { $0 = call } }
+
+    /// Everything, blank entries too.
+    var all: [String: Entry] { state.withLock { $0 } }
+
+    /// Takes in what other devices have.
+    /// - Returns: Whether anything is different now.
+    func merge(_ incoming: [String: Entry]) -> Bool {
+        let changed = state.withLock { entries in
+            let before = entries
+            for (id, entry) in incoming { entries[id] = entries[id].map { $0.merged(with: entry) } ?? entry }
+            return entries != before
+        }
+        if changed { save(within: 0, isOwn: false) }
+        return changed
+    }
+
     // MARK: - Disk
 
     /// Writes changes not yet on disk, now and on this thread (the app is quitting).
@@ -204,7 +237,7 @@ nonisolated final class WatchHistory: @unchecked Sendable {
     func recentAnime(limit: Int) -> [(mediaId: Int, episodeId: String, entry: Entry)] {
         state.withLock { entries in
             var best: [Int: (String, Entry)] = [:]
-            for (id, entry) in entries {
+            for (id, entry) in entries where !entry.isBlank {
                 guard let parsed = AnimeID(id), case .episode(let media, _) = parsed else { continue }
                 if let current = best[media], current.1.updatedAt >= entry.updatedAt { continue }
                 best[media] = (id, entry)
@@ -215,7 +248,8 @@ nonisolated final class WatchHistory: @unchecked Sendable {
 
     /// Writes the file unless it was written less than `within` seconds ago; then the change waits
     /// for a later save or `flush`.
-    private func save(within: TimeInterval) {
+    private func save(within: TimeInterval, isOwn: Bool = true) {
+        if isOwn { listener.withLock { $0 }?() }
         let due = disk.withLock { disk in
             disk.unsaved = true
             return Date().timeIntervalSince(disk.written) >= within

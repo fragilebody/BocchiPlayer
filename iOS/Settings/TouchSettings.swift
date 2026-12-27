@@ -18,6 +18,9 @@ struct AccountSheet: View {
             Form {
                 AccountSection()
                 Section {
+                    if PairedDevices.shared.isAvailable {
+                        NavigationLink { TouchDevicesSettings() } label: { Label("Devices", systemImage: "macbook.and.iphone") }
+                    }
                     NavigationLink { TouchSourcesSettings() } label: { Label("Sources", systemImage: "shippingbox") }
                     NavigationLink { TouchTorrentSettings() } label: { Label("Torrents", systemImage: "arrow.up.arrow.down.circle") }
                     NavigationLink { TouchPlaybackSettings() } label: { Label("Playback", systemImage: "play.rectangle") }
