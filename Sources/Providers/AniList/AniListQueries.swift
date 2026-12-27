@@ -88,6 +88,12 @@ nonisolated enum AniListQueries {
     }
     """
 
+    /// The last episode of each anime that came out, as `a<id>`.
+    static func lastAired(_ ids: [Int]) -> String {
+        "{ " + ids.map { "a\($0): Page(perPage: 1) { airingSchedules(mediaId: \($0), notYetAired: false, sort: TIME_DESC) { episode airingAt } }" }
+            .joined(separator: " ") + " }"
+    }
+
     static let schedule = """
     query($page: Int, $from: Int, $to: Int) {
       Page(page: $page, perPage: 50) {

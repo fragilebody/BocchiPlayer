@@ -244,7 +244,25 @@ nonisolated final class AniListClient: Sendable {
             var MediaListCollection: Collection?
         }
         let r = try await request(AniListQueries.userLists, variables: ["userId": .int(userId)], as: R.self)
-        return r.MediaListCollection?.lists ?? []
+        return await withLastAired(r.MediaListCollection?.lists ?? [])
+    }
+
+    /// What is being watched, with the last episode that came out where nothing else says so: Next Up would lack it
+    /// until the one after it has a date. Asked separately, as the schedules of whole lists would be large.
+    private func withLastAired(_ lists: [ALListGroup]) async -> [ALListGroup] {
+        let isWatched = { (list: ALListGroup) in list.status == .current || list.status == .repeating }
+        let ids = Set(lists.filter(isWatched).flatMap(\.entries).map(\.media).filter(\.needsSchedule).map(\.id)).sorted().prefix(25)
+        guard !ids.isEmpty else { return lists }
+        struct Page: Decodable { var airingSchedules: [ALAiring] }
+        guard let found = try? await request(AniListQueries.lastAired(Array(ids)), as: [String: Page].self) else { return lists }
+        return lists.map { list in
+            var list = list
+            for index in list.entries.indices where list.entries[index].media.needsSchedule {
+                guard let aired = found["a\(list.entries[index].media.id)"]?.airingSchedules, !aired.isEmpty else { continue }
+                list.entries[index].media.airingSchedule = ALAiringConnection(nodes: aired)
+            }
+            return list
+        }
     }
 
     /// Episodes airing between two moments, every page of them.

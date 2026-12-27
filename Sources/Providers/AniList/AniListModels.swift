@@ -214,14 +214,19 @@ nonisolated struct ALMedia: Codable, Hashable, Sendable, Identifiable {
 
     /// The highest episode that has aired (or all of them, once finished). Nil when unknown.
     var airedEpisodes: Int? {
-        if let next = nextAiringEpisode?.episode { return max(0, next - 1) }
-        if status == "NOT_YET_RELEASED" { return 0 }
-        if let episodes { return episodes }
-        if let last = airingSchedule?.nodes?.filter({ $0.airingAt <= Int(Date().timeIntervalSince1970) }).map(\.episode).max() {
-            return last
+        let now = Int(Date().timeIntervalSince1970)
+        if let next = nextAiringEpisode {
+            // A kept answer may be from before it came out.
+            return next.airingAt.map { $0 <= now } == true ? next.episode : max(0, next.episode - 1)
         }
-        return nil
+        if status == "NOT_YET_RELEASED" { return 0 }
+        let last = airingSchedule?.nodes?.filter { $0.airingAt <= now }.map(\.episode).max()
+        // While it airs, `episodes` is how many there will be.
+        return isAiring ? last ?? episodes : episodes ?? last
     }
+
+    /// It airs, but when the next episode comes isn't known: only the schedule says which was the last.
+    var needsSchedule: Bool { isAiring && nextAiringEpisode == nil && airingSchedule == nil }
 
     /// The episode count to offer: aired episodes while airing, the total otherwise. Movies have one.
     var playableEpisodeCount: Int {

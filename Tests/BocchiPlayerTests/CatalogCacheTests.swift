@@ -248,6 +248,34 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         #expect(StubAniList.count == 3)   // the lists, then the entry and its change
     }
 
+    /// The last episode is out and AniList has no date for another: Next Up lacked it.
+    @Test func listsKnowTheLastEpisodeWithoutADateForTheNext() async throws {
+        let ago = Int(Date().timeIntervalSince1970) - 3600
+        func entry(_ id: Int, _ rest: String) -> String { #"{"media":{"id":\#(id),"title":{"romaji":"Kessoku"},\#(rest)}}"# }
+        let watched = [entry(7, #""status":"RELEASING""#), entry(8, #""status":"RELEASING","episodes":208"#), entry(9, #""status":"FINISHED","episodes":12"#),
+                       entry(10, #""status":"RELEASING","nextAiringEpisode":{"episode":4,"airingAt":\#(ago + 7200)}"#)]
+        let asked = OSAllocatedUnfairLock(initialState: [String]())
+        StubAniList.reset { query in
+            asked.withLock { $0.append(query) }
+            return query.contains("airingSchedules")
+                ? #"{"data":{"a7":{"airingSchedules":[{"episode":12,"airingAt":\#(ago)}]},"a8":{"airingSchedules":[{"episode":160,"airingAt":\#(ago)}]}}}"#
+                : #"{"data":{"MediaListCollection":{"lists":[{"status":"CURRENT","entries":[\#(watched.joined(separator: ","))]}, {"status":"PLANNING","entries":[\#(entry(11, #""status":"RELEASING""#))]}]}}}"#
+        }
+        let catalog = makeCatalog(clock: TestClock())
+        catalog.viewer = ALViewer(id: 1, name: "Bocchi")
+        let lists = try await catalog.lists()
+        #expect(lists[.current]?.map(\.playableEpisodeCount) == [12, 160, 12, 3])
+        #expect(asked.withLock { $0.count } == 2)
+        #expect(asked.withLock { $0.last }.map { $0.contains("a7:") && $0.contains("a8:") && !$0.contains("a9:") && !$0.contains("a10:") && !$0.contains("a11:") } == true)
+    }
+
+    /// The lists are a few hours old.
+    @Test func anEpisodeThatCameOutSinceCounts() {
+        let now = Int(Date().timeIntervalSince1970)
+        #expect(makeMedia(status: "RELEASING", episodes: nil, next: ALNextAiring(episode: 12, airingAt: now - 60)).playableEpisodeCount == 12)
+        #expect(makeMedia(status: "RELEASING", episodes: nil, next: ALNextAiring(episode: 12, airingAt: now + 60)).playableEpisodeCount == 11)
+    }
+
     @Test func aPageIsAskedAgainOnceItsEpisodeHasAired() async throws {
         let clock = TestClock()
         let airs = Int(clock.now.timeIntervalSince1970) + 600
