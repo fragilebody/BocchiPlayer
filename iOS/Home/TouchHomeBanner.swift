@@ -244,42 +244,66 @@ private struct BannerProgress: View {
     }
 }
 
-/// The season's own or TMDB's backdrop, or AniList's banner. The one it had last time comes from disk at once.
+/// A tall picture where the banner is higher than wide, else, or without one, the season's own or TMDB's backdrop,
+/// or AniList's banner. The one it had last time comes from disk at once.
 private struct BannerPicture: View {
     let media: ALMedia
-    @State private var picture: CGImage?
+    @State private var picture: Picture?
+    /// Nil until it is laid out.
+    @State private var isTall: Bool?
     @State private var late = 0
+
+    private struct Picture { var image: CGImage; var isTall: Bool }
+    private struct Wanted: Equatable { var id: Int; var isTall: Bool?; var late: Int }
 
     /// Its height fills the banner, so it is wider than the screen.
     private static let width = 1920
 
     var body: some View {
         (Color(hex: media.coverImage?.color) ?? Color(.secondarySystemBackground))
-            .overlay {
+            // Tall ones have the faces at the top.
+            .overlay(alignment: picture?.isTall == true ? .top : .center) {
                 if let picture {
-                    Image(decorative: picture, scale: 1).resizable().scaledToFill().transition(.opacity)
+                    Image(decorative: picture.image, scale: 1).resizable().scaledToFill().transition(.opacity)
                 }
             }
+            .onGeometryChange(for: Bool.self) { TouchLayout.isTall($0.size) } action: { isTall = $0 }
             .onLateDetails(of: media.id) { late += 1 }
-            .task(id: [media.id, late]) { await load() }
+            .task(id: Wanted(id: media.id, isTall: isTall, late: late)) {
+                guard let isTall else { return }
+                if isTall, await loadTall() { return }
+                if !Task.isCancelled { await loadWide() }
+            }
             // About 8 MB each: only those near the screen.
             .onDisappear { picture = nil }
     }
 
-    private func load() async {
+    /// - Returns: Whether there is one.
+    private func loadTall() async -> Bool {
+        let remembered = HomeBannerPictures.url(for: media.id, isTall: true)
+        var isThere = false
+        if let remembered { isThere = await show(remembered, isTall: true) }
+        guard !Task.isCancelled, let url = await TallPictures.shared.address(for: media), !(isThere && url == remembered),
+              await show(url, isTall: true) else { return isThere }
+        HomeBannerPictures.remember(url, for: media.id, isTall: true)
+        return true
+    }
+
+    private func loadWide() async {
         var showing: String?
-        if let remembered = HomeBannerPictures.url(for: media.id), await show(remembered) { showing = remembered }
+        if let remembered = HomeBannerPictures.url(for: media.id), await show(remembered, isTall: false) { showing = remembered }
         guard !Task.isCancelled else { return }
         for url in await HomeBannerPictures.choices(for: media, pixelWidth: Self.width, showing: showing) {
-            guard await show(url) else { continue }
+            guard await show(url, isTall: false) else { continue }
             return HomeBannerPictures.remember(url, for: media.id)
         }
     }
 
-    private func show(_ url: String) async -> Bool {
-        guard let request = AnimeArtwork.request(id: media.id, kind: "banner", url: url, width: Self.width),
+    private func show(_ url: String, isTall: Bool) async -> Bool {
+        guard let request = isTall ? AnimeArtwork.tall(url, of: media.id)
+                : AnimeArtwork.request(id: media.id, kind: "banner", url: url, width: Self.width),
               let loaded = await ImageStore.shared.image(for: request, keepingInMemory: false), !Task.isCancelled else { return false }
-        withAnimation(.easeOut(duration: 0.3)) { picture = loaded }
+        withAnimation(.easeOut(duration: 0.3)) { picture = Picture(image: loaded, isTall: isTall) }
         return true
     }
 }

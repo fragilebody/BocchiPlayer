@@ -63,6 +63,12 @@ nonisolated struct BackdropClient: Sendable {
         return await kitsu(id, use)
     }
 
+    /// The server's picture also for a show with one season out, where TMDB's goes first. That one isn't kept.
+    func asked(for media: ALMedia, placed: TMDBPlacement?, question: String) async throws -> String? {
+        if Question.season(media, placed) == .newest { return await backdrop(for: media, placed: placed, .init(prefersKept: true)) }
+        return try await Self.fetch(server, question, session).address
+    }
+
     /// Kept instead of a question to the server, when the page found that TMDB's picture goes first.
     private static let tmdbs = "tmdb"
 

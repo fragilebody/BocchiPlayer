@@ -29,6 +29,10 @@ enum AnimeArtwork {
         return ArtworkRequest(account: "anilist", ownerId: String(id), kind: kind, tag: url,
                               width: width, url: parsed)
     }
+
+    /// One of `TallPictures`. The same request on Home and on an anime's page, so the page has the banner's at once.
+    @MainActor
+    static func tall(_ url: String, of id: Int) -> ArtworkRequest? { request(id: id, kind: "tall", url: url, width: TallPictures.width) }
 }
 
 extension Color {

@@ -18,6 +18,8 @@ nonisolated struct TMDBImageInfo: Codable, Hashable, Sendable {
 nonisolated struct TMDBImages: Codable, Hashable, Sendable {
     var backdrops: [TMDBImageInfo]?
     var logos: [TMDBImageInfo]?
+    /// Only asked for by `TMDBClient.posters(of:key:)`.
+    var posters: [TMDBImageInfo]?
 
     /// The best voted backdrop without text (a logo is drawn over it), else the best voted.
     var bestBackdrop: String? {
@@ -129,7 +131,7 @@ nonisolated enum TMDBDate {
 nonisolated enum TMDBImage {
     /// TMDB serves each kind of picture at its own widths (and the original).
     enum Kind: String, Sendable {
-        case backdrop, still, logo, profile
+        case backdrop, still, logo, profile, poster
 
         var widths: [Int] {
             switch self {
@@ -137,6 +139,7 @@ nonisolated enum TMDBImage {
             case .still: return [92, 185, 300]
             case .logo: return [92, 154, 185, 300, 500]
             case .profile: return [45, 185]
+            case .poster: return [342, 500, 780, 1280]
             }
         }
     }

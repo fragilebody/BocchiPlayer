@@ -93,6 +93,14 @@ nonisolated final class TMDBClient: Sendable {
                     use: use) { _ in BocchiConstants.Cache.tmdb }
     }
 
+    /// The posters without text of a series, a season or a film, by its `path`; nil when TMDB doesn't answer or
+    /// doesn't have it.
+    func posters(of path: String, key: String) async -> [TMDBImageInfo]? {
+        let images: TMDBImages? = await value("\(key)-posters", path: path + "/images", query: ["include_image_language": "null"],
+                                              use: Use()) { _ in BocchiConstants.Cache.tmdbAiringSeason }
+        return images.map { $0.posters ?? [] }
+    }
+
     static func maxAge(of season: TMDBSeason, now: Date, needing episode: Int? = nil) -> TimeInterval {
         if lacks(season, episode: episode) { return BocchiConstants.Cache.missingEpisodeRetry }
         guard let last = season.lastAirDate,

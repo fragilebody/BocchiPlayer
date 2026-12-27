@@ -41,41 +41,75 @@ struct TouchAnimeHeader: View {
         // The title over the artwork's faded end.
         .padding(.top, max(artworkHeight - 96, 0))
         .background(alignment: .top) {
-            AnimeBackdrop(request: Artwork.request(item, .backdrop, width: size.width),
-                          fallback: Artwork.request(item, .thumb, width: size.width), tint: Color(hex: media?.coverImage?.color))
+            HeaderPicture(item: item, media: media, size: CGSize(width: size.width, height: artworkHeight))
                 .frame(height: artworkHeight)
                 .modifier(ReachesSides())
         }
     }
 
-    private var artworkHeight: CGFloat { min(max(size.width * 0.95, 320), size.height * 0.62) }
+    /// On an upright phone it has room for a tall picture's characters above the title.
+    private var artworkHeight: CGFloat { min(max(size.width * (size.width < 600 ? 1.2 : 0.95), 320), size.height * 0.62) }
+}
+
+/// A tall picture where there is the room, else, or without one, the backdrop. Until it is known which, there is a plain
+/// colour, and what comes then stays: a better one is there the next time.
+private struct HeaderPicture: View {
+    @Shown var item: MediaItem
+    let media: ALMedia?
+    let size: CGSize
+    /// Nil until it is known.
+    @State private var found: String??
+
+    var body: some View {
+        let id = AnimeID(item.id)?.mediaId
+        let isTall = TouchLayout.isTall(size)
+        // Known for the first frame when the banner or an earlier visit asked.
+        let tall = found ?? id.flatMap { TallPictures.shared.inMemory($0) }
+        let wide = Artwork.request(item, .backdrop, width: size.width)
+        let picture = if isTall, let id, let url = tall ?? nil { AnimeArtwork.tall(url, of: id) } else { ArtworkRequest?.none }
+        let isKnown = !isTall || tall != nil
+        AnimeBackdrop(request: isKnown ? picture ?? wide : nil,
+                      fallback: !isKnown ? nil : picture == nil ? Artwork.request(item, .thumb, width: size.width) : wide,
+                      isTall: picture != nil, tint: Color(hex: media?.coverImage?.color))
+            .task(id: [media?.id ?? 0, media?.relations == nil ? 0 : 1, isTall ? 1 : 0]) {
+                guard isTall else { return }
+                if found == nil, let tall { found = .some(tall) }
+                // The rest of the anime may never come without a network.
+                var isSettled = false
+                if let media { isSettled = await TallPictures.shared.isSettled(for: media) }
+                if !isSettled { try? await Task.sleep(for: .seconds(2)) }
+                guard !Task.isCancelled else { return }
+                guard let media else { return found = found ?? .some(nil) }
+                let address = await TallPictures.shared.address(for: media)
+                if !Task.isCancelled, found == nil { found = .some(address) }
+            }
+    }
 }
 
 private struct AnimeBackdrop: View {
     let request: ArtworkRequest?
     /// Shown when that one can't be loaded.
     let fallback: ArtworkRequest?
+    /// Tall ones have the faces at the top.
+    let isTall: Bool
     let tint: Color?
 
     private var colour: Color { (tint ?? .gray).opacity(0.5) }
 
     var body: some View {
         Color.clear
-            .overlay {
+            .overlay(alignment: isTall ? .top : .center) {
                 CachedImage(request) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else if case .failure = phase, let fallback, fallback != request {
-                        CachedImage(fallback) { phase in
-                            if let image = phase.image { image.resizable().scaledToFill() } else { colour }
-                        }
+                    if phase.image == nil, case .failure = phase, let fallback, fallback != request {
+                        CachedImage(fallback) { FadingImage(image: $0.image) }
                     } else {
-                        colour
+                        FadingImage(image: phase.image)
                     }
                 }
                 // Another request is another picture.
                 .id(request)
             }
+            .background(colour)
             .clipped()
             .overlay {
                 LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: Color(.systemBackground).opacity(0.7), location: 0.75),
@@ -88,6 +122,18 @@ private struct AnimeBackdrop: View {
                 return artwork.scaleEffect(1 + pulled / max(page.size.height, 1), anchor: .bottom)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// Comes in softly, unless it is there from the start.
+private struct FadingImage: View {
+    let image: Image?
+
+    var body: some View {
+        ZStack {
+            if let image { image.resizable().scaledToFill().transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.25), value: image != nil)
     }
 }
 

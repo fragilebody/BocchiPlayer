@@ -28,6 +28,7 @@ nonisolated enum BocchiCache {
         TMDBClient.shared.clearCache()
         await KitsuClient.shared.clearCache()
         await BackdropClient.shared.clearCache()
+        await TallPictures.shared.clearCache()
         HomeBannerPictures.forget()
         do {
             try await OfflineStore.shared?.clearCache()

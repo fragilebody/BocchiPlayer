@@ -10,6 +10,9 @@ import Foundation
 import Combine
 import os
 import KitaCore
+#if os(iOS)
+import UIKit
+#endif
 
 nonisolated enum AnimeSeason {
     static let names = ["WINTER", "SPRING", "SUMMER", "FALL"]
@@ -136,6 +139,16 @@ final class AnimeHomeFeed: ObservableObject {
 
     /// TMDB's series for each banner anime, so its backdrop is there when the banner turns to it.
     private func prefetchBannerBackdrops() {
+        #if os(iOS)
+        for media in banner {
+            Task(priority: .utility) {
+                // An iPad's banner is mostly wide.
+                guard let url = await TallPictures.shared.address(for: media, waitingAtMost: .seconds(20)),
+                      UIDevice.current.userInterfaceIdiom == .phone, let picture = AnimeArtwork.tall(url, of: media.id) else { return }
+                _ = await ImageStore.shared.image(for: picture, keepingInMemory: false)
+            }
+        }
+        #endif
         guard TMDBClient.shared.isEnabled else { return }
         for media in banner {
             Task.detached(priority: .utility) {
@@ -176,6 +189,8 @@ nonisolated enum HomeBannerPictures {
     private struct Entry: Codable {
         var id: Int
         var url: String
+        /// One of `TallPictures`; nil for a wide one.
+        var isTall: Bool?
     }
 
     /// Most recent last.
@@ -186,10 +201,11 @@ nonisolated enum HomeBannerPictures {
         AnimeCatalog.defaultFolder?.deletingLastPathComponent().appendingPathComponent("HomeBanner.json")
     }
 
-    static func url(for id: Int) -> String? {
+    /// - Parameter isTall: Which shape is meant. Both are remembered, as an iPad shows either.
+    static func url(for id: Int, isTall: Bool = false) -> String? {
         entries.withLock { state in
             if state == nil { state = read() }
-            return state?.last { $0.id == id }?.url
+            return state?.last { $0.id == id && ($0.isTall == true) == isTall }?.url
         }
     }
 
@@ -202,15 +218,16 @@ nonisolated enum HomeBannerPictures {
         return Array(found.prefix { $0 != showing })
     }
 
-    static func remember(_ url: String, for id: Int) {
+    static func remember(_ url: String, for id: Int, isTall: Bool = false) {
         let changed: [Entry]? = entries.withLock { state in
             var list = state ?? read()
-            if list.last(where: { $0.id == id })?.url == url {
+            let isSame = { (entry: Entry) in entry.id == id && (entry.isTall == true) == isTall }
+            if list.last(where: isSame)?.url == url {
                 state = list
                 return nil
             }
-            list.removeAll { $0.id == id }
-            list.append(Entry(id: id, url: url))
+            list.removeAll(where: isSame)
+            list.append(Entry(id: id, url: url, isTall: isTall ? true : nil))
             list = Array(list.suffix(limit))
             state = list
             return list

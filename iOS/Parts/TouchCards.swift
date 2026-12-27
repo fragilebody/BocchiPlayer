@@ -22,6 +22,9 @@ enum TouchLayout {
     static func episodeWidth(_ size: UserInterfaceSizeClass?, _ type: DynamicTypeSize) -> CGFloat { (size == .regular ? 300 : 248) * scale(type) }
     /// Cards are wider with the largest letters, or only a few would fit below them.
     static func scale(_ type: DynamicTypeSize) -> CGFloat { type.isAccessibilitySize ? 1.35 : 1 }
+
+    /// Whether artwork filling `size` is better one of `TallPictures`.
+    nonisolated static func isTall(_ size: CGSize) -> Bool { size.width < size.height }
 }
 
 /// Artwork to the screen's edges on a phone on its side, beside the camera too. Not under an iPad's sidebar, which would
