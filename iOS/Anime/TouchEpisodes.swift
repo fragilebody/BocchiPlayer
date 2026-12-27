@@ -64,16 +64,18 @@ private struct EpisodeCard: View {
     }
 }
 
-/// How long it is, and whether it plays without the network.
+/// How long it is, and whether it plays without the network, or from the user's Mac.
 private struct EpisodeLine: View {
     let id: String
     let text: String?
 
     var body: some View {
         let isOnDisk = !LibraryModel.shared.files(for: id).isEmpty
-        if isOnDisk || text != nil {
+        let isOnMac = !isOnDisk && MacLibrary.shared.contains(id)
+        if isOnDisk || isOnMac || text != nil {
             HStack(spacing: 4) {
                 if isOnDisk { Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint).accessibilityLabel("On disk") }
+                if isOnMac { Image(systemName: "macbook").foregroundStyle(.tint).accessibilityLabel("On your Mac") }
                 if let text { Text(text) }
             }
             .font(.caption)

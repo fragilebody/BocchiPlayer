@@ -26,6 +26,13 @@ struct TouchDevicesSettings: View {
                     if devices.others.isEmpty { Text("No other device yet.").foregroundStyle(.secondary) }
                     Button("Add a Device…") { isShowingCode = true }
                 }
+                if devices.others.contains(where: { $0.sharesLibrary == true }) {
+                    Section {
+                        LabeledContent("Your Mac's Library", value: MacLibrary.shared.isReachable ? "Connected" : "Not reachable")
+                    } footer: {
+                        Text("Episodes on your Mac play from it while BocchiPlayer is open there and both are on the same Wi-Fi.")
+                    }
+                }
                 Section {
                     Toggle("History and Resume Points", isOn: $devices.syncsHistory)
                     Toggle("Sources and Their Order", isOn: $devices.syncsSources)

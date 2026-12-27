@@ -26,8 +26,6 @@ struct DevicesSettingsTab: View {
                     SwitchRow("History and resume points", isOn: $devices.syncsHistory)
                     Divider()
                     SwitchRow("Sources and their order", isOn: $devices.syncsSources)
-                    Divider()
-                    SwitchRow("Play this Mac's Library on my devices", isOn: $devices.sharesLibrary)
                 }
             } footer: {
                 HStack(alignment: .firstTextBaseline, spacing: 16) {
@@ -41,10 +39,19 @@ struct DevicesSettingsTab: View {
                     }
                 }
             }
-            if let text = error ?? devices.problem {
-                Text(text).font(.caption).foregroundStyle(.red).padding(.leading, 4).fixedSize(horizontal: false, vertical: true)
+            if let text = error ?? devices.problem { ProblemText(text) }
+            if devices.isOn {
+                SettingsCard(title: "Library") {
+                    SwitchRow("Play this Mac's Library on my devices", isOn: $devices.sharesLibrary)
+                } footer: {
+                    Text("Your iPhone and iPad play the episodes on this Mac over your own network. Nothing goes through the server, and they can't change or delete anything.")
+                        .font(.caption).foregroundStyle(.secondary).padding(.leading, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let problem = devices.sharingProblem { ProblemText(problem) }
+                list
             }
-            if devices.isOn { list }
         }
         .padding(20)
         .fixedSize(horizontal: false, vertical: true)
@@ -106,6 +113,16 @@ struct DevicesSettingsTab: View {
             defer { isWorking = false }
             do { try await action() } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+private struct ProblemText: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.caption).foregroundStyle(.red).padding(.leading, 4).fixedSize(horizontal: false, vertical: true)
     }
 }
 

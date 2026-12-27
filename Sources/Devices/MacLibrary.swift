@@ -6,6 +6,7 @@
 //  waits for one that sleeps.
 //
 
+import Combine
 import Foundation
 import Network
 import Observation
@@ -28,8 +29,25 @@ final class MacLibrary {
     @ObservationIgnored private var names: Set<String> = []
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var watching: [String: Task<Void, Never>] = [:]
+    /// Episodes the user went on with from elsewhere, as the Mac had gone quiet. Until it is heard of again.
+    @ObservationIgnored private var skipped: Set<String> = []
+    @ObservationIgnored private var silence: Task<Void, Never>?
+    @ObservationIgnored private var subscription: AnyCancellable?
 
     var isReachable: Bool { macs.values.contains { $0.files != nil } }
+
+    /// When it began to look: at launch, and on coming back to the app.
+    @ObservationIgnored private var lookedSince = Date.distantPast
+    /// How long a Mac that is there takes to answer, and more.
+    private static let usualAnswer: TimeInterval = 2.5
+
+    /// Play pressed right after opening the app waits for the Mac's answer. Not later: a Mac that hasn't
+    /// answered by then sleeps, or is elsewhere.
+    func settle() async {
+        while !names.isEmpty, !isReachable, Date().timeIntervalSince(lookedSince) < Self.usualAnswer {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
 
     /// Looks for these devices. The system asks the user about the local network at the first look, so this is
     /// only called once one of them shares its Library.
@@ -38,13 +56,29 @@ final class MacLibrary {
         guard names != self.names || keys != self.keys else { return }
         stop()
         guard !names.isEmpty else { return }
-        (self.keys, self.names) = (keys, names)
+        (self.keys, self.names, lookedSince) = (keys, names, Date())
+        browse()
+        // iOS ends the connections of an app it suspends.
+        subscription = NotificationCenter.default.publisher(for: AppEvent.didBecomeActive).receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.lookAgain() }
+    }
+
+    /// What is known stays until the Mac doesn't answer.
+    private func lookAgain() {
+        guard let keys else { return }
+        lookedSince = Date()
+        watching.values.forEach { $0.cancel() }
+        watching = macs.keys.reduce(into: [:]) { tasks, name in
+            tasks[name] = Task { [weak self] in await self?.watch(name, keys) }
+        }
         browse()
     }
 
     func stop() {
         browser?.cancel()
         browser = nil
+        subscription = nil
+        skipped = []
         watching.values.forEach { $0.cancel() }
         (watching, macs, names, keys) = ([:], [:], [], nil)
     }
@@ -94,6 +128,7 @@ final class MacLibrary {
                     wait = 1
                     guard !Task.isCancelled else { break }
                     Log.network.notice("The Mac shares \(files.count, privacy: .public) episodes")
+                    skipped = []
                     macs[name]?.files = Dictionary(grouping: files) { AnimeID.episode($0.mediaId, $0.episode).string }
                         .mapValues { $0.sorted { $0.added > $1.added } }
                 }
@@ -116,17 +151,68 @@ final class MacLibrary {
     private func file(for itemId: String) -> (SharedFile, NWEndpoint)? {
         guard let id = AnimeID(itemId) else { return nil }
         let episode = AnimeID.episode(id.mediaId, id.episode ?? 1).string
+        guard !skipped.contains(episode) else { return nil }
         return macs.values.lazy.compactMap { mac in mac.files?[episode]?.first.map { ($0, mac.endpoint) } }.first
     }
 
     func source(for itemId: String) -> PlaybackSource? {
         guard let keys, let (file, endpoint) = file(for: itemId) else { return nil }
         Log.playback.notice("Episode \(file.episode, privacy: .public) of \(file.mediaId, privacy: .public) from the Mac")
-        let input = CustomMediaInput(formatHint: CustomMediaInput.formatHint(forExtension: file.kind)) {
-            MacFileReader(file: file) { DeviceConnection(to: endpoint, keys) }
+        let sourceId = Self.sourcePrefix + file.id
+        let shared = MacFile(file, onTrouble: { [weak self] isSilent in
+            Task { @MainActor in self?.playedMac(isSilent: isSilent, sourceId) }
+        }, connect: { DeviceConnection(to: endpoint, keys) })
+        let input = CustomMediaInput(formatHint: CustomMediaInput.formatHint(forExtension: file.kind)) { MacFileReader(shared) }
+        return PlaybackSource(url: URL(string: "bocchiplayer-mac:///\(file.id)")!, method: .directPlay, sourceId: sourceId, input: input)
+    }
+
+    /// The Mac gives nothing while an episode plays from it. It goes on by itself when the Mac is back; once the
+    /// video stands still, the user may go on from elsewhere instead.
+    private func playedMac(isSilent: Bool, _ sourceId: String) {
+        let hadStopped = silence != nil && isSaying
+        silence?.cancel()
+        silence = nil
+        Log.playback.notice("The Mac \(isSilent ? "gives nothing" : "is back", privacy: .public)")
+        let playback = PlaybackManager.shared, player = AetherPlayer.shared
+        guard playback.currentSource?.sourceId == sourceId else { return isSaying = false }
+        guard isSilent else {
+            if hadStopped {
+                playback.preparationMessage = nil
+                // Back to where the picture stopped, when the clock went on without it.
+                if let stoppedAt, player.currentTime - stoppedAt > 2 { player.seek(to: stoppedAt) }
+            }
+            return isSaying = false
         }
-        return PlaybackSource(url: URL(string: "bocchiplayer-mac:///\(file.id)")!, method: .directPlay,
-                              sourceId: Self.sourcePrefix + file.id, input: input)
+        silence = Task { [weak self] in
+            var last = -1.0
+            while !Task.isCancelled, playback.currentSource?.sourceId == sourceId {
+                let now = player.currentTime
+                // On the engine's software route the clock runs on past what is loaded, over a still picture.
+                let hasRunOut = now == last || player.loadedSeconds - now < 0.1
+                if hasRunOut, player.playbackState != .paused, self?.isSaying == false {
+                    self?.isSaying = true
+                    self?.stoppedAt = now
+                    playback.preparationMessage = "Your Mac isn't answering. Waiting for it…"
+                    playback.preparationAction = .init(title: "Use Another Source") { self?.goOnFromElsewhere() }
+                }
+                last = now
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    @ObservationIgnored private var isSaying = false
+    /// Where the video stood still.
+    @ObservationIgnored private var stoppedAt: Double?
+
+    private func goOnFromElsewhere() {
+        let playback = PlaybackManager.shared
+        guard let item = playback.currentItem, let id = AnimeID(item.id) else { return }
+        skipped.insert(AnimeID.episode(id.mediaId, id.episode ?? 1).string)
+        silence?.cancel()
+        (silence, isSaying) = (nil, false)
+        let now = stoppedAt ?? AetherPlayer.shared.currentTime
+        playback.startPlayback(item: item, queue: playback.queue.items, startPositionSeconds: now > 0 ? now : nil)
     }
 
     nonisolated static let sourcePrefix = "mac:"

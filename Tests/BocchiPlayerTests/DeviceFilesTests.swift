@@ -42,9 +42,10 @@ struct DeviceFilesTests {
 
         var endpoint: NWEndpoint { .hostPort(host: "127.0.0.1", port: sharer.port!) }
         func link() -> DeviceConnection { DeviceConnection(to: endpoint, keys) }
-        func reader(patience: TimeInterval = 5, connected: @escaping @Sendable (DeviceConnection) -> Void = { _ in }) -> MacFileReader {
+        func opened(limit: Int = 512 << 20, onTrouble: @escaping @Sendable (Bool) -> Void = { _ in },
+                    connected: @escaping @Sendable (DeviceConnection) -> Void = { _ in }) -> MacFile {
             let (endpoint, keys) = (endpoint, keys)
-            return MacFileReader(file: file, patience: patience) {
+            return MacFile(file, limit: limit, onTrouble: onTrouble) {
                 let link = DeviceConnection(to: endpoint, keys)
                 connected(link)
                 return link
@@ -103,7 +104,7 @@ struct DeviceFilesTests {
     }
 
     @Test func theReaderGivesTheFilesBytes() async throws {
-        let mac = try await Mac(), reader = mac.reader()
+        let mac = try await Mac(), reader = MacFileReader(mac.opened())
         defer { reader.close() }
         #expect(reader.seek(offset: 0, whence: 0x10000) == Int64(mac.bytes.count))
         #expect(await read(reader, mac.bytes.count + 1) == mac.bytes)
@@ -116,7 +117,7 @@ struct DeviceFilesTests {
 
     @Test func aDroppedConnectionIsPickedUpAgain() async throws {
         let mac = try await Mac(), links = OSAllocatedUnfairLock(uncheckedState: [DeviceConnection]())
-        let reader = mac.reader { link in links.withLockUnchecked { $0.append(link) } }
+        let reader = MacFileReader(mac.opened(connected: { link in links.withLockUnchecked { $0.append(link) } }))
         defer { reader.close() }
         #expect(await read(reader, 1_000_000) == mac.bytes.prefix(1_000_000))
         links.withLockUnchecked { $0 }.forEach { $0.close() }
@@ -126,24 +127,53 @@ struct DeviceFilesTests {
         #expect(await read(reader, 1000) == mac.bytes[6_000_000..<6_001_000])
     }
 
-    @Test func readingFailsOnceTheMacIsGoneForGood() async throws {
-        let mac = try await Mac(), reader = mac.reader(patience: 1)
+    /// The subtitles are read a minute ahead of what plays, with a reader of their own.
+    @Test func whatOneReaderFetchedTheOthersHave() async throws {
+        let mac = try await Mac(), file = mac.opened(), reader = MacFileReader(file)
+        let other = try #require(reader.makeIndependentReader())
         defer { reader.close() }
-        let late = mac.reader(patience: 1)
-        defer { late.close() }
-        #expect(await read(reader, 1000).count == 1000)
-        mac.sharer.stop()
-        _ = reader.seek(offset: 8_999_000, whence: SEEK_SET)
-        // Fetched before it went, or not at all; it must end either way.
-        _ = await read(reader, 1000)
-        #expect(await read(late, 1000).isEmpty)
+        async let ahead = read(other, mac.bytes.count), playing = read(reader, mac.bytes.count)
+        #expect(await ahead == mac.bytes)
+        #expect(await playing == mac.bytes)
+        other.close()
+        _ = reader.seek(offset: 0, whence: SEEK_SET)
+        #expect(await read(reader, mac.bytes.count) == mac.bytes)
+        #expect(file.fetchedBytes == Int64(mac.bytes.count))
+    }
+
+    @Test func onlySoMuchIsKept() async throws {
+        let mac = try await Mac(size: 40_000_000), file = mac.opened(limit: 4 << 20), reader = MacFileReader(file)
+        defer { reader.close() }
+        #expect(await read(reader, mac.bytes.count) == mac.bytes)
+        #expect(file.fetchedBytes == Int64(mac.bytes.count))
+        // The beginning was let go, and comes again.
+        _ = reader.seek(offset: 0, whence: SEEK_SET)
+        #expect(await read(reader, 1_000_000) == mac.bytes.prefix(1_000_000))
+        #expect(file.fetchedBytes > Int64(mac.bytes.count))
+    }
+
+    @Test func whatPlaysWaitsForTheMacAndSaysSo() async throws {
+        let mac = try await Mac(size: 200_000), said = OSAllocatedUnfairLock(initialState: [Bool]())
+        // Nobody listens there at first.
+        let isThere = OSAllocatedUnfairLock(initialState: false), endpoint = mac.endpoint, keys = mac.keys
+        let file = MacFile(mac.file, limit: 1 << 20, onTrouble: { trouble in said.withLock { $0.append(trouble) } }) {
+            DeviceConnection(to: isThere.withLock { $0 } ? endpoint : .hostPort(host: "127.0.0.1", port: 9), keys)
+        }
+        let reader = MacFileReader(file)
+        defer { reader.close() }
+        let waiting = Task { await read(reader, 1000) }
+        try await Task.sleep(for: .seconds(MacFile.troubleAfter + 2))
+        #expect(said.withLock { $0 } == [true])
+        isThere.withLock { $0 = true }
+        #expect(await waiting.value == mac.bytes.prefix(1000))
+        #expect(said.withLock { $0 } == [true, false])
     }
 
     @Test func cancelWakesAWaitingReadOnly() async throws {
         let mac = try await Mac(size: 200_000)
         // Nobody listens there: the read waits.
         let keys = mac.keys, file = mac.file
-        let reader = MacFileReader(file: file, patience: 30) { DeviceConnection(to: .hostPort(host: "127.0.0.1", port: 9), keys) }
+        let reader = MacFileReader(MacFile(file, limit: 1 << 20) { DeviceConnection(to: .hostPort(host: "127.0.0.1", port: 9), keys) })
         defer { reader.close() }
         let waiting = Task { await read(reader, 1000) }
         try await Task.sleep(for: .milliseconds(300))

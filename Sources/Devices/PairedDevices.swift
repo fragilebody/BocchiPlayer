@@ -120,8 +120,11 @@ final class PairedDevices {
                 self.syncSoon()
             }.store(in: &subscriptions)
         PlaybackManager.shared.latestResumePosition = { [weak self] item in
-            guard let self, self.isOn, self.syncsHistory, let id = AnimeID(item.id) else { return nil }
-            if !self.isLevel { await self.sync(atMost: Self.waitBeforePlaying) }
+            guard let self, self.isOn, let id = AnimeID(item.id) else { return nil }
+            async let macs: Void = MacLibrary.shared.settle()
+            if self.syncsHistory, !self.isLevel { await self.sync(atMost: Self.waitBeforePlaying) }
+            await macs
+            guard self.syncsHistory else { return nil }
             // A film's is kept under its one episode.
             return self.history.entry(AnimeID.episode(id.mediaId, id.episode ?? 1).string)?.resumeSeconds
         }

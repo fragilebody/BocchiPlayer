@@ -498,6 +498,26 @@ import KitaCore
 
     // MARK: - Playing
 
+    @Test func theMacIsAskedLast() async throws {
+        let world = try World()
+        world.add(1, "Kessoku")
+        let path = try world.file("[ASW] Kessoku - 01 [1080p].mkv")
+        await world.refresh()
+        var asked: [String] = []
+        world.model.elsewhere = { id in
+            asked.append(id)
+            return PlaybackSource(url: URL(string: "bocchiplayer-mac:///x")!, method: .directPlay, sourceId: "mac:x")
+        }
+        #expect(world.model.source(for: "al:1:1", isOffline: false)?.url.path == path)
+        #expect(asked.isEmpty)
+        #expect(world.model.source(for: "al:1:2", isOffline: false)?.sourceId == "mac:x")
+        // A torrent just picked goes first, and what is only on the Mac isn't on this device.
+        world.hasPick = true
+        #expect(world.model.source(for: "al:1:2", isOffline: false) == nil)
+        #expect(asked == ["al:1:2"])
+        #expect(world.model.files(for: "al:1:2").isEmpty)
+    }
+
     @Test func theFilePlaysUnlessSomethingWasPicked() async throws {
         let world = try World()
         world.add(1, "Mushishi", episodes: 26)
