@@ -34,6 +34,8 @@ final class MacCopies {
         /// What may still be written to this device.
         var space: () -> Int64
         var failed: (String) -> Void
+        /// Before trying again.
+        var pause: Duration = .seconds(3)
     }
 
     private(set) var copies: [Copy] = []
@@ -52,6 +54,8 @@ final class MacCopies {
     @ObservationIgnored private var fetchedName: String?
     /// Of the anime that aren't done: what was copied of them before.
     @ObservationIgnored private var finishedBytes: [Int: Int64] = [:]
+    /// How often the Mac wouldn't give one that it lists.
+    @ObservationIgnored private var refusals: [String: Int] = [:]
     @ObservationIgnored private var rate = 0
     @ObservationIgnored private var lastTold = (at: ContinuousClock.now, bytes: Int64(0))
 
@@ -60,6 +64,8 @@ final class MacCopies {
     nonisolated static let partial = "part"
     /// Left free on the device.
     static let spareSpace: Int64 = 500 << 20
+    /// Then a copy is given up, and the user told.
+    private static let mostRefusals = 5
 
     init(stateFile: URL? = TorrentLibrary.defaultFolder?.appendingPathComponent("mac-copies.json"), surroundings: Surroundings? = nil) {
         self.stateFile = stateFile
@@ -140,6 +146,7 @@ final class MacCopies {
 
     private func discard(_ copy: Copy) {
         done[copy.id] = nil
+        refusals[copy.id] = nil
         guard let name = copy.name else { return }
         try? FileManager.default.removeItem(at: part(name))
         around.library.forgetLeftFiles([folder.appendingPathComponent(name).path])
@@ -163,8 +170,9 @@ final class MacCopies {
     /// A copy was asked for, or the Mac was heard of.
     func goOn() {
         guard work == nil, !copies.isEmpty else { return }
+        refusals = [:]
         work = Task {
-            while let next = copies.lazy.compactMap({ copy in self.around.find(copy.file).map { (copy, $0.file, $0.connect) } }).first {
+            while let next = next() {
                 isWaiting = false
                 await fetch(next.0, as: next.1, next.2)
             }
@@ -172,6 +180,12 @@ final class MacCopies {
             isWaiting = !copies.isEmpty
             onChange()
         }
+    }
+
+    /// The first the Mac has. One it wouldn't give comes after the others.
+    private func next() -> (Copy, SharedFile, @Sendable () -> DeviceConnection)? {
+        copies.compactMap { copy in around.find(copy.file).map { (copy, $0.file, $0.connect) } }
+            .min { (refusals[$0.0.id] ?? 0) < (refusals[$1.0.id] ?? 0) }
     }
 
     private func fetch(_ copy: Copy, as file: SharedFile, _ connect: @escaping @Sendable () -> DeviceConnection) async {
@@ -198,9 +212,19 @@ final class MacCopies {
             Log.network.error("A copy failed: \(error.reason, privacy: .public)")
             stop { $0.id == copy.id }
             around.failed("The episode couldn't be copied: \(error.reason)")
+        case .failure(let error as DeviceLink.Refused):
+            let count = (refusals[copy.id] ?? 0) + 1
+            Log.network.error("The Mac didn't give a copy: \(error.problem, privacy: .public)")
+            guard count < Self.mostRefusals else {
+                stop { $0.id == copy.id }
+                return around.failed("Episode \(copy.file.episode) couldn't be copied: your Mac can't read its file.")
+            }
+            refusals[copy.id] = count
+            // Once all of them were tried.
+            if copies.allSatisfy({ (refusals[$0.id] ?? 0) >= count }) { try? await Task.sleep(for: around.pause) }
         case .failure(let error):
             Log.network.info("A copy stopped for now: \(String(describing: error), privacy: .public)")
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: around.pause)
         }
     }
 
@@ -242,6 +266,7 @@ final class MacCopies {
         }
         copies.removeAll { $0.id == id }
         done[id] = nil
+        refusals[id] = nil
         finishedBytes[file.mediaId, default: 0] += file.size
         tidy()
         save()

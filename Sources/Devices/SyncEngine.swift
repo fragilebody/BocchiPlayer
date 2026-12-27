@@ -21,7 +21,7 @@ protocol SyncedData: AnyObject {
     /// All there is here, by name.
     func contents() -> [String: Data]
     /// Merges what the server has into what is here. Both devices must come to the same, whichever is first.
-    /// - Parameter isFirst: This device was just paired: nothing it has may be removed.
+    /// - Parameter isFirst: This device never synced these before: nothing it has may be removed.
     /// - Returns: What came in, written as this version of the app would. One that can't be read is left out.
     func merge(_ incoming: [String: Data], isFirst: Bool) -> [String: Data]
 }
@@ -39,9 +39,19 @@ final class SyncEngine {
 
         var since = 0
         var known: [String: Known] = [:]
+        /// When it was last asked. Optional, as are all that come later: see `PairedDevices.Saved`.
+        var asked: Date?
     }
 
+    /// The server deletes a group nobody used for half a year. Another device may have started it again since, and
+    /// its numbers with it, so what is known of them no longer holds for a device that was away this long.
+    nonisolated static let forgottenAfter: TimeInterval = 150 * 86_400
+    /// Characters of a record the server takes. One that is larger would have it refuse the others with it.
+    nonisolated static let mostOfRecord = 16_384
+
     private(set) var state: State
+    /// The names of records that are too large to be sent.
+    private(set) var tooLarge: [String] = []
     private let keys: DeviceKeys
     private let server: any SyncServer
     private let data: [any SyncedData]
@@ -58,8 +68,8 @@ final class SyncEngine {
         self.save = save
     }
 
-    func sync() async throws {
-        let isFirst = state == State()
+    func sync(now: Date = Date()) async throws {
+        if let asked = state.asked, now.timeIntervalSince(asked) > Self.forgottenAfter { state = State() }
         var fresh: [SyncRecord] = [], since = state.since, more = true
         while more {
             let page = try await server.changes(since: since)
@@ -67,32 +77,37 @@ final class SyncEngine {
             since = page.seq
             more = page.more
         }
-        await take(fresh, isFirst: isFirst)
+        await take(fresh, mayBeFirst: true)
         state.since = since
+        state.asked = now
         save(state)
 
         // Another device may save the same record in between: then it is merged, and sent once more.
         for _ in 0..<4 {
             let changes = differing()
-            if changes.isEmpty { return }
-            for part in try await Self.sealed(changes, keys) {
+            let (parts, tooLarge) = try await Self.sealed(changes, keys)
+            self.tooLarge = tooLarge
+            if parts.isEmpty { return }
+            for part in parts {
                 let answer = try await server.save(part.map(\.change))
                 for (name, hash, change) in part {
                     if let seq = answer.saved[change.id] { state.known[name] = .init(seq: seq, hash: hash) }
                 }
-                await take(answer.newer, isFirst: false)
+                await take(answer.newer, mayBeFirst: false)
                 save(state)
             }
         }
         Log.network.error("Devices: changes keep crossing; the rest goes next time")
     }
 
-    private func take(_ records: [SyncRecord], isFirst: Bool) async {
-        guard !records.isEmpty || isFirst else { return }
+    private func take(_ records: [SyncRecord], mayBeFirst: Bool) async {
+        guard !records.isEmpty else { return }
         let opened = await Self.opened(records, keys)
         for one in data {
             let mine = opened.filter { record in one.prefixes.contains(where: record.key.hasPrefix) }
             guard !mine.isEmpty else { continue }
+            // For each kind on its own: the user may turn one on long after the others.
+            let isFirst = mayBeFirst && !state.known.keys.contains { name in one.prefixes.contains(where: name.hasPrefix) }
             let read = one.merge(mine.mapValues(\.content), isFirst: isFirst)
             for (name, content) in read { state.known[name] = .init(seq: mine[name]!.seq, hash: Self.hash(content)) }
         }
@@ -109,12 +124,17 @@ final class SyncEngine {
         SHA256.hash(data: content).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// In parts the server takes.
+    /// In parts the server takes, without those it wouldn't.
     @concurrent private static func sealed(_ changes: [(name: String, content: Data, base: Int)],
-                                           _ keys: DeviceKeys) async throws -> [[(name: String, hash: String, change: SyncChange)]] {
-        var parts: [[(name: String, hash: String, change: SyncChange)]] = [], size = 0
+                                           _ keys: DeviceKeys) async throws -> (parts: [[(name: String, hash: String, change: SyncChange)]], tooLarge: [String]) {
+        var parts: [[(name: String, hash: String, change: SyncChange)]] = [], size = 0, tooLarge: [String] = []
         for (name, content, base) in changes {
             let change = SyncChange(id: keys.id(of: name), base: base, data: try keys.seal(content, name: name))
+            guard change.data.count <= mostOfRecord else {
+                Log.network.error("Devices: a record of \(change.data.count, privacy: .public) characters is too large to be sent")
+                tooLarge.append(name)
+                continue
+            }
             if parts.isEmpty || parts[parts.count - 1].count >= most.changes || size + change.data.count > most.characters {
                 parts.append([])
                 size = 0
@@ -122,7 +142,7 @@ final class SyncEngine {
             size += change.data.count
             parts[parts.count - 1].append((name, hash(content), change))
         }
-        return parts
+        return (parts, tooLarge)
     }
 
     @concurrent private static func opened(_ records: [SyncRecord], _ keys: DeviceKeys) async -> [String: (content: Data, seq: Int)] {

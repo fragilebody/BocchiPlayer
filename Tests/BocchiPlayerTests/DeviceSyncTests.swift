@@ -18,14 +18,19 @@ private actor FakeServer: SyncServer {
     private var seq = 0
     private(set) var saves = 0
     var isDown = false
+    var isOffline = false
     /// Runs before a save, as if another device was faster.
     private var meanwhile: (@Sendable () async throws -> Void)?
 
     func setDown(_ down: Bool) { isDown = down }
+    func setOffline(_ offline: Bool) { isOffline = offline }
+    /// Deleted after half a year, and started again by another device.
+    func startAgain() { (records, seq) = ([:], 0) }
     func onNextSave(_ run: @escaping @Sendable () async throws -> Void) { meanwhile = run }
 
     func start() {}
     func changes(since: Int) throws -> SyncPage {
+        if isOffline { throw URLError(.notConnectedToInternet) }
         if isDown { throw SyncError.server(503) }
         return SyncPage(records: records.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq }, seq: seq, more: false)
     }
@@ -35,6 +40,7 @@ private actor FakeServer: SyncServer {
             try await run()
         }
         if isDown { throw SyncError.server(503) }
+        if changes.contains(where: { $0.data.count > 16_384 }) { throw SyncError.server(400) }
         saves += 1
         var out = SyncSaved(saved: [:], newer: [])
         for change in changes {
@@ -52,7 +58,7 @@ private actor FakeServer: SyncServer {
 @MainActor
 private final class TestDevice {
     let history = WatchHistory(url: nil)
-    let store = ExtensionStore(file: nil)
+    let store: ExtensionStore
     let providers = StreamProviderStore(folder: nil)
     let settings: BocchiSettings
     let sources: SyncedSources
@@ -61,13 +67,18 @@ private final class TestDevice {
     var unreachable: Set<String> = []
     private(set) var fetched: [String] = []
 
-    init(_ server: FakeServer, _ keys: DeviceKeys, before: (ExtensionStore) -> Void = { _ in }) {
+    /// - Parameter last: This device as it was, after a relaunch.
+    init(_ server: FakeServer, _ keys: DeviceKeys, store: ExtensionStore? = nil, last: TestDevice? = nil,
+         syncsSources: Bool = true, before: (ExtensionStore) -> Void = { _ in }) {
+        let store = store ?? ExtensionStore(file: nil)
+        self.store = store
         let defaults = UserDefaults(suiteName: suite)!
         settings = BocchiSettings(defaults: defaults)
         before(store)
         var fetch: (SyncedSources.Note) throws -> Void = { _ in }
-        sources = SyncedSources(store: store, providers: providers, settings: settings, state: .init(), save: { _ in }, fetch: { try fetch($0) })
-        engine = SyncEngine(keys: keys, server: server, state: .init(), data: [SyncedHistory(history: history) {}, sources], save: { _ in })
+        sources = SyncedSources(store: store, providers: providers, settings: settings, state: last?.sources.state ?? .init(), save: { _ in }, fetch: { try fetch($0) })
+        engine = SyncEngine(keys: keys, server: server, state: last?.engine.state ?? .init(),
+                            data: [SyncedHistory(history: history) {}] + (syncsSources ? [sources] : []), save: { _ in })
         fetch = { [unowned self] note in
             if unreachable.contains(note.id) { throw URLError(.cannotConnectToHost) }
             fetched.append(note.id)
@@ -292,6 +303,168 @@ private extension ExtensionStore {
         let saves = await server.saves
         for _ in 0..<3 { try await mac.sync(); try await phone.sync() }
         #expect(await server.saves == saves)
+    }
+
+    /// The web's was removed, and one's own put in its place: neither that note nor another device may take it.
+    @Test func aSourceFromAFolderIsNeverTouched() async throws {
+        let mac = TestDevice(server, keys), phone = TestDevice(server, keys)
+        for device in [mac, phone] { device.store.install("one") }
+        try await mac.sync(); try await phone.sync()
+        mac.store.remove("one")
+        try await mac.sync()
+        mac.store.install("one", from: "/Users/me/source/index.json")
+        phone.store.install("two")
+        try await phone.sync(); try await mac.sync()
+        #expect(Set(mac.store.sources.map(\.manifestURL)) == ["/Users/me/source/index.json", "https://example.com/index.json"])
+        #expect(phone.store.sources.map(\.id) == ["two"])
+
+        // Nor how another device has set up its own.
+        phone.store.install("one")
+        phone.store.setEnabled(false, "one")
+        try await phone.sync(); try await mac.sync()
+        #expect(mac.store.sources.first { $0.id == "one" }?.enabled == true)
+        phone.store.remove("one")
+        try await phone.sync(); try await mac.sync()
+        #expect(mac.store.sources.contains { $0.id == "one" })
+    }
+
+    @Test func turningSourcesOnLaterOnlyAddsToo() async throws {
+        let phone = TestDevice(server, keys) { $0.install("one") }
+        try await phone.sync()
+        phone.store.remove("one")
+        try await phone.sync()
+        let store = ExtensionStore(file: nil)
+        store.install("one")
+        let before = TestDevice(server, keys, store: store, syncsSources: false)
+        before.history.record("al:1:2", position: 400, duration: 1400)
+        try await before.sync()
+        // `PairedDevices.choiceChanged` asks for everything again.
+        let mac = TestDevice(server, keys, store: store)
+        let engine = SyncEngine(keys: keys, server: server, state: .init(since: 0, known: before.engine.state.known, asked: before.engine.state.asked),
+                                data: [mac.sources], save: { _ in })
+        try await engine.sync()
+        #expect(mac.store.sources.map(\.id) == ["one"])
+        // From then on it follows.
+        mac.store.remove("one")
+        // Later than the moment it was kept.
+        mac.sources.noteChanges(now: Date().addingTimeInterval(5))
+        try await engine.sync()
+        #expect(mac.sources.state.notes["source/shiru/one"]?.isRemoved == true)
+    }
+
+    @Test func aListThatCannotBeReadIsNotAnEmptyOne() async throws {
+        let mac = TestDevice(server, keys), phone = TestDevice(server, keys)
+        mac.store.install("one")
+        mac.store.setSetting(.string("secret"), key: "password", for: "one")
+        try await mac.sync(); try await phone.sync()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("extensions-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("[{\"broken\":".utf8).write(to: file)
+        let damaged = ExtensionStore(file: file)
+        #expect(damaged.hasLostTrack && damaged.sources.isEmpty)
+        let again = TestDevice(server, keys, store: damaged, last: mac)
+        try await again.sync(); try await phone.sync()
+        for device in [again, phone] { #expect(device.store.sources.map(\.settings) == [["password": .string("secret")]]) }
+        // Removing it still works.
+        again.store.remove("one")
+        try await again.sync(); try await phone.sync()
+        #expect(again.store.sources.isEmpty && phone.store.sources.isEmpty)
+        // A list that isn't there yet is an empty one.
+        #expect(!ExtensionStore(file: file.appendingPathExtension("none")).hasLostTrack)
+    }
+
+    // MARK: - The server
+
+    @Test func aRecordTooLargeDoesNotHoldUpTheOthers() async throws {
+        let mac = TestDevice(server, keys), phone = TestDevice(server, keys)
+        mac.store.install("large"); mac.store.install("small")
+        mac.store.setSetting(.string(String(repeating: "x", count: 13_000)), key: "cookie", for: "large")
+        mac.history.record("al:1:2", position: 400, duration: 1400)
+        try await mac.sync(); try await phone.sync()
+        #expect(phone.history.entry("al:1:2")?.positionSeconds == 400 && phone.store.sources.map(\.id) == ["small"])
+        #expect(mac.engine.tooLarge == ["source/shiru/large"])
+        mac.store.setSetting(.string("short"), key: "cookie", for: "large")
+        try await mac.sync()
+        #expect(mac.engine.tooLarge.isEmpty)
+    }
+
+    @Test func aGroupStartedAgainIsReadFromItsBeginning() async throws {
+        let mac = TestDevice(server, keys), phone = TestDevice(server, keys)
+        for episode in 1...5 { mac.history.record("al:1:\(episode)", position: 100, duration: 1400) }
+        try await mac.sync(); try await phone.sync()
+        await server.startAgain()
+        let other = TestDevice(server, keys)
+        other.history.record("al:9:1", position: 700, duration: 1400)
+        try await other.sync()
+        let later = Date().addingTimeInterval(200 * 86_400)
+        try await phone.engine.sync(now: later)
+        #expect(phone.history.entry("al:9:1")?.positionSeconds == 700)
+        try await other.sync()
+        #expect(other.history.entry("al:1:5")?.positionSeconds == 100)
+    }
+
+    /// A device unpairs itself when it hears that its group is gone.
+    @Test func onlyTheServersOwnWordsEndAPairing() {
+        #expect(SyncClient.error(404, Data(#"{"error":"no such group"}"#.utf8)) == .noGroup)
+        #expect(SyncClient.error(404, Data(#"{"error":"this code is used or too old"}"#.utf8)) == .codeUsed)
+        for other in ["", "<html>Not found</html>", #"{"error":"something else"}"#, "[1]"] {
+            #expect(SyncClient.error(404, Data(other.utf8)) == .server(404))
+        }
+        #expect(SyncClient.error(507, Data()) == .full && SyncClient.error(503, Data(#"{"error":"no such group"}"#.utf8)) == .server(503))
+    }
+
+    private func paired() throws -> PairedDevices {
+        let devices = PairedDevices(file: nil, secrets: InMemorySecureStore(), history: WatchHistory(url: nil))
+        // They would be the ones of this Mac.
+        devices.syncsSources = false
+        devices.connect(keys, server: server)
+        return devices
+    }
+
+    @Test func aNetworkThatIsBackIsUsedAtOnce() async throws {
+        let mac = try paired()
+        await server.setOffline(true)
+        await mac.sync(atMost: .seconds(5))
+        #expect(mac.lastSync == nil && mac.problem != nil && mac.isOn)
+        await server.setOffline(false)
+        await mac.sync(atMost: .seconds(5))
+        #expect(mac.lastSync != nil && mac.problem == nil)
+        // A server that fails is left alone for a while.
+        await server.setDown(true)
+        await mac.sync(atMost: .seconds(5))
+        await server.setDown(false)
+        let last = mac.lastSync
+        await mac.sync(atMost: .seconds(5))
+        #expect(mac.lastSync == last && mac.problem != nil)
+        await mac.turnOff()
+    }
+
+    @Test func turningOffIsSaidEvenAfterAFailure() async throws {
+        let phone = SyncedDevices(own: .init(id: "phone", name: "phone", kind: .iPhone, seen: .now), others: [:]) {}
+        let engine = SyncEngine(keys: keys, server: server, state: .init(), data: [phone], save: { _ in })
+        let mac = try paired()
+        await mac.sync(atMost: .seconds(5)); try await engine.sync(); await mac.sync(atMost: .seconds(5))
+        #expect(phone.listed().count == 1 && mac.others.map(\.id) == ["phone"])
+        await server.setDown(true)
+        await mac.sync(atMost: .seconds(5))
+        await server.setDown(false)
+        await mac.turnOff()
+        try await engine.sync()
+        #expect(phone.listed().isEmpty && !mac.isOn && mac.problem == nil)
+    }
+
+    @Test func aDeviceThatLeftWithoutANetworkIsForgotten() async throws {
+        let phone = SyncedDevices(own: .init(id: "phone", name: "phone", kind: .iPhone, seen: .now), others: [:]) {}
+        let engine = SyncEngine(keys: keys, server: server, state: .init(), data: [phone], save: { _ in })
+        let mac = try paired()
+        await mac.sync(atMost: .seconds(5)); try await engine.sync(); await mac.sync(atMost: .seconds(5))
+        await server.setOffline(true)
+        await mac.turnOff()
+        await server.setOffline(false)
+        // The user is told, and the list settles by itself.
+        #expect(!mac.isOn && mac.problem != nil)
+        try await engine.sync()
+        #expect(phone.listed().count == 1 && phone.listed(now: Date().addingTimeInterval(61 * 86_400)).isEmpty)
     }
 
     // MARK: - The list

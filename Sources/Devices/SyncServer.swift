@@ -104,13 +104,9 @@ nonisolated struct SyncClient: SyncServer {
     /// Fetches what a scanned code stands for. It works once.
     static func take(_ code: PairingCode, session: URLSession = .uncached) async throws -> PairingCode.Offer {
         guard let client = SyncClient(token: "", session: session) else { throw SyncError.server(0) }
-        do {
-            let data = try await client.send("pair/take", "POST", body: JSONEncoder().encode(["code": code.address]))
-            guard let sealed = try JSONDecoder().decode([String: String].self, from: data)["data"] else { throw SyncError.codeUsed }
-            return try code.open(sealed)
-        } catch SyncError.noGroup {
-            throw SyncError.codeUsed
-        }
+        let data = try await client.send("pair/take", "POST", body: JSONEncoder().encode(["code": code.address]))
+        guard let sealed = try JSONDecoder().decode([String: String].self, from: data)["data"] else { throw SyncError.codeUsed }
+        return try code.open(sealed)
     }
 
     @concurrent private func send(_ path: String, _ method: String, query: String? = nil, body: Data? = nil) async throws -> Data {
@@ -122,11 +118,19 @@ nonisolated struct SyncClient: SyncServer {
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await session.data(for: request)
-        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
-        case 200..<300: return data
-        case 404: throw SyncError.noGroup
-        case 507: throw SyncError.full
-        case let status: throw SyncError.server(status)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard 200..<300 ~= status else { throw Self.error(status, data) }
+        return data
+    }
+
+    /// A device unpairs itself when its group is gone, so that has to be what the server said, in its own words
+    /// (`server/src/sync.ts`): an address it doesn't know, or a page of someone in between, is a 404 too.
+    static func error(_ status: Int, _ answer: Data) -> SyncError {
+        switch (status, try? JSONDecoder().decode([String: String].self, from: answer)["error"]) {
+        case (404, "no such group"): .noGroup
+        case (404, "this code is used or too old"): .codeUsed
+        case (507, _): .full
+        default: .server(status)
         }
     }
 }

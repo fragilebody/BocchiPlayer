@@ -94,6 +94,7 @@ struct DevicesSettingsTab: View {
         if !devices.waitingSources.isEmpty {
             parts.append("Couldn't add \(devices.waitingSources.formatted(.list(type: .and))) from another device yet; it is tried again each time.")
         }
+        if let note = devices.oversizedNote { parts.append(note) }
         return parts.joined(separator: " ")
     }
 

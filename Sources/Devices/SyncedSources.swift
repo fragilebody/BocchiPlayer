@@ -83,6 +83,15 @@ final class SyncedSources: SyncedData {
             case .seanime: _ = try await providers.add(note.address, only: note.id)
             }
         }
+        // A list that couldn't be read isn't one the user emptied: what it had is fetched again.
+        let present = present()
+        for (name, note) in state.notes where !note.isRemoved && present[name] == nil {
+            let hasLostTrack = switch note.kind {
+            case .shiru: store.hasLostTrack
+            case .seanime: providers.hasLostTrack
+            }
+            if hasLostTrack { self.state.waiting.insert(name) }
+        }
         // They publish before they have changed.
         store.$sources.map { _ in }.merge(with: providers.$providers.map { _ in }, settings.$torrentSourceOrder.map { _ in })
             .dropFirst(3)
@@ -117,12 +126,12 @@ final class SyncedSources: SyncedData {
         guard !isApplying else { return false }
         let before = state, present = present(), when = state.hasStarted ? now : Self.longAgo
         for (name, var note) in present {
+            // From this Mac's disk: nothing another device could fetch, or has a say in.
+            if ExtensionStore.isLocal(note.address) { continue }
             if let old = state.notes[name] {
                 if old.isSame(as: note) { continue }
                 if !old.isRemoved { note.address = old.address }
             }
-            // From this Mac's disk: nothing another device could fetch.
-            guard !ExtensionStore.isLocal(note.address) else { continue }
             note.changed = when
             state.notes[name] = note
         }
@@ -193,7 +202,9 @@ final class SyncedSources: SyncedData {
         isApplying = true
         let present = present()
         for (name, note) in state.notes {
-            if note.isRemoved {
+            if let here = present[name], ExtensionStore.isLocal(here.address) {
+                state.waiting.remove(name)
+            } else if note.isRemoved {
                 state.waiting.remove(name)
                 guard present[name] != nil else { continue }
                 switch note.kind {

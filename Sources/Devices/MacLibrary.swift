@@ -32,7 +32,8 @@ final class MacLibrary {
     @ObservationIgnored private var watching: [String: Task<Void, Never>] = [:]
     /// Episodes the user went on with from elsewhere, as the Mac had gone quiet. Until it is heard of again.
     @ObservationIgnored private var skipped: Set<String> = []
-    @ObservationIgnored private var silence: Task<Void, Never>?
+    @ObservationIgnored private var silence = MacSilence()
+    @ObservationIgnored private var silenceWatch: Task<Void, Never>?
     @ObservationIgnored private var subscription: AnyCancellable?
 
     /// What a Mac shares changed, or it is back.
@@ -184,9 +185,9 @@ final class MacLibrary {
     func source(for itemId: String) -> PlaybackSource? {
         guard let keys, let (file, endpoint) = file(for: itemId) else { return nil }
         Log.playback.notice("Episode \(file.episode, privacy: .public) of \(file.mediaId, privacy: .public) from the Mac")
-        let sourceId = Self.sourcePrefix + file.id
+        let sourceId = Self.sourcePrefix + file.id, play = UUID()
         let shared = MacFile(file, onTrouble: { [weak self] isSilent in
-            Task { @MainActor in self?.playedMac(isSilent: isSilent, sourceId) }
+            Task { @MainActor in self?.playedMac(isSilent: isSilent, sourceId, play) }
         }, connect: { DeviceConnection(to: endpoint, keys) })
         let input = CustomMediaInput(formatHint: CustomMediaInput.formatHint(forExtension: file.kind)) { MacFileReader(shared) }
         return PlaybackSource(url: URL(string: "bocchiplayer-mac:///\(file.id)")!, method: .directPlay, sourceId: sourceId, input: input)
@@ -194,30 +195,29 @@ final class MacLibrary {
 
     /// The Mac gives nothing while an episode plays from it. It goes on by itself when the Mac is back; once the
     /// video stands still, the user may go on from elsewhere instead.
-    private func playedMac(isSilent: Bool, _ sourceId: String) {
-        let hadStopped = silence != nil && isSaying
-        silence?.cancel()
-        silence = nil
+    private func playedMac(isSilent: Bool, _ sourceId: String, _ play: UUID) {
+        silenceWatch?.cancel()
+        silenceWatch = nil
+        let stoppedAt = silence.end(of: play)
         Log.playback.notice("The Mac \(isSilent ? "gives nothing" : "is back", privacy: .public)")
         let playback = PlaybackManager.shared, player = AetherPlayer.shared
-        guard playback.currentSource?.sourceId == sourceId else { return isSaying = false }
+        guard playback.currentSource?.sourceId == sourceId else { return }
         guard isSilent else {
-            if hadStopped {
+            if let stoppedAt {
                 playback.preparationMessage = nil
                 // Back to where the picture stopped, when the clock went on without it.
-                if let stoppedAt, player.currentTime - stoppedAt > 2 { player.seek(to: stoppedAt) }
+                if player.currentTime - stoppedAt > 2 { player.seek(to: stoppedAt) }
             }
-            return isSaying = false
+            return
         }
-        silence = Task { [weak self] in
+        silence.begin(in: play)
+        silenceWatch = Task { [weak self] in
             var last = -1.0
             while !Task.isCancelled, playback.currentSource?.sourceId == sourceId {
                 let now = player.currentTime
                 // On the engine's software route the clock runs on past what is loaded, over a still picture.
                 let hasRunOut = now == last || player.loadedSeconds - now < 0.1
-                if hasRunOut, player.playbackState != .paused, self?.isSaying == false {
-                    self?.isSaying = true
-                    self?.stoppedAt = now
+                if hasRunOut, player.playbackState != .paused, self?.silence.stop(at: now, in: play) == true {
                     let message = "Your Mac isn't answering. Waiting for it…"
                     playback.preparationMessage = message
                     AccessibilityNotification.Announcement(message).post()
@@ -229,19 +229,39 @@ final class MacLibrary {
         }
     }
 
-    @ObservationIgnored private var isSaying = false
-    /// Where the video stood still.
-    @ObservationIgnored private var stoppedAt: Double?
-
     private func goOnFromElsewhere() {
         let playback = PlaybackManager.shared
         guard let item = playback.currentItem, let id = AnimeID(item.id) else { return }
         skipped.insert(AnimeID.episode(id.mediaId, id.episode ?? 1).string)
-        silence?.cancel()
-        (silence, isSaying) = (nil, false)
-        let now = stoppedAt ?? AetherPlayer.shared.currentTime
+        silenceWatch?.cancel()
+        silenceWatch = nil
+        let now = silence.stoppedAt ?? AetherPlayer.shared.currentTime
+        silence = MacSilence()
         playback.startPlayback(item: item, queue: playback.queue.items, startPositionSeconds: now > 0 ? now : nil)
     }
 
     nonisolated static let sourcePrefix = "mac:"
+}
+
+/// The Mac giving nothing to a video, from when that begins until it is back. It belongs to that one play: the
+/// player may be closed in the middle of it, and nothing of it may be left for what plays next.
+nonisolated struct MacSilence {
+    private var play: UUID?
+    /// Where the video stood still, and the user was told.
+    private(set) var stoppedAt: Double?
+
+    mutating func begin(in play: UUID) { (self.play, stoppedAt) = (play, nil) }
+
+    /// - Returns: False when it stood still already, or this is over.
+    mutating func stop(at time: Double, in play: UUID) -> Bool {
+        guard play == self.play, stoppedAt == nil else { return false }
+        stoppedAt = time
+        return true
+    }
+
+    /// - Returns: Where that video stood still, if it did.
+    mutating func end(of play: UUID) -> Double? {
+        defer { self = MacSilence() }
+        return play == self.play ? stoppedAt : nil
+    }
 }

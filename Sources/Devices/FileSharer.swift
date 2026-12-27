@@ -18,7 +18,10 @@ nonisolated final class FileSharer: @unchecked Sendable {
         var files: [SharedFile] = []
         var places: [String: URL] = [:]
         var watchers: [UUID: AsyncStream<[SharedFile]>.Continuation] = [:]
+        /// Of the user's devices.
         var connections: [UUID: DeviceConnection] = [:]
+        /// Of whoever is on the network, until they have shown that they have the key. The oldest first.
+        var opening: [(id: UUID, link: DeviceConnection)] = []
         var listener: NWListener?
         var isStopped = false
         var lastRead: Date?
@@ -29,11 +32,15 @@ nonisolated final class FileSharer: @unchecked Sendable {
     private let name: String
     /// Why it can't be reached, nil once it can.
     private let changed: @Sendable (String?) -> Void
+    private let openLimit: Duration
+    /// Of the user's devices, and of those that aren't known yet.
+    private static let most = 32
 
     /// - Parameter name: What the others look for (`DeviceKeys.linkName`): it says nothing to anyone else.
-    init(keys: DeviceKeys, name: String, changed: @escaping @Sendable (String?) -> Void = { _ in }) {
+    init(keys: DeviceKeys, name: String, openLimit: Duration = .seconds(5), changed: @escaping @Sendable (String?) -> Void = { _ in }) {
         self.keys = keys
         self.name = name
+        self.openLimit = openLimit
         self.changed = changed
     }
 
@@ -76,7 +83,7 @@ nonisolated final class FileSharer: @unchecked Sendable {
     func stop() {
         let (listener, connections, watchers) = state.withLockUnchecked { state in
             defer { state = State(isStopped: true) }
-            return (state.listener, state.connections.values.map { $0 }, state.watchers.values.map { $0 })
+            return (state.listener, state.connections.values + state.opening.map(\.link), state.watchers.values.map { $0 })
         }
         listener?.cancel()
         connections.forEach { $0.close() }
@@ -97,22 +104,45 @@ nonisolated final class FileSharer: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         let link = DeviceConnection(connection), id = UUID()
-        let isWelcome = state.withLockUnchecked { state in
-            guard !state.isStopped, state.connections.count < 32 else { return false }
-            state.connections[id] = link
-            return true
+        // Someone without the key may open many and say nothing. They must not keep the user's devices out, so the
+        // one that has been silent for longest makes room.
+        let (goesOn, dropped) = state.withLockUnchecked { state -> (Bool, DeviceConnection?) in
+            guard !state.isStopped else { return (false, nil) }
+            let dropped = state.opening.count < Self.most ? nil : state.opening.removeFirst().link
+            state.opening.append((id, link))
+            return (true, dropped)
         }
-        guard isWelcome else { return connection.cancel() }
-        Task.detached(priority: .userInitiated) { [weak self] in
-            // Whoever hasn't the key doesn't get past this.
+        dropped?.close()
+        guard goesOn else { return connection.cancel() }
+        Task.detached(priority: .userInitiated) { [weak self, openLimit] in
             do {
+                let limit = Task {
+                    try await Task.sleep(for: openLimit)
+                    link.close()
+                }
+                defer { limit.cancel() }
+                // Whoever hasn't the key doesn't get past this.
                 try await link.open()
+                limit.cancel()
+                guard self?.welcome(link, id) == true else { throw DeviceLink.Refused(problem: "too many") }
                 try await self?.serve(link)
             } catch {
                 Log.network.info("Sharing: a connection ended: \(String(describing: error), privacy: .public)")
             }
             link.close()
-            self?.state.withLockUnchecked { $0.connections[id] = nil }
+            self?.state.withLockUnchecked { state in
+                state.connections[id] = nil
+                state.opening.removeAll { $0.id == id }
+            }
+        }
+    }
+
+    private func welcome(_ link: DeviceConnection, _ id: UUID) -> Bool {
+        state.withLockUnchecked { state in
+            state.opening.removeAll { $0.id == id }
+            guard !state.isStopped, state.connections.count < Self.most else { return false }
+            state.connections[id] = link
+            return true
         }
     }
 
@@ -138,6 +168,7 @@ nonisolated final class FileSharer: @unchecked Sendable {
                     try await link.send(DeviceLink.Reply(problem: "not shared"))
                     continue
                 }
+                let bytes: Data
                 do {
                     if open?.id != id {
                         try? open?.handle.close()
@@ -145,13 +176,14 @@ nonisolated final class FileSharer: @unchecked Sendable {
                         open = (id, try FileHandle(forReadingFrom: url))
                     }
                     try open!.handle.seek(toOffset: UInt64(offset))
-                    let bytes = try open!.handle.read(upToCount: length) ?? Data()
-                    try await link.send(DeviceLink.Reply(bytes: bytes.count), bytes: bytes)
-                } catch let error as CocoaError {
+                    bytes = try open!.handle.read(upToCount: length) ?? Data()
+                } catch {
                     // Moved, deleted, or its drive was pulled. The path stays here.
-                    Log.network.error("Sharing: a file couldn't be read (\(error.code.rawValue, privacy: .public))")
+                    Log.network.error("Sharing: a file couldn't be read (\((error as NSError).code, privacy: .public))")
                     try await link.send(DeviceLink.Reply(problem: "not readable"))
+                    continue
                 }
+                try await link.send(DeviceLink.Reply(bytes: bytes.count), bytes: bytes)
             }
         }
     }

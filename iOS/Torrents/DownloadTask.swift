@@ -69,6 +69,11 @@ final class DownloadTask {
         began = .now
         onChange()
         update(TorrentRunner.shared.downloads)
+        // What it was asked for may be finished by now, and then nothing else would end it.
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if task === started { update(TorrentRunner.shared.downloads) }
+        }
     }
 
     private func end(success: Bool) {
@@ -90,11 +95,11 @@ final class DownloadTask {
             mayAskAgain = false
             return start()
         }
-        let state = DownloadState(rows, following: hashes)
+        let state = DownloadState(rows, following: hashes), hadAny = !hashes.isEmpty
         hashes = state.hashes
         guard !state.isDone else {
-            // A torrent just added may not be among the rows yet.
-            if !hashes.isEmpty || ContinuousClock.now - began > .seconds(5) { end(success: true) }
+            // A torrent just added may not be among the rows yet. A finished copy no longer is.
+            if hadAny || ContinuousClock.now - began > .seconds(5) { end(success: true) }
             return
         }
         // Bytes; without a file list there are none to count yet.

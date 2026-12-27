@@ -139,5 +139,9 @@ extension PairedDevices {
         return Date().timeIntervalSince(lastSync) < 60 ? "Synced just now" : "Synced \(lastSync.formatted(.relative(presentation: .named)))"
     }
 
+    var oversizedNote: String? {
+        oversizedSources.isEmpty ? nil : "\(oversizedSources.formatted(.list(type: .and))) can't be synced: too much is saved in its settings."
+    }
+
     static let explanation = "Keeps your history, resume points and sources the same on your Mac, iPhone and iPad. They go through BocchiPlayer's own server, encrypted so that only your devices can read them. When off, nothing is sent."
 }

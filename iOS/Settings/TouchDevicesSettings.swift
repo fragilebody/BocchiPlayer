@@ -65,8 +65,12 @@ struct TouchDevicesSettings: View {
     }
 
     private var footnote: String {
-        devices.waitingSources.isEmpty ? devices.status
-            : "\(devices.status). Couldn't add \(devices.waitingSources.formatted(.list(type: .and))) yet; it is tried again each time."
+        var parts = [devices.status]
+        if !devices.waitingSources.isEmpty {
+            parts.append("Couldn't add \(devices.waitingSources.formatted(.list(type: .and))) yet; it is tried again each time.")
+        }
+        if let note = devices.oversizedNote { parts.append(note) }
+        return parts.count == 1 ? parts[0] : parts[0] + ". " + parts.dropFirst().joined(separator: " ")
     }
 
     private func work(_ action: @escaping () async throws -> Void) {

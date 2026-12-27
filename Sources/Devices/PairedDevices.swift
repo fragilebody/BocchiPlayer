@@ -10,6 +10,7 @@
 
 import Combine
 import Foundation
+import Network
 import Observation
 import os
 import KitaCore
@@ -44,6 +45,8 @@ final class PairedDevices {
     private(set) var problem: String?
     /// Sources of other devices that couldn't be fetched here yet.
     private(set) var waitingSources: [String] = []
+    /// Sources with more settings than the server takes.
+    private(set) var oversizedSources: [String] = []
     /// The code shown now, and until when it works.
     private(set) var code: (text: String, expires: Date)?
 
@@ -71,6 +74,9 @@ final class PairedDevices {
     /// Not before this, after the server failed.
     @ObservationIgnored private var pausedUntil = Date.distantPast
     @ObservationIgnored private var failures = 0
+    /// The last sync didn't get through to the server.
+    @ObservationIgnored private var isOffline = false
+    @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
 
     private nonisolated static let keyName = "devices.key"
@@ -139,6 +145,11 @@ final class PairedDevices {
         history.onChange { [weak self] in
             Task { @MainActor in self?.changedHere() }
         }
+        network.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in if self?.isOffline == true { self?.syncSoon(after: 1) } }
+        }
+        network.start(queue: DispatchQueue(label: "PairedDevices.network"))
         guard saved.isOn else { return }
         guard let secret = secrets.string(forKey: Self.keyName).flatMap({ Data(base64Encoded: $0) }), let keys = DeviceKeys(secret: secret) else {
             // The Keychain may refuse for once: what is saved stays, for the next launch.
@@ -150,7 +161,8 @@ final class PairedDevices {
         syncSoon()
     }
 
-    private func connect(_ keys: DeviceKeys, server given: (any SyncServer)? = nil) {
+    /// - Parameter given: Tests bring their own.
+    func connect(_ keys: DeviceKeys, server given: (any SyncServer)? = nil) {
         guard let server = given ?? SyncClient(token: keys.token) else { return }
         LogScrubber.register(keys.token)
         LogScrubber.register(keys.secret.base64EncodedString())
@@ -158,10 +170,10 @@ final class PairedDevices {
         self.server = server
         isOn = true
         problem = nil
-        others = saved.others.values.sorted { $0.name < $1.name }
         devices = SyncedDevices(own: .init(id: saved.id, name: Self.deviceName, kind: Self.deviceKind, seen: .distantPast,
                                            sharesLibrary: sharesLibrary ? true : nil),
                                 others: saved.others) { [weak self] in self?.othersChanged() }
+        others = devices?.listed() ?? []
         makeEngine()
         startSharing()
         lookForMacs()
@@ -244,8 +256,12 @@ final class PairedDevices {
     /// Turns it off here. The others stay paired, and what is here stays here.
     func turnOff() async {
         devices?.leave()
-        await sync(atMost: .seconds(3))
+        let before = lastSync, hadOthers = !others.isEmpty
+        // Also when the server failed a moment ago: this is the last chance to say it.
+        await PlaybackManager.wait(for: syncNow(), atMost: .seconds(3))
+        let isTold = lastSync != before
         forget()
+        if hadOthers, !isTold { problem = "It's off here. Your other devices couldn't be told, so they may list this one for up to two months." }
     }
 
     /// Unpairs all devices and deletes what the server has. Each keeps what it has.
@@ -268,7 +284,8 @@ final class PairedDevices {
         MacLibrary.shared.stop()
         (keys, server, engine, devices, sources, code) = (nil, nil, nil, nil, nil, nil)
         saved = Saved(syncsHistory: syncsHistory, syncsSources: syncsSources, sharesLibrary: sharesLibrary)
-        (isOn, isSyncing, others, lastSync, problem, waitingSources) = (false, false, [], nil, nil, [])
+        (isOn, isSyncing, others, lastSync, problem, waitingSources, oversizedSources) = (false, false, [], nil, nil, [], [])
+        isOffline = false
         save()
     }
 
@@ -311,7 +328,8 @@ final class PairedDevices {
             do {
                 try await engine.sync()
                 guard self.engine === engine else { return }
-                (failures, pausedUntil, problem) = (0, .distantPast, nil)
+                (failures, pausedUntil, problem, isOffline) = (0, .distantPast, nil, false)
+                oversizedSources = engine.tooLarge.compactMap { sources?.state.notes[$0]?.name }
                 lastSync = Date()
                 saved.lastSync = lastSync
                 save()
@@ -335,7 +353,7 @@ final class PairedDevices {
     private func failed(_ error: Error) async {
         if error as? SyncError == .noGroup {
             // The server forgets a group nobody used for half a year; every device still has everything.
-            if let last = saved.lastSync, Date().timeIntervalSince(last) > 150 * 86_400, let keys, (try? await server?.start()) != nil {
+            if let last = saved.lastSync, Date().timeIntervalSince(last) > SyncEngine.forgottenAfter, let keys, (try? await server?.start()) != nil {
                 saved.engine = .init()
                 connect(keys)
                 return syncSoon()
@@ -345,12 +363,18 @@ final class PairedDevices {
             problem = "The pairing was reset on another device. What was synced is still here."
             return
         }
+        Log.network.error("Devices: syncing failed: \(error.localizedDescription, privacy: .public)")
+        guard error is SyncError else {
+            // The server isn't to blame, so there is no pause: the network coming back, the next change, Play and
+            // returning to the app all try again.
+            isOffline = true
+            problem = "The server couldn't be reached."
+            return
+        }
         failures += 1
         pausedUntil = Date().addingTimeInterval(min(30 * pow(2, Double(failures - 1)), 1800))
-        problem = error is SyncError ? error.localizedDescription : "The server couldn't be reached."
-        Log.network.error("Devices: syncing failed: \(error.localizedDescription, privacy: .public)")
-        // Without a network there is nothing to try; the next change or return to the app does.
-        if error is SyncError { syncSoon() }
+        problem = error.localizedDescription
+        syncSoon()
     }
 
     private func choiceChanged(_ isDifferent: Bool) {
@@ -369,7 +393,7 @@ final class PairedDevices {
         guard let devices else { return }
         saved.others = devices.others
         let before = Set(others.map(\.id))
-        others = devices.others.values.sorted { $0.name < $1.name }
+        others = devices.listed()
         lookForMacs()
         // The code was used.
         if code != nil, others.contains(where: { !before.contains($0.id) }) { code = nil }

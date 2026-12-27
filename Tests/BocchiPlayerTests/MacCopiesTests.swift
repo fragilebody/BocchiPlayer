@@ -53,7 +53,8 @@ struct MacCopiesTests {
                         })
                     }
                 },
-                finished: { [unowned self] in finished[$0] = $1 }, space: { [unowned self] in space }, failed: { [unowned self] in failures.append($0) }))
+                finished: { [unowned self] in finished[$0] = $1 }, space: { [unowned self] in space }, failed: { [unowned self] in failures.append($0) },
+                pause: .milliseconds(50)))
         }
 
         func wait(for condition: () -> Bool) async throws {
@@ -133,6 +134,21 @@ struct MacCopiesTests {
         phone.copies.copy([mac.file])
         try await phone.wait { phone.copies.copies.isEmpty }
         #expect(phone.files == ["A private name.mkv"])
+    }
+
+    @Test func oneTheMacCannotReadDoesNotHoldUpTheOthers() async throws {
+        let mac = try await DeviceFilesTests.Mac(), phone = try Phone(mac)
+        let gone = mac.folder.appendingPathComponent("Gone.mkv")
+        let lost = SharedFile(id: mac.keys.fileID(gone.path), mediaId: 7, episode: 2, size: 5000, added: .now, quality: "1080p", kind: "mkv")
+        mac.sharer.share([(lost, gone), (mac.file, mac.folder.appendingPathComponent("A private name.mkv"))])
+        phone.shared = [lost, mac.file]
+        phone.copies.copy([lost, mac.file])
+        try await phone.wait { !phone.finished.isEmpty }
+        #expect(phone.failures.isEmpty && phone.copies.copies.map(\.file.episode) == [2])
+        // And isn't tried for ever.
+        try await phone.wait { phone.copies.copies.isEmpty }
+        #expect(phone.failures.count == 1 && phone.files == ["A private name.mkv"])
+        #expect(phone.library.leftFiles.count == 1)
     }
 
     @Test func withoutRoomNothingBegins() async throws {

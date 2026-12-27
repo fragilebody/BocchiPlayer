@@ -27,6 +27,10 @@ final class SyncedDevices: SyncedData {
     /// How often this device says that it is still there, at most.
     private nonisolated static let interval: TimeInterval = 3600
 
+    /// One that wasn't seen for this long isn't listed: it may have left without a network to say so. It is again as
+    /// soon as it syncs.
+    nonisolated static let listedFor: TimeInterval = 60 * 86_400
+
     private(set) var own: Device
     private(set) var others: [String: Device]
     private let changed: () -> Void
@@ -44,6 +48,10 @@ final class SyncedDevices: SyncedData {
     func leave() { own.hasLeft = true }
 
     func share(_ shares: Bool) { own.sharesLibrary = shares ? true : nil }
+
+    func listed(now: Date = Date()) -> [Device] {
+        others.values.filter { now.timeIntervalSince($0.seen) < Self.listedFor }.sorted { $0.name < $1.name }
+    }
 
     var prefixes: [String] { [Self.prefix] }
 

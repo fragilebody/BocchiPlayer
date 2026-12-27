@@ -89,6 +89,48 @@ struct DeviceFilesTests {
         }
     }
 
+    /// Without the key, someone on the network can still open connections and say nothing.
+    @Test func silentStrangersDoNotKeepTheUsersDevicesOut() async throws {
+        let mac = try await Mac(size: 1000)
+        let strangers = (0..<80).map { _ in NWConnection(to: mac.endpoint, using: .tcp) }
+        defer { strangers.forEach { $0.cancel() } }
+        strangers.forEach { $0.start(queue: .global()) }
+        for _ in 0..<200 where !strangers.allSatisfy({ $0.state == .ready }) { try await Task.sleep(for: .milliseconds(20)) }
+        let link = mac.link()
+        defer { link.close() }
+        try await link.open()
+        #expect(try await link.read(mac.file.id, at: 0, 100) == mac.bytes.prefix(100))
+    }
+
+    @Test func aSilentStrangerIsSentAway() async throws {
+        let sharer = FileSharer(keys: .random(), name: "test-\(UUID().uuidString.prefix(8))", openLimit: .milliseconds(300))
+        sharer.start()
+        defer { sharer.stop() }
+        for _ in 0..<100 where (sharer.port?.rawValue ?? 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        let stranger = NWConnection(to: .hostPort(host: "127.0.0.1", port: try #require(sharer.port)), using: .tcp)
+        defer { stranger.cancel() }
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        stranger.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in ended.withLock { $0 = true } }
+        stranger.start(queue: .global())
+        for _ in 0..<100 where !ended.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(ended.withLock { $0 })
+    }
+
+    /// The player may be closed while the Mac says nothing.
+    @Test func aSilenceIsOverWithTheVideoItBelongsTo() {
+        var silence = MacSilence()
+        let first = UUID(), second = UUID()
+        silence.begin(in: first)
+        #expect(silence.stop(at: 300, in: first) && !silence.stop(at: 301, in: first))
+        #expect(silence.stoppedAt == 300)
+        // The next one has a short one of its own, and doesn't go back to where the first stood still.
+        silence.begin(in: second)
+        #expect(silence.end(of: second) == nil)
+        silence.begin(in: second)
+        #expect(!silence.stop(at: 301, in: first) && silence.stop(at: 900, in: second))
+        #expect(silence.end(of: second) == 900 && silence.stoppedAt == nil)
+    }
+
     @Test func onlySharedFilesCanBeRead() async throws {
         let mac = try await Mac(size: 1000), link = mac.link()
         defer { link.close() }

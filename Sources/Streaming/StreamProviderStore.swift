@@ -43,13 +43,20 @@ final class StreamProviderStore: ObservableObject {
     @Published var problems: [String: String] = [:]
 
     private let folder: URL?
+    /// A list was there and couldn't be read: that one is missing doesn't mean the user removed it.
+    private(set) var hasLostTrack = false
 
     init(folder: URL? = StreamProviderStore.defaultFolder) {
         self.folder = folder
         for file in [listFile, torrentListFile].compactMap({ $0 }) {
-            guard let data = try? Data(contentsOf: file),
-                  let saved = try? JSONDecoder().decode([InstalledStreamProvider].self, from: data) else { continue }
-            providers += saved.filter { provider in !providers.contains { $0.id == provider.id } }
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            do {
+                let saved = try JSONDecoder().decode([InstalledStreamProvider].self, from: Data(contentsOf: file))
+                providers += saved.filter { provider in !providers.contains { $0.id == provider.id } }
+            } catch {
+                hasLostTrack = true
+                Log.network.error("Stream providers couldn't be read: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

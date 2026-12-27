@@ -39,11 +39,17 @@ final class ExtensionStore: ObservableObject {
     @Published var problems: [String: String] = [:]
 
     private let file: URL?
+    /// The list was there and couldn't be read: that it is empty doesn't mean the user removed them.
+    private(set) var hasLostTrack = false
 
     init(file: URL? = ExtensionStore.defaultFile) {
         self.file = file
-        if let file, let data = try? Data(contentsOf: file) {
-            sources = (try? JSONDecoder().decode([InstalledSource].self, from: data)) ?? []
+        guard let file, FileManager.default.fileExists(atPath: file.path) else { return }
+        do {
+            sources = try JSONDecoder().decode([InstalledSource].self, from: Data(contentsOf: file))
+        } catch {
+            hasLostTrack = true
+            Log.network.error("The sources couldn't be read: \(error.localizedDescription, privacy: .public)")
         }
     }
 
