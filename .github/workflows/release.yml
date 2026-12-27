@@ -1,15 +1,37 @@
-name: Build Release DMG
+name: Build Release
 
+# By hand it only builds, to see whether it would work: nothing is published or kept.
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      monorepo_branch:
+        description: Branch of the build workspace
+        default: main
 
 permissions:
   contents: write
 
 jobs:
-  build-dmg:
+  build:
+    name: ${{ matrix.name }}
     runs-on: xcode-27
+    strategy:
+      # One that fails doesn't stop the other.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Mac
+            torrentkit: torrentkit-macos15-arm64
+            libtorrent: ""
+            flags: ""
+            suffix: -arm64.dmg
+          - name: iPhone and iPad
+            torrentkit: torrentkit-ios27-arm64
+            libtorrent: --ios-only
+            flags: --ios
+            suffix: .ipa
     steps:
       - name: Check required secrets
         env:
@@ -34,7 +56,7 @@ jobs:
       - name: Checkout build workspace
         env:
           MONOREPO_REPO: ${{ secrets.MONOREPO_REPO }}
-          MONOREPO_BRANCH: ${{ vars.MONOREPO_BRANCH || 'main' }}
+          MONOREPO_BRANCH: ${{ inputs.monorepo_branch || vars.MONOREPO_BRANCH || 'main' }}
         run: |
           git clone --depth 1 --branch "$MONOREPO_BRANCH" "git@github-fragilebody:${MONOREPO_REPO}.git" _monorepo
           git -C _monorepo submodule update --init --depth 1 Packages/SwiftAssRenderer
@@ -43,7 +65,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: _monorepo/BocchiPlayer
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name || github.ref }}
 
       # Comes from cache-torrentkit.yml: keep the path and key the same there.
       - name: Restore cached TorrentKitCore.xcframework
@@ -51,13 +73,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: _monorepo/Packages/TorrentKit/Frameworks/TorrentKitCore.xcframework
-          key: torrentkit-macos15-arm64-${{ hashFiles('_monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh', '_monorepo/Packages/TorrentKit/scripts/patches/**', '_monorepo/Packages/TorrentKit/Wrapper/**') }}
+          key: ${{ matrix.torrentkit }}-${{ hashFiles('_monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh', '_monorepo/Packages/TorrentKit/scripts/patches/**', '_monorepo/Packages/TorrentKit/Wrapper/**') }}
 
       - name: Build TorrentKitCore.xcframework (on cache miss)
         if: steps.cache-torrentkit.outputs.cache-hit != 'true'
         run: |
           brew install cmake ninja openssl@3
-          _monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh >/tmp/torrentkit-build.log 2>&1 || {
+          _monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh ${{ matrix.libtorrent }} >/tmp/torrentkit-build.log 2>&1 || {
             tail -n 50 /tmp/torrentkit-build.log >&2
             exit 1
           }
@@ -72,26 +94,25 @@ jobs:
           plutil -insert BackdropServer -string "$BACKDROP_SERVER" Secrets.plist
         working-directory: _monorepo/BocchiPlayer/Sources/Config
 
-      - name: Build and audit Release DMG
+      - name: Build and audit
         id: build
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || 'v0.0.1' }}
         run: |
           VERSION="${RELEASE_TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          _monorepo/scripts/release-bocchi.sh --version "$VERSION" --include-tmdb-secrets --quiet
-          DMG="_monorepo/dist/BocchiPlayer-${VERSION}-arm64.dmg"
-          (cd _monorepo/dist && shasum -a 256 "BocchiPlayer-${VERSION}-arm64.dmg" > "BocchiPlayer-${VERSION}-arm64.dmg.sha256")
-          echo "dmg=$DMG" >> "$GITHUB_OUTPUT"
-          echo "sha=${DMG}.sha256" >> "$GITHUB_OUTPUT"
+          _monorepo/scripts/release-bocchi.sh --version "$VERSION" ${{ matrix.flags }} --include-tmdb-secrets --quiet
+          FILE="BocchiPlayer-${VERSION}${{ matrix.suffix }}"
+          (cd _monorepo/dist && shasum -a 256 "$FILE" > "$FILE.sha256")
+          echo "file=_monorepo/dist/$FILE" >> "$GITHUB_OUTPUT"
 
       - name: Upload assets to GitHub Release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release upload "$RELEASE_TAG" \
-            "${{ steps.build.outputs.dmg }}" \
-            "${{ steps.build.outputs.sha }}" \
+            "${{ steps.build.outputs.file }}" \
+            "${{ steps.build.outputs.file }}.sha256" \
             --repo "${{ github.repository }}" \
             --clobber

@@ -14,7 +14,19 @@ concurrency: cache-torrentkit
 
 jobs:
   cache:
+    name: ${{ matrix.name }}
     runs-on: xcode-27
+    strategy:
+      # One that fails doesn't stop the other.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Mac
+            torrentkit: torrentkit-macos15-arm64
+            libtorrent: ""
+          - name: iPhone and iPad
+            torrentkit: torrentkit-ios27-arm64
+            libtorrent: --ios-only
     steps:
       - name: Check required secrets
         env:
@@ -45,13 +57,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: _monorepo/Packages/TorrentKit/Frameworks/TorrentKitCore.xcframework
-          key: torrentkit-macos15-arm64-${{ hashFiles('_monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh', '_monorepo/Packages/TorrentKit/scripts/patches/**', '_monorepo/Packages/TorrentKit/Wrapper/**') }}
+          key: ${{ matrix.torrentkit }}-${{ hashFiles('_monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh', '_monorepo/Packages/TorrentKit/scripts/patches/**', '_monorepo/Packages/TorrentKit/Wrapper/**') }}
 
       - name: Build TorrentKitCore.xcframework (on cache miss)
         if: steps.cache-torrentkit.outputs.cache-hit != 'true'
         run: |
           brew install cmake ninja openssl@3
-          _monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh >/tmp/torrentkit-build.log 2>&1 || {
+          _monorepo/Packages/TorrentKit/scripts/build-libtorrent.sh ${{ matrix.libtorrent }} >/tmp/torrentkit-build.log 2>&1 || {
             tail -n 50 /tmp/torrentkit-build.log >&2
             exit 1
           }
