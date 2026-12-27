@@ -16,7 +16,7 @@ import UIKit
 final class DownloadTask {
     static let shared = DownloadTask()
 
-    /// AltStore and the like add to the app's id when they sign it. iOS wants the one it has then, and Info.plist, which
+    /// Sideloading tools add to the app's id when they sign it. iOS wants the one it has then, and Info.plist, which
     /// they leave as it is, allows everything that begins with ours.
     private let id = "\(Bundle.main.bundleIdentifier ?? "").download.keep"
     private var isRegistered = false

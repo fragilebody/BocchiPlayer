@@ -1,7 +1,9 @@
 ---
 title: Install
-description: Download BocchiPlayer, open it for the first time, and keep it up to date.
+description: Install BocchiPlayer on your Mac, iPhone or iPad, and keep it up to date.
 ---
+
+## On a Mac
 
 You need a Mac with **Apple silicon** and **macOS 15 (Sequoia)** or later.
 
@@ -15,7 +17,7 @@ You need a Mac with **Apple silicon** and **macOS 15 (Sequoia)** or later.
 
 4. Open BocchiPlayer from Applications.
 
-## Why the Terminal command?
+### Why the Terminal command?
 
 macOS blocks apps from the internet that Apple hasn't notarized. Notarizing needs a paid Apple Developer account, which BocchiPlayer doesn't have. The command removes the mark macOS puts on downloaded files, for this app only.
 
@@ -25,6 +27,12 @@ To check your download first, compare it with the `.sha256` file next to it on t
 shasum -a 256 ~/Downloads/BocchiPlayer-*.dmg
 ```
 
+## On an iPhone or iPad
+
+You need **iOS 27** or **iPadOS 27**. Download the latest `.ipa` from <a href="https://github.com/fragilebody/BocchiPlayer/releases/latest" target="_blank" rel="noopener">GitHub</a>. It needs to be sideloaded.
+
+Upscaling is only in the Mac app.
+
 ## Updates
 
-BocchiPlayer looks for new versions by itself and asks before it installs one. To look right away, choose **BocchiPlayer ▸ Check for Updates…**. You can turn the automatic check off in **Settings ▸ General**.
+On an iPhone or iPad, install the newer `.ipa` the same way. The Mac app does it by itself: it looks for new versions and asks before it installs one. To look right away, choose **BocchiPlayer ▸ Check for Updates…**. You can turn the automatic check off in **Settings ▸ General**.

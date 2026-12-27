@@ -1,6 +1,6 @@
 # BocchiPlayer
 
-A native macOS bittorrent streaming player for anime, written in Swift, SwiftUI, and Metal.
+A native bittorrent streaming player for anime on the Mac, iPhone and iPad, written in Swift, SwiftUI, and Metal.
 
 ![example screenshot](example.webp)
 
@@ -25,15 +25,17 @@ Website and guides: [bocchiplayer.holo.ovh](https://bocchiplayer.holo.ovh)
   -  Only Anime Torrent and Online Streaming Seanime extensions are supported
 - Shiru Source Extensions: Shiru extensions are also compatible
 - Skip Segments & Episode Metadata: Automatic intro/outro/recap skipping (via ani-skip API).
-
+- iPhone and iPad App: Without upscaling, but it can play and copy the episodes on your Mac over your Wi-Fi
 - Sync Between Your Devices (optional): Keeps your history, resume points and sources the same on your devices, encrypted
 
 ## Requirements
 
-- Apple Silicon Mac (`arm64`)
-- macOS 15.0 (Sequoia) or later
+- Mac: Apple Silicon (`arm64`), macOS 15.0 (Sequoia) or later
+- iPhone and iPad: iOS or iPadOS 27
 
 ## Installation
+
+### Mac
 
 1. Download the latest `BocchiPlayer-<version>-arm64.dmg` from [Releases](../../releases).
 2. Open the `.dmg` and drag **BocchiPlayer** into `/Applications`.
@@ -44,6 +46,10 @@ Website and guides: [bocchiplayer.holo.ovh](https://bocchiplayer.holo.ovh)
    ```
 
    Then open **BocchiPlayer** normally from Applications.
+
+### iPhone and iPad
+
+Download the latest `BocchiPlayer-<version>.ipa` from [Releases](../../releases). It needs to be sideloaded.
 
 ## Sync and what it sends
 
@@ -66,7 +72,6 @@ It is sent when you open, return to or leave the app, before an episode plays, w
 while you watch, and after you mark an episode. **Reset Pairing** deletes it from the server, and so does half a year without use.
 
 Playing a Mac's Library on an iPhone or iPad goes directly between the two over your own network, not through the server.
-The iPhone and iPad app isn't part of the releases.
 
 ## Credits
 

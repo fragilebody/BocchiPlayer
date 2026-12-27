@@ -5,9 +5,10 @@ description: Keep your history, resume points and sources the same on all of you
 
 With sync, you can stop an episode on one device and go on where you left off on another. It is off until you turn it on.
 
-:::note
-The iPhone and iPad app isn't part of the releases. Two Macs can sync with each other.
-:::
+## Pair an iPhone or iPad with your Mac
+
+1. On the Mac, open **Settings ▸ Devices** and turn on **Sync with my devices**. A code shows up.
+2. On the iPhone or iPad, open **Settings ▸ Devices**, choose **Pair with My Mac…**, and point the camera at the code.
 
 ## Pair two Macs
 
@@ -18,6 +19,15 @@ The iPhone and iPad app isn't part of the releases. Two Macs can sync with each 
 A code works once, for 10 minutes. For another one, choose **Add a Device…**. Only pair devices of your own: a paired device can add sources to the others.
 
 Pairing only adds. Afterwards both have the history and sources of both.
+
+## Watch what is on your Mac
+
+An iPhone or iPad can play the episodes in your Mac's Library, without downloading them again. On the Mac, turn on **Play this Mac's Library on my devices** in **Settings ▸ Devices**. Then, while BocchiPlayer is open on the Mac and both are on the same Wi-Fi:
+
+- Episodes on the Mac have a small laptop, and play from there.
+- **Copy from Mac** on an episode puts it on the iPhone or iPad, to watch when you're out.
+
+Closing the Mac's window is fine, quitting the app isn't. The videos go directly from one to the other, not through the server, and nothing on the Mac can be changed or deleted from the other device.
 
 ## What is synced
 
