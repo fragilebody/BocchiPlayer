@@ -2,7 +2,7 @@
 //  ListEdits.swift
 //  BocchiPlayer
 //
-//  The user's own changes to their AniList entries: what to ask about first, and Undo.
+//  The user's own changes to their list: what to ask about first, and Undo.
 //
 
 import Foundation
@@ -27,11 +27,11 @@ final class ListEdits {
         var history: [String: WatchHistory.Entry]
     }
 
-    /// A change that can be undone: what it did on AniList, and to the episodes on this Mac.
+    /// A change that can be undone: what it did to the entry, and to the episodes on this Mac.
     private struct Step {
         var name: String
         var mediaId: Int
-        var account: Int?
+        var account: String?
         var from: ALListEntry?
         var to: ALListEntry?
         var historyFrom: [String: WatchHistory.Entry]
@@ -77,7 +77,7 @@ final class ListEdits {
 
     private func offerUndo(_ name: String, mediaId: Int, _ edit: AnimeCatalog.ListEdit,
                            historyBefore: [String: WatchHistory.Entry]) {
-        register(Step(name: name, mediaId: mediaId, account: catalog.viewer?.id, from: edit.after, to: edit.before,
+        register(Step(name: name, mediaId: mediaId, account: catalog.viewer?.account, from: edit.after, to: edit.before,
                       historyFrom: history.entries(of: mediaId), historyTo: historyBefore))
     }
 
@@ -100,7 +100,7 @@ final class ListEdits {
 
     /// Puts back what the change replaced and nothing else, unless that was changed again since.
     private func restore(_ step: Step) async {
-        guard step.account == catalog.viewer?.id else {
+        guard step.account == catalog.viewer?.account else {
             AppState.shared.errorMessage = "Couldn't undo: \(ListChangeRefused.accountChanged.localizedDescription)"
             return
         }
@@ -159,7 +159,7 @@ final class ListEdits {
 
     private func warning(for itemId: String) -> String? {
         guard catalog.isSignedIn, let id = AnimeID(itemId), let media = catalog.cached(id.mediaId) else { return nil }
-        return ListProgress.unwatchWarning(episode: id.episode, of: media, title: Self.title(media))
+        return ListProgress.unwatchWarning(episode: id.episode, of: media, title: Self.title(media), on: catalog.service.kind)
     }
 
     private static func title(_ media: ALMedia) -> String { media.title.display(BocchiSettings.shared.titleLanguage) }
@@ -167,15 +167,17 @@ final class ListEdits {
     /// The mark being made on a page, if the user made it there.
     func mark(_ itemId: String) -> Mark? { marks[itemId] }
 
-    /// The mark reached AniList.
+    /// The mark reached the user's list.
     func marked(_ itemId: String, _ mark: Mark, _ edit: AnimeCatalog.ListEdit) {
         guard let id = AnimeID(itemId) else { return }
         offerUndo(mark.name, mediaId: id.mediaId, edit, historyBefore: mark.history)
     }
 
-    /// The mark wasn't made, because AniList has something else than the page showed.
-    func refused(_ itemId: String) {
-        AppState.shared.errorMessage = "Nothing was changed: this anime's list entry has changed on AniList since the page loaded. Check it and try again."
+    /// The mark wasn't made: the list has something else than the page showed, or can't have the anime.
+    func refused(_ itemId: String, _ refusal: ListChangeRefused) {
+        AppState.shared.errorMessage = refusal == .notOnMyAnimeList
+            ? "MyAnimeList doesn't have this anime, so it is only marked on this device."
+            : "Nothing was changed: this anime's list entry has changed on \(catalog.service.kind.displayName) since the page loaded. Check it and try again."
         AppState.shared.noteWatchStateRecorded()
     }
 }

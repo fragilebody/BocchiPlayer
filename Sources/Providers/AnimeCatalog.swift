@@ -2,11 +2,12 @@
 //  AnimeCatalog.swift
 //  BocchiPlayer
 //
-//  AniList, remembered. Every answer is kept (in memory, and on disk with when it was fetched) and
-//  is used as it is while it is younger than its time limit (`BocchiConstants.Cache`); past that,
-//  AniList is asked again, and when AniList can't answer the kept copy is used anyway. Two callers
-//  asking the same thing at once share one request. Changes the user makes patch the kept copies
-//  instead of throwing them away. Pages and `AnimeServer` all go through here.
+//  AniList, remembered, with the list of the account signed in to (`ListService`). Every answer is
+//  kept (in memory, and on disk with when it was fetched) and is used as it is while it is younger
+//  than its time limit (`BocchiConstants.Cache`); past that, AniList is asked again, and when AniList
+//  can't answer the kept copy is used anyway. Two callers asking the same thing at once share one
+//  request. Changes the user makes patch the kept copies instead of throwing them away. Pages and
+//  `AnimeServer` all go through here.
 //
 //  Answers carry the user's own list state (status, progress, rating), so each is kept for the
 //  account it was asked as. An entry comes in several answers (its page, the lists, a search): the
@@ -27,7 +28,7 @@ extension Notification.Name {
     /// ani.zip or TMDB had something new about an anime after a kept copy, or nothing, was shown of it.
     /// `object` is the AniList id; an open page about it reads its data again.
     nonisolated static let animeDataChanged = Notification.Name("BocchiPlayer.animeDataChanged")
-    /// The signed-in AniList account, or what is known of it (its picture), changed.
+    /// The signed-in account, or what is known of it (its picture), changed.
     nonisolated static let viewerChanged = Notification.Name("BocchiPlayer.viewerChanged")
 }
 
@@ -51,6 +52,9 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     let client: AniListClient
     let aniZip: AniZipClient
+    /// What keeps the user's list: `client` itself unless they signed in to another service.
+    private let serviceState: OSAllocatedUnfairLock<any ListService>
+    private let myAnimeListIDs: MyAnimeListIDs
     private let folder: URL?
     private let now: @Sendable () -> Date
     /// Entries by id.
@@ -62,6 +66,8 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// The last edit of the list, which the next one waits for.
     private let editing = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let viewerState = OSAllocatedUnfairLock<ALViewer?>(initialState: nil)
+    /// Accounts whose service no longer takes the sign-in.
+    private let ended = OSAllocatedUnfairLock<Set<String>>(initialState: [])
     /// Writes one at a time, so the last change to a file is the one that stays.
     private let writer = DispatchQueue(label: "AnimeCatalog.writer", qos: .utility)
 
@@ -76,11 +82,11 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         /// have a list's newer one.
         var airsAt: Int?
 
-        init(_ media: ALMedia, full: Bool, fetched: Date) {
+        init(_ media: ALMedia, full: Bool, fetched: Date, listed: Date) {
             self.media = media
             self.full = full
             self.fetched = fetched
-            listFetched = fetched
+            listFetched = listed
             airsAt = media.nextAiringEpisode?.airingAt
         }
 
@@ -93,8 +99,10 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     }
 
     init(client: AniListClient = .shared, aniZip: AniZipClient = .shared, folder: URL? = AnimeCatalog.defaultFolder,
-         now: @escaping @Sendable () -> Date = { Date() }) {
+         myAnimeListIDs: MyAnimeListIDs = .list, now: @escaping @Sendable () -> Date = { Date() }) {
         self.client = client
+        serviceState = OSAllocatedUnfairLock(initialState: client)
+        self.myAnimeListIDs = myAnimeListIDs
         self.aniZip = aniZip
         self.folder = folder
         self.now = now
@@ -127,24 +135,62 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             }
             guard old != newValue else { return }
             // What was known carries the other account's list state.
-            if old?.id != newValue?.id { known.withLock { $0.removeAll() } }
+            if old?.account != newValue?.account { known.withLock { $0.removeAll() } }
+            if let newValue { _ = ended.withLock { $0.remove(newValue.account) } }
             // Only AniList's full answer: `restore` has just the id and name.
-            if let newValue, newValue.avatar != nil { keep(viewerKey(newValue.id), newValue) }
+            if let newValue, newValue.avatar != nil { keep(viewerKey(newValue.account), newValue) }
             NotificationCenter.default.post(name: .viewerChanged, object: nil)
         }
     }
 
-    /// Signed in as this account, with what AniList said about it last time (its picture), so
-    /// nothing waits for it to be asked again.
-    func restoreViewer(id: Int, name: String) {
-        guard viewer?.id != id else { return }
-        viewer = kept(viewerKey(id), as: ALViewer.self)?.value ?? ALViewer(id: id, name: name)
+    /// The service that keeps the signed-in user's list; AniList's for a guest, who has none.
+    var service: any ListService { serviceState.withLock { $0 } }
+
+    /// From now on, lists are read from and changed on AniList: for an account there, or a guest.
+    func useAniList() { use(client) }
+
+    /// From now on, lists are read from and changed on MyAnimeList, as the account `client` is signed in to.
+    func useMyAnimeList(_ client: MyAnimeListClient, accountId: Int) {
+        let account = ALViewer.account(.myAnimeList, String(accountId))
+        use(MyAnimeListService(client: client, aniList: self.client, accountId: accountId, ids: myAnimeListIDs, folder: folder,
+                               now: now) { [weak self] in self?.listsFilled($0, of: account) })
     }
 
-    private func viewerKey(_ id: Int) -> String { "viewer-\(id)" }
-    private func mediaKey(_ id: Int) -> String { "media-\(viewer?.id ?? 0)-\(id)" }
+    private func use(_ service: any ListService) {
+        let old = self.service
+        guard old !== service else { return }
+        // First, so nothing of the one account is ever filed or sent under the other.
+        viewer = nil
+        serviceState.withLock { $0 = service }
+        (old as? MyAnimeListService)?.close()
+    }
+
+    /// Signed in as this account, with what its service said about it last time (its picture), so
+    /// nothing waits for it to be asked again.
+    func restoreViewer(id: Int, name: String) {
+        let kind = service.kind
+        let account = ALViewer.account(kind, String(id))
+        guard viewer?.account != account else { return }
+        viewer = kept(viewerKey(account), as: ALViewer.self)?.value ?? ALViewer(id: id, name: name, service: kind == .anilist ? nil : kind)
+    }
+
+    /// The service has ended the sign-in of `account`. Its changes on their way fail as if it couldn't be
+    /// reached, so they wait for it to be signed in again instead of being given up.
+    func signInEnded(_ account: String) { _ = ended.withLock { $0.insert(account) } }
+
+    /// Why nothing can be changed for `account`, which isn't the signed-in one any more.
+    private func gone(_ account: String) -> any Error {
+        ended.withLock { $0.contains(account) } ? MyAnimeListError.signInEnded : ListChangeRefused.accountChanged
+    }
+
+    private func viewerKey(_ account: String) -> String { "viewer-\(account)" }
+    private func mediaKey(_ id: Int) -> String { "media-\(viewer?.account ?? "0")-\(id)" }
 
     var isSignedIn: Bool { viewer != nil }
+
+    /// Whether anime can be made favourites, which MyAnimeList's API has nothing for. A guest is shown the
+    /// button too.
+    var hasFavourites: Bool { service is any FavouritesService }
 
     // MARK: - Entries
 
@@ -165,17 +211,40 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         }
         let key = mediaKey(id)
         do {
-            return try await shared(key) {
+            let page = try await shared(key) {
                 try await self.client.media(id: id)
             } received: { fresh, asked in
-                self.remember([fresh], full: true, fetched: asked)
-                let page = self.current(fresh, asked: asked)
+                let (listed, asOf) = self.service.listed([fresh], asked: asked)
+                self.remember(listed, full: true, fetched: asked, listed: asOf)
+                let page = self.current(listed[0], asked: asOf)
                 self.store(key, page, fetched: asked)
                 return page
             }
+            checkEntry(of: page, isRefresh: policy == .refresh)
+            return page
         } catch {
             if !(error is CancellationError), let page = knownPage(id) ?? keptPage(id) { return page.media }
             throw error
+        }
+    }
+
+    /// AniList's answer doesn't say what is on a MyAnimeList list, and the kept list is a few minutes old, or not
+    /// there yet. MyAnimeList is asked about this one, and the page told, without the page waiting for it.
+    private func checkEntry(of page: ALMedia, isRefresh: Bool) {
+        let service = service
+        let asked = now()
+        guard let account = viewer?.account, service.kind != .anilist,
+              isRefresh || service.listed([], asked: asked).asOf == .distantPast else { return }
+        Task {
+            do {
+                let entry = try await service.entry(of: page)
+                // Changed since it was asked for: the answer is from before that.
+                let newest = known.withLock { $0[page.id]?.listFetched } ?? .distantPast
+                guard viewer?.account == account, newest <= asked, entry != inMemory(page.id)?.mediaListEntry else { return }
+                update(page.id) { $0.mediaListEntry = entry }
+            } catch {
+                Log.network.info("MyAnimeList didn't say what it has of an anime: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -186,23 +255,30 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// The kept page, now known, with the list state of the lists when those are newer.
     private func keptPage(_ id: Int) -> Known? {
         guard let stored = kept(mediaKey(id), as: ALMedia.self) else { return nil }
+        guard service.kind == .anilist else {
+            let (listed, asOf) = service.listed([stored.value], asked: stored.fetched)
+            remember(listed, full: true, fetched: stored.fetched, listed: asOf)
+            return knownPage(id)
+        }
         if let lists = keptLists(), lists.fetched > stored.fetched,
            let listed = lists.value.values.lazy.compactMap({ $0.first { $0.id == id } }).first {
-            remember([listed], full: false, fetched: lists.fetched)
+            remember([listed], full: false, fetched: lists.fetched, listed: lists.fetched)
         }
-        remember([stored.value], full: true, fetched: stored.fetched)
+        remember([stored.value], full: true, fetched: stored.fetched, listed: stored.fetched)
         return knownPage(id)
     }
 
     /// Its page says it is on a list, but the lists fetched since don't have it: it was taken off
     /// somewhere else, or is hidden from the lists. Only its page can say.
     private func isGoneFromLists(_ page: Known) -> Bool {
-        guard page.media.mediaListEntry != nil, let lists = keptLists(), lists.fetched > page.listFetched else { return false }
+        // MyAnimeList's list is complete, and pages have their entry from it.
+        guard service.kind == .anilist, page.media.mediaListEntry != nil, let lists = keptLists(),
+              lists.fetched > page.listFetched else { return false }
         return !lists.value.values.contains { $0.contains { $0.id == page.media.id } }
     }
 
     private func keptLists() -> (value: [String: [ALMedia]], fetched: Date)? {
-        viewer.flatMap { kept("lists-\($0.id)", as: [String: [ALMedia]].self) }
+        viewer.flatMap { kept("lists-\($0.account)", as: [String: [ALMedia]].self) }
     }
 
     private func isFresh(_ page: Known, maxAge: TimeInterval) -> Bool {
@@ -216,26 +292,37 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// One page of a search.
     func search(_ search: ALSearch, page: Int = 1, perPage: Int = 50, policy: CachePolicy = .fresh) async throws
         -> (media: [ALMedia], hasNextPage: Bool) {
+        // Which anime are on the lists has to be known first.
+        if search.onList == true, service.kind != .anilist, keptLists() == nil { _ = try await lists() }
+        let search = asked(search)
         let result = try await query(searchKey(search, page: page, perPage: perPage), maxAge: Self.maxAge(of: search), policy: policy) {
             let result = try await self.client.page(search, page: page, perPage: perPage)
             return Page(media: result.media, hasNextPage: result.hasNextPage)
         } received: { page, asked in
-            self.remember(page.media, full: false, fetched: asked)
-            return Page(media: page.media.map { self.current($0, asked: asked) }, hasNextPage: page.hasNextPage)
+            Page(media: self.received(page.media, asked: asked), hasNextPage: page.hasNextPage)
         } shown: { page, fetched in
             Page(media: self.shown(page.media, fetched: fetched), hasNextPage: page.hasNextPage)
         }
         return (result.media, result.hasNextPage)
     }
 
+    /// `search` as AniList is asked: it knows only its own lists, so what is on another service's goes by id.
+    private func asked(_ search: ALSearch) -> ALSearch {
+        guard search.onList == true, service.kind != .anilist else { return search }
+        var search = search
+        search.onList = nil
+        search.ids = (keptLists()?.value.values.flatMap { $0.map(\.id) } ?? []).sorted()
+        return search
+    }
+
     /// The kept answer to a search, however old, without asking AniList.
     func cachedSearch(_ search: ALSearch, page: Int = 1, perPage: Int = 50) -> [ALMedia]? {
-        kept(searchKey(search, page: page, perPage: perPage), as: Page.self).map { shown($0.value.media, fetched: $0.fetched) }
+        kept(searchKey(asked(search), page: page, perPage: perPage), as: Page.self).map { shown($0.value.media, fetched: $0.fetched) }
     }
 
     /// Whether the kept answer is still young enough not to ask again.
     func hasFreshSearch(_ search: ALSearch) -> Bool {
-        guard let hit = kept(searchKey(search, page: 1, perPage: 50), as: Page.self) else { return false }
+        guard let hit = kept(searchKey(asked(search), page: 1, perPage: 50), as: Page.self) else { return false }
         return now().timeIntervalSince(hit.fetched) < Self.maxAge(of: search)
     }
 
@@ -244,28 +331,77 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     }
 
     private func searchKey(_ search: ALSearch, page: Int, perPage: Int) -> String {
-        "search-" + Self.hash("\(search.cacheKey)|\(page)|\(perPage)|\(viewer?.id ?? 0)")
+        "search-" + Self.hash("\(search.cacheKey)|\(page)|\(perPage)|\(viewer?.account ?? "0")")
     }
 
     /// The signed-in user's lists, by status (empty for a guest).
     func lists(policy: CachePolicy = .fresh) async throws -> [ALListStatus: [ALMedia]] {
         guard let viewer else { return [:] }
-        let stored = try await query("lists-\(viewer.id)", maxAge: BocchiConstants.Cache.lists, policy: policy) {
-            let groups = try await self.client.userLists(userId: viewer.id)
-            var out: [String: [ALMedia]] = [:]
-            for group in groups {
-                guard let status = group.status else { continue }
-                out[status.rawValue, default: []] += group.entries.map(\.media)
-            }
-            return out
+        let service = service
+        let stored = try await query("lists-\(viewer.account)", maxAge: BocchiConstants.Cache.lists, policy: policy) {
+            Self.byStatus(try await service.lists(of: viewer.id))
         } received: { lists, asked in
-            self.remember(lists.values.flatMap { $0 }, full: false, fetched: asked)
-            return self.withNewerChanges(lists, asked: asked)
+            // First: what has the new entries already isn't told to the pages.
+            if service.kind != .anilist { self.relist() }
+            self.remember(lists.values.flatMap { $0 }, full: false, fetched: asked, listed: asked)
+            // `MyAnimeListService` has put the newer changes in already.
+            return service.kind == .anilist ? self.withNewerChanges(lists, asked: asked) : lists
         } shown: { lists, fetched in
             self.rememberKept(lists.values.flatMap { $0 }, fetched: fetched)
             return lists
         }
         return stored.compactMapKeys(ALListStatus.init(rawValue:))
+    }
+
+    private static func byStatus(_ groups: [ALListGroup]) -> [String: [ALMedia]] {
+        var out: [String: [ALMedia]] = [:]
+        for group in groups {
+            guard let status = group.status else { continue }
+            out[status.rawValue, default: []] += group.entries.map(\.media)
+        }
+        return out
+    }
+
+    /// More anime of the lists last asked for.
+    private func listsFilled(_ groups: [ALListGroup], of account: String) {
+        guard viewer?.account == account, let stored = keptLists() else { return }
+        let lists = Self.byStatus(groups)
+        remember(lists.values.flatMap { $0 }, full: false, fetched: stored.fetched, listed: stored.fetched)
+        store("lists-\(account)", lists, fetched: stored.fetched)
+        postAnimeChanged(nil)
+    }
+
+    /// Puts the lists just fetched on what else is known. AniList's own answers come with their entries, but
+    /// those to a MyAnimeList account may have come in before its list, or an entry was taken off it since.
+    private func relist() {
+        let (listed, asOf) = service.listed(known.withLock { $0.values.map(\.media) }, asked: .distantPast)
+        let changed = known.withLock { known in
+            listed.compactMap { media -> Int? in
+                guard var entry = known[media.id], entry.listFetched <= asOf else { return nil }
+                let isChanged = entry.media.mediaListEntry != media.mediaListEntry
+                entry.media.mediaListEntry = media.mediaListEntry
+                entry.listFetched = asOf
+                known[media.id] = entry
+                return isChanged ? media.id : nil
+            }
+        }
+        // The account's first list is news to results shown since before it signed in, which aren't known any more.
+        guard !changed.isEmpty || keptLists() == nil else { return }
+        changed.forEach { postAnimeChanged($0) }
+        postAnimeChanged(nil)
+    }
+
+    /// Results on screen with the user's entries as they are now: they may have come in before the list did.
+    /// AniList's come with their entries.
+    func withEntries(_ media: [ALMedia]) -> [ALMedia] {
+        let service = service
+        guard service.kind != .anilist else { return media }
+        let (listed, asOf) = service.listed(media, asked: .distantPast)
+        return asOf == .distantPast ? media : listed.map { current($0, asked: asOf) }
+    }
+
+    private func postAnimeChanged(_ mediaId: Int?) {
+        Task { @MainActor in NotificationCenter.default.post(name: .animeChanged, object: mediaId) }
     }
 
     /// The kept lists, however old, without asking AniList.
@@ -277,15 +413,14 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     /// Episodes airing in a span. A week that is over is kept for a day; the current one for an hour.
     func schedule(from: Date, to: Date, policy: CachePolicy = .fresh) async throws -> [ALScheduleEntry] {
-        let key = "schedule-\(viewer?.id ?? 0)-\(Int(from.timeIntervalSince1970) / 3600)-\(Int(to.timeIntervalSince1970) / 3600)"
+        let key = "schedule-\(viewer?.account ?? "0")-\(Int(from.timeIntervalSince1970) / 3600)-\(Int(to.timeIntervalSince1970) / 3600)"
         let maxAge = to < now() ? BocchiConstants.Cache.pastSchedule : BocchiConstants.Cache.schedule
         return try await query(key, maxAge: maxAge, policy: policy) {
             try await self.client.schedule(from: from, to: to)
         } received: { entries, asked in
-            self.remember(entries.map(\.media), full: false, fetched: asked)
-            return entries.map { entry in
+            zip(entries, self.received(entries.map(\.media), asked: asked)).map { entry, media in
                 var entry = entry
-                entry.media = self.current(entry.media, asked: asked)
+                entry.media = media
                 return entry
             }
         } shown: { entries, fetched in
@@ -311,15 +446,16 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         var after: ALListEntry?
     }
 
-    /// The one way to change the user's list. Asks AniList for the entry as it is now, lets `decide`
+    /// The one way to change the user's list. Asks its service for the entry as it is now, lets `decide`
     /// say what to do with it, and does that; edits run one at a time. Kept copies can be hours old,
     /// so an edit worked out from one could undo what was watched somewhere else since. Nothing is
-    /// sent when AniList can't say what it has.
+    /// sent when it can't say what it has.
+    /// - Parameter account: Whose list it is for, if not simply the signed-in user's.
     /// - Returns: nil when nothing had to change.
     @discardableResult
-    func edit(_ mediaId: Int, by source: ChangeSource,
+    func edit(_ mediaId: Int, by source: ChangeSource, for account: String? = nil,
               _ decide: @escaping @Sendable (ALMedia) throws -> ListAction) async throws -> ListEdit? {
-        guard let account = viewer?.id else { throw ListChangeRefused.notSignedIn }
+        guard let account = account ?? viewer?.account else { throw ListChangeRefused.notSignedIn }
         let edit = editing.withLock { last in
             let previous = last
             let edit = Task {
@@ -332,46 +468,49 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         return try await edit.value
     }
 
-    private func runEdit(_ mediaId: Int, account: Int, by source: ChangeSource,
+    private func runEdit(_ mediaId: Int, account: String, by source: ChangeSource,
                          _ decide: @Sendable (ALMedia) throws -> ListAction) async throws -> ListEdit? {
-        guard viewer?.id == account else { throw ListChangeRefused.accountChanged }
+        let service = service
+        guard viewer?.account == account else { throw gone(account) }
         // Asked on its own: a request already on its way may be from before the last edit.
         let asked = now()
-        let media = try await client.media(id: mediaId)
-        guard viewer?.id == account else { throw ListChangeRefused.accountChanged }
-        remember([media], full: true, fetched: asked)
+        var media = try await client.media(id: mediaId)
+        media.mediaListEntry = try await service.entry(of: media)
+        guard viewer?.account == account else { throw gone(account) }
+        remember([media], full: true, fetched: asked, listed: asked)
         store(mediaKey(mediaId), media, fetched: asked)
         do {
             switch try decide(media) {
             case .change(let change):
                 if source == .watching, ListProgress.takesAway(change, from: media.mediaListEntry) {
-                    Log.network.error("Refused a list change that would lower what AniList has")
+                    Log.network.error("Refused a list change that would lower what \(service.kind.displayName, privacy: .public) has")
                     throw ListChangeRefused.takesAway
                 }
-                let entry = try await client.saveEntry(mediaId: mediaId, change)
-                if viewer?.id == account { update(mediaId) { $0.mediaListEntry = entry } }
+                let entry = try await service.save(change, to: media)
+                if viewer?.account == account { update(mediaId) { $0.mediaListEntry = entry } }
                 return ListEdit(before: media.mediaListEntry, after: entry)
             case .remove:
-                if let entry = media.mediaListEntry { try await client.deleteEntry(entryId: entry.id) }
-                if viewer?.id == account { update(mediaId) { $0.mediaListEntry = nil } }
+                if let entry = media.mediaListEntry { try await service.remove(entry, of: media) }
+                if viewer?.account == account { update(mediaId) { $0.mediaListEntry = nil } }
                 return media.mediaListEntry.map { ListEdit(before: $0, after: nil) }
             case .nothing:
                 update(mediaId) { $0.mediaListEntry = media.mediaListEntry }
                 return nil
             }
         } catch {
-            // Nothing was changed, but the pages can show what AniList has.
-            if viewer?.id == account { update(mediaId) { $0.mediaListEntry = media.mediaListEntry } }
+            // Nothing was changed, but the pages can show what the service has.
+            if viewer?.account == account { update(mediaId) { $0.mediaListEntry = media.mediaListEntry } }
             throw error
         }
     }
 
     func setFavourite(_ favourite: Bool, mediaId: Int) async throws {
-        let account = viewer?.id
+        guard let service = service as? any FavouritesService else { return }
+        let account = viewer?.account
         let current = cached(mediaId)?.isFavourite ?? false
         guard current != favourite else { return }
-        try await client.toggleFavourite(mediaId: mediaId)
-        guard viewer?.id == account else { return }
+        try await service.toggleFavourite(mediaId: mediaId)
+        guard viewer?.account == account else { return }
         update(mediaId) { $0.isFavourite = favourite }
     }
 
@@ -398,7 +537,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// lists are: what AniList would answer now, without asking it.
     private func patchLists(_ mediaId: Int, changed: ALMedia?, _ change: (inout ALMedia) -> Void) {
         guard let viewer else { return }
-        let key = "lists-\(viewer.id)"
+        let key = "lists-\(viewer.account)"
         guard let stored = kept(key, as: [String: [ALMedia]].self) else { return }
         var lists = stored.value
         var entry = changed
@@ -438,6 +577,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
 
     /// Forgets every kept answer, in memory and on disk (Settings ▸ Clear Cache). The sign-in stays.
     func clearCache() {
+        service.forgetKept()
         known.withLock { $0.removeAll() }
         memory.withLock { $0.removeAll() }
         inFlight.withLock { tasks in
@@ -452,7 +592,7 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
             }
         }
         // The account isn't something to fetch again: it is still signed in.
-        if let viewer, viewer.avatar != nil { keep(viewerKey(viewer.id), viewer) }
+        if let viewer, viewer.avatar != nil { keep(viewerKey(viewer.account), viewer) }
     }
 
     // MARK: - Answers
@@ -493,14 +633,14 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// comes after the account changed is for the other account, and is dropped.
     private func shared<T: Sendable>(_ key: String, _ work: @escaping @Sendable () async throws -> T,
                                      received: @escaping @Sendable (T, Date) -> T) async throws -> T {
-        let account = viewer?.id
+        let account = viewer?.account
         let task = inFlight.withLock { tasks -> Task<any Sendable, any Error> in
             if let running = tasks[key] { return running }
             let task = Task<any Sendable, any Error>(priority: .userInitiated) {
                 defer { self.inFlight.withLock { _ = $0.removeValue(forKey: key) } }
                 let asked = self.now()
                 let value = try await work()
-                guard self.viewer?.id == account else { throw CancellationError() }
+                guard self.viewer?.account == account else { throw CancellationError() }
                 return received(value, asked)
             }
             tasks[key] = task
@@ -552,17 +692,25 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         return media
     }
 
+    /// What AniList has just answered, with the newest list state.
+    private func received(_ media: [ALMedia], asked: Date) -> [ALMedia] {
+        let (media, asOf) = service.listed(media, asked: asked)
+        remember(media, full: false, fetched: asked, listed: asOf)
+        return media.map { current($0, asked: asOf) }
+    }
+
     /// Entries of a kept answer as they are shown: with the newest list state.
     private func shown(_ media: [ALMedia], fetched: Date) -> [ALMedia] {
-        rememberKept(media, fetched: fetched)
-        return media.map { current($0, asked: fetched) }
+        let (media, asOf) = service.listed(media, asked: fetched)
+        rememberKept(media, fetched: fetched, listed: asOf)
+        return media.map { current($0, asked: asOf) }
     }
 
     /// Entries of a kept answer nothing newer is known about: after a launch, all of them. A page opened
     /// from a card starts with what is known (`AnimeServer.knownPage`).
-    private func rememberKept(_ media: [ALMedia], fetched: Date) {
+    private func rememberKept(_ media: [ALMedia], fetched: Date, listed: Date? = nil) {
         let unknown = known.withLock { known in media.filter { known[$0.id].map { $0.fetched < fetched } ?? true } }
-        if !unknown.isEmpty { remember(unknown, full: false, fetched: fetched) }
+        if !unknown.isEmpty { remember(unknown, full: false, fetched: fetched, listed: listed ?? fetched) }
     }
 
     /// The lists asked for at `asked`, with the entries changed since where they belong now.
@@ -577,14 +725,15 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         return lists
     }
 
-    private func remember(_ media: [ALMedia], full: Bool, fetched: Date) {
+    /// - Parameter listed: When the entries on it are from.
+    private func remember(_ media: [ALMedia], full: Bool, fetched: Date, listed: Date) {
         known.withLock { known in
             for m in media {
                 guard let existing = known[m.id] else {
-                    known[m.id] = Known(m, full: full, fetched: fetched)
+                    known[m.id] = Known(m, full: full, fetched: fetched, listed: listed)
                     continue
                 }
-                var entry = Known(m, full: full, fetched: fetched)
+                var entry = Known(m, full: full, fetched: fetched, listed: listed)
                 if existing.full, !full {
                     entry = existing
                     entry.update(from: m)
@@ -592,10 +741,10 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
                     // A kept page, read after a newer list.
                     entry.update(from: existing.media)
                 }
-                let newest = fetched >= existing.listFetched ? m : existing.media
+                let newest = listed >= existing.listFetched ? m : existing.media
                 entry.media.mediaListEntry = newest.mediaListEntry
                 entry.media.isFavourite = newest.isFavourite ?? existing.media.isFavourite
-                entry.listFetched = max(fetched, existing.listFetched)
+                entry.listFetched = max(listed, existing.listFetched)
                 known[m.id] = entry
             }
         }
@@ -627,15 +776,19 @@ nonisolated enum ListChangeRefused: LocalizedError, ServerRefusing {
     /// It waited to be sent, and the entry was changed since.
     case superseded
     case accountChanged, notSignedIn
+    /// AniList knows no MyAnimeList entry of the anime.
+    case notOnMyAnimeList
 
     var isRefusal: Bool { true }
     var errorDescription: String? {
-        switch self {
-        case .takesAway: "The change would have lowered your progress on AniList."
-        case .changedElsewhere: "This anime's list entry has changed on AniList since."
+        let service = AnimeCatalog.shared.service.kind.displayName
+        return switch self {
+        case .takesAway: "The change would have lowered your progress on \(service)."
+        case .changedElsewhere: "This anime's list entry has changed on \(service) since."
         case .superseded: "The list entry was changed after this change was made."
-        case .accountChanged: "The change was made with another AniList account."
-        case .notSignedIn: "You aren't signed in to AniList."
+        case .accountChanged: "The change was made with another account."
+        case .notSignedIn: "You aren't signed in to \(service)."
+        case .notOnMyAnimeList: "MyAnimeList doesn't have this anime, so it can't be on your list there."
         }
     }
 }

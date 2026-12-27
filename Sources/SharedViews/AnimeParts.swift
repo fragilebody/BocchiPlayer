@@ -30,7 +30,49 @@ struct AnimeCover: View {
     }
 }
 
-/// The AniList lists as menu items, with a checkmark on the one the anime is in.
+/// One button for every service there is an account of.
+struct SignInButtons: View {
+    let auth: AccountSignIn
+    let title: (String) -> String
+
+    var body: some View {
+        ForEach(AccountSignIn.services) { service in
+            Button(title(service.displayName)) { Task { await auth.signInReportingErrors(to: service) } }
+        }
+    }
+}
+
+/// Signing out of an account whose service has ended the sign-in, which is saved until then.
+struct EndedSignOutButton: View {
+    let auth: AccountSignIn
+    @ObservedObject private var settings = SettingsStore.shared
+
+    var body: some View {
+        if let ended = AccountSignIn.ended {
+            Button("Sign Out of \(ended.kind.displayName)", role: .destructive) { auth.requestSignOut() }
+        }
+    }
+}
+
+/// In place of the lists while nobody is signed in.
+struct SignInPrompt: View {
+    let auth: AccountSignIn
+
+    var body: some View {
+        let services = AccountSignIn.services
+        let names = services.map(\.displayName).formatted(.list(type: .or))
+        ContentUnavailableView {
+            Label("Sign In to \(names)", systemImage: "person.crop.circle.badge.plus")
+        } description: {
+            Text("Your lists and progress live on \(names). Sign in to see them here and keep them up to date as you watch.")
+        } actions: {
+            SignInButtons(auth: auth) { services.count == 1 ? "Sign In…" : "Sign In to \($0)…" }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// The lists as menu items, with a checkmark on the one the anime is in.
 struct ListStatusPicker: View {
     let media: ALMedia
 

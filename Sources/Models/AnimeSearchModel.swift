@@ -85,7 +85,7 @@ final class AnimeSearchModel: ObservableObject {
     private var hasMore = true
     private var current: ALSearch?
     /// What `results` are of, and for which account: they carry its list entries.
-    private var answered: (search: ALSearch, viewer: Int?)?
+    private var answered: (search: ALSearch, viewer: String?)?
     /// The end was reached while an answer was still on its way.
     private var wantsMore = false
     private let catalog: AnimeCatalog
@@ -98,7 +98,7 @@ final class AnimeSearchModel: ObservableObject {
     /// Not while another is on its way, which would take their place.
     func shows(_ search: ALSearch) -> Bool {
         guard let answered, answered.search == search, current == search, error == nil, !results.isEmpty else { return false }
-        return answered.viewer == catalog.viewer?.id && catalog.hasFreshSearch(search)
+        return answered.viewer == catalog.viewer?.account && catalog.hasFreshSearch(search)
     }
 
     func run(_ search: ALSearch) async {
@@ -106,7 +106,7 @@ final class AnimeSearchModel: ObservableObject {
         page = 1
         hasMore = true
         error = nil
-        if let kept = catalog.cachedSearch(search, page: 1) { (results, answered) = (kept, (search, catalog.viewer?.id)) }
+        if let kept = catalog.cachedSearch(search, page: 1) { (results, answered) = (kept, (search, catalog.viewer?.account)) }
         await load(reset: true)
     }
 
@@ -117,7 +117,13 @@ final class AnimeSearchModel: ObservableObject {
         Task { await load(reset: false) }
     }
 
-    func refreshEntry(mediaId: Int) {
+    /// - Parameter mediaId: nil when any may have changed.
+    func refreshEntry(mediaId: Int?) {
+        guard let mediaId else {
+            let fresh = catalog.withEntries(results)
+            if fresh.map(\.mediaListEntry) != results.map(\.mediaListEntry) { results = fresh }
+            return
+        }
         guard let fresh = catalog.inMemory(mediaId),
               let index = results.firstIndex(where: { $0.id == mediaId }),
               results[index] != fresh else { return }
@@ -126,7 +132,7 @@ final class AnimeSearchModel: ObservableObject {
 
     private func load(reset: Bool) async {
         guard let search = current else { return }
-        let viewer = catalog.viewer?.id
+        let viewer = catalog.viewer?.account
         wantsMore = false
         isLoading = true
         defer { isLoading = false }

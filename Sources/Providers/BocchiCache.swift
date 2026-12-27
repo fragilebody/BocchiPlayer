@@ -4,7 +4,7 @@
 //
 //  Everything kept while browsing, measured and cleared together for Settings: AniList's, ani.zip's,
 //  TMDB's, Kitsu's and our server's answers, the pages made of them (`OfflineStore`), HTTP responses, and artwork. Changes
-//  waiting to be sent to AniList stay. Watch history, the AniList sign-in, torrents and
+//  waiting to be sent to the user's list stay. Watch history, the sign-in, torrents and
 //  the anime id list (needed for skip segments and TMDB) are not part of it.
 //
 

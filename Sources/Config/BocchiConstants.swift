@@ -21,6 +21,37 @@ enum BocchiConstants {
         static let site = URL(string: "https://anilist.co")!
     }
 
+    nonisolated enum MyAnimeList {
+        /// BocchiPlayer's MyAnimeList API client. Without one, signing in to MyAnimeList isn't offered.
+        ///
+        /// Register it at https://myanimelist.net/apiconfig (Create ID): app type "other", which has no client
+        /// secret, and `redirectURL` as the App Redirect URL. Its "Client ID" goes here; it isn't a secret.
+        private static let registeredClientID = "2994f101bd2d1c7987513606c32d0a08"
+        static let redirectURL = URL(string: "bocchiplayer://mal-auth")!
+        static let site = URL(string: "https://myanimelist.net")!
+        static var authorize: URL { (testServer ?? site).appending(path: "v1/oauth2/authorize") }
+        static var token: URL { (testServer ?? site).appending(path: "v1/oauth2/token") }
+        static var api: URL { (testServer ?? URL(string: "https://api.myanimelist.net")!).appending(path: "v2") }
+
+        static var clientID: String {
+            #if DEBUG
+            // `BOCCHI_MAL_CLIENT_ID=<id>`: one to try before it is in the code.
+            if let id = ProcessInfo.processInfo.environment["BOCCHI_MAL_CLIENT_ID"], !id.isEmpty { return id }
+            #endif
+            return registeredClientID
+        }
+        static var isOffered: Bool { !clientID.isEmpty }
+
+        /// `BOCCHI_MAL_SERVER=http://localhost:8080`: a stand-in for MyAnimeList, sign-in page and all.
+        private static var testServer: URL? {
+            #if DEBUG
+            ProcessInfo.processInfo.environment["BOCCHI_MAL_SERVER"].flatMap(URL.init(string:))
+            #else
+            nil
+            #endif
+        }
+    }
+
     /// How long AniList's answers are used before asking again. AniList allows about 30 requests a
     /// minute; pages go over that quickly when each visit asks again. Long on purpose: an entry is
     /// asked again anyway once its next episode has aired (`AnimeCatalog.isFresh`), the user's own
@@ -57,6 +88,10 @@ enum BocchiConstants {
         static let backdropMissing: TimeInterval = 24 * 3600
         /// One that stood in for a service that didn't answer.
         static let backdropStandIn: TimeInterval = 3600
+        /// What AniList says of an anime on a MyAnimeList list that is over. One still airing: `media`.
+        static let finishedCard: TimeInterval = 14 * 24 * 3600
+        /// That AniList doesn't have it.
+        static let cardMissing: TimeInterval = 7 * 24 * 3600
         static let kitsu: TimeInterval = 14 * 24 * 3600
         /// That Kitsu has no banner.
         static let kitsuMissing: TimeInterval = 24 * 3600

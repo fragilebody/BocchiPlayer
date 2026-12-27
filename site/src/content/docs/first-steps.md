@@ -1,13 +1,15 @@
 ---
 title: First steps
-description: Sign in to AniList, find your way around, and play your first episode.
+description: Sign in to AniList or MyAnimeList, find your way around, and play your first episode.
 ---
 
-## Sign in to AniList
+## Sign in to AniList or MyAnimeList
 
 You can browse and play without an account. With one, your lists show up in the app and your progress is updated as you watch.
 
-Open **Settings ▸ General** and choose **Sign In with AniList…**.
+Open **Settings ▸ General** and choose **Sign In with AniList…** or **Sign In with MyAnimeList…**. You can use one of them at a time. To change, sign out first.
+
+Your lists, progress and scores are kept on the one you choose. Titles, descriptions and search come from AniList either way.
 
 ## Add a source
 
@@ -31,7 +33,7 @@ An episode counts as watched at 85% of its length. You can change that in **Sett
 | **Search** | Find anime |
 | **Schedule** | When episodes air |
 | **History** | What you've played on this Mac |
-| **Watchlist** | Your AniList lists |
+| **Watchlist** | Your lists on AniList or MyAnimeList |
 | **Torrents** | What is downloading and seeding |
 | **Library** | Videos on your Mac |
 

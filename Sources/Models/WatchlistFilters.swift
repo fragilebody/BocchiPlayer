@@ -16,6 +16,11 @@ nonisolated struct WatchlistSort: Equatable, Hashable, Sendable, RawRepresentabl
 
         var id: String { rawValue }
 
+        /// The orders to choose from. MyAnimeList doesn't say when an anime was put on a list.
+        static func choices(on service: ServerKind) -> [Key] {
+            service == .myAnimeList ? allCases.filter { $0 != .added } : allCases
+        }
+
         var label: String {
             switch self {
             case .title: return "Title"
@@ -37,6 +42,9 @@ nonisolated struct WatchlistSort: Equatable, Hashable, Sendable, RawRepresentabl
     var isAscending: Bool
 
     static let `default` = WatchlistSort(key: .updated, isAscending: false)
+
+    /// This order, or the usual one where `service` doesn't have it.
+    func offered(on service: ServerKind) -> WatchlistSort { Key.choices(on: service).contains(key) ? self : .default }
 
     init(key: Key, isAscending: Bool) {
         self.key = key

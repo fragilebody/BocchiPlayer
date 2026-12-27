@@ -127,9 +127,11 @@ struct SmileyRatingIcon: View {
 extension EnvironmentValues {
     /// The language titles show in (Settings ▸ Interface), for cards.
     @Entry var titleLanguage: TitleLanguage = .romaji
-    /// No AniList account: list actions are left out.
+    /// No account: list actions are left out.
     @Entry var isBrowsingAsGuest = true
-    /// The signed-in user's AniList scoring format, for poster cards and rating controls.
+    /// The service that keeps the signed-in user's list.
+    @Entry var listService: ServerKind = .anilist
+    /// The signed-in user's scoring format, for poster cards and rating controls.
     @Entry var scoreFormat: ALScoreFormat = .point10
 }
 
@@ -144,6 +146,7 @@ struct CardEnvironment: ViewModifier {
         content
             .environment(\.titleLanguage, settings.titleLanguage)
             .environment(\.isBrowsingAsGuest, appState.isBrowsingAsGuest)
+            .environment(\.listService, appState.listService)
             .environment(\.scoreFormat, settings.scoreFormat)
     }
 }

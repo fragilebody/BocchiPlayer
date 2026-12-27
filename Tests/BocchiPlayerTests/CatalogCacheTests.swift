@@ -18,6 +18,8 @@ final class StubAniList: URLProtocol {
         var status = 200
         var delay: Double = 0
         var body: (String) -> String = { _ in "{}" }
+        /// Who asked, for each request: the Authorization header.
+        var askedAs: [String?] = []
     }
     nonisolated(unsafe) static let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -34,6 +36,7 @@ final class StubAniList: URLProtocol {
         let query = request.httpBodyStream.map(Self.read) ?? request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? ""
         let (status, body, delay) = Self.state.withLock { s -> (Int, String, Double) in
             s.count += 1
+            s.askedAs.append(self.request.value(forHTTPHeaderField: "Authorization"))
             return (s.status, s.body(query), s.delay)
         }
         let respond = {
@@ -90,14 +93,15 @@ private func waitForFiles(_ names: String..., in folder: URL) async throws {
     }
 }
 
-func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
+func makeCatalog(clock: TestClock, folder: URL? = nil,
+                 myAnimeListIDs: MyAnimeListIDs = MyAnimeListIDs(ofAniList: { _ in nil }, aniList: { _ in [:] })) -> AnimeCatalog {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [StubAniList.self]
     let client = AniListClient(session: URLSession(configuration: config),
                                limiter: AniListRateLimiter(capacity: 1000, window: .seconds(1), spacing: .zero))
     let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("catalog-\(UUID().uuidString)")
     return AnimeCatalog(client: client, aniZip: AniZipClient(session: URLSession(configuration: config), folder: nil),
-                        folder: folder, now: { clock.now })
+                        folder: folder, myAnimeListIDs: myAnimeListIDs, now: { clock.now })
 }
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CatalogCacheTests {

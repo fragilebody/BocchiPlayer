@@ -49,7 +49,7 @@ struct TouchTabs: View {
     }
 }
 
-/// Keeps the user's lists as they are on AniList, for the pages that show or use them.
+/// Keeps the user's lists as their service has them, for the pages that show or use them.
 private struct CurrentLists: ViewModifier {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.isBrowsingAsGuest) private var isGuest

@@ -2,7 +2,7 @@
 //  ListActions.swift
 //  BocchiPlayer
 //
-//  Changes to the user's AniList lists from cards and pages.
+//  Changes to the user's lists from cards and pages.
 //
 
 import Foundation
@@ -16,7 +16,10 @@ import AppKit
 enum ListActions {
     static func setStatus(_ status: ALListStatus, for media: ALMedia) {
         guard status != media.mediaListEntry?.status else { return }
-        edit(media, undo: "Status Change", failure: "Couldn't update your list") { ListProgress.afterPicking(status, for: $0) }
+        let service = AnimeCatalog.shared.service.kind
+        edit(media, undo: "Status Change", failure: "Couldn't update your list") {
+            ListProgress.afterPicking(status, for: $0, on: service)
+        }
     }
 
     static func setScore(_ score: Double, format: ALScoreFormat, for media: ALMedia) {
@@ -38,11 +41,11 @@ enum ListActions {
         }
     }
 
-    /// What is asked before `remove`: AniList deletes the rating and notes with the entry, and Undo can't
+    /// What is asked before `remove`: the service deletes the rating and notes with the entry, and Undo can't
     /// bring notes back.
     static func removalQuestion(_ media: ALMedia) -> (title: String, message: String) {
         ("Remove \(media.title.display(BocchiSettings.shared.titleLanguage)) from your list?",
-         "AniList deletes its status, progress, rating and notes. This can't be undone.")
+         "\(AnimeCatalog.shared.service.kind.displayName) deletes its status, progress, rating and notes. This can't be undone.")
     }
 
     #if os(macOS)

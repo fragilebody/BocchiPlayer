@@ -49,7 +49,7 @@ struct HistoryView: View {
         .confirmationDialog("Clear your history?", isPresented: $isConfirmingClear) {
             Button("Clear History", role: .destructive) { model.clear() }
         } message: {
-            Text("This empties the History page. Episodes stay watched, and you can still resume the ones you started. AniList isn't changed. This can't be undone.")
+            Text("This empties the History page. Episodes stay watched, and you can still resume the ones you started. \(AppState.shared.listService.displayName) isn't changed. This can't be undone.")
         }
         // Again after something was played, marked or refreshed.
         .task(id: "\(appState.serverID)-\(appState.watchStateRevision)-\(navigation.refreshToken)") { await model.load() }

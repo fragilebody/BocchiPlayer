@@ -403,7 +403,7 @@ private struct TouchHistoryView: View {
             Button("Clear History", role: .destructive) { model.clear() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Episodes stay watched, and you can still resume the ones you started. AniList isn't changed. This can't be undone.")
+            Text("Episodes stay watched, and you can still resume the ones you started. \(AppState.shared.listService.displayName) isn't changed. This can't be undone.")
         }
         // Again after something was played, marked or refreshed.
         .task(id: "\(String(describing: appState.serverID))-\(appState.watchStateRevision)") { await model.load() }

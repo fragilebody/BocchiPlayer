@@ -2,7 +2,7 @@
 //  WatchlistModel.swift
 //  BocchiPlayer
 //
-//  The signed-in user's AniList lists, shared by the sidebar (how many are in each) and the
+//  The signed-in user's lists, shared by the sidebar (how many are in each) and the
 //  Watchlist pages.
 //
 
@@ -25,21 +25,21 @@ final class WatchlistModel {
 
     @ObservationIgnored private let catalog: AnimeCatalog
     /// Whose lists these are.
-    @ObservationIgnored private var viewerID: Int?
+    @ObservationIgnored private var viewerID: String?
     @ObservationIgnored private var seenRefresh = 0
 
     init(catalog: AnimeCatalog = .shared) {
         self.catalog = catalog
-        viewerID = catalog.viewer?.id
+        viewerID = catalog.viewer?.account
         lists = catalog.cachedLists() ?? [:]
     }
 
-    /// The kept lists at once, then AniList's when those are too old, or when View ▸ Refresh was
+    /// The kept lists at once, then the service's when those are too old, or when View ▸ Refresh was
     /// chosen since the last time (`refreshToken` went up). Empty for a guest.
     func load(refreshToken: Int) async {
         let policy: CachePolicy = refreshToken != seenRefresh ? .refresh : .fresh
         seenRefresh = refreshToken
-        let viewer = catalog.viewer?.id
+        let viewer = catalog.viewer?.account
         if viewer != viewerID {
             viewerID = viewer
             lists = catalog.cachedLists() ?? [:]
@@ -47,7 +47,7 @@ final class WatchlistModel {
         guard viewer != nil else { return }
         isLoading = true
         defer { isLoading = false }
-        guard let fresh = try? await catalog.lists(policy: policy), catalog.viewer?.id == viewer else { return }
+        guard let fresh = try? await catalog.lists(policy: policy), catalog.viewer?.account == viewer else { return }
         if fresh != lists { lists = fresh }
     }
 

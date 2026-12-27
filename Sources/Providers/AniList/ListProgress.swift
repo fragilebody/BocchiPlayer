@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import KitaCore
 
 nonisolated enum ListProgress {
     /// The change to send after `episode` was watched, or nil when the entry already says as much.
@@ -63,7 +64,8 @@ nonisolated enum ListProgress {
     }
 
     /// The change when a status is picked from the menu; nil for the one it already has.
-    static func afterPicking(_ status: ALListStatus, for media: ALMedia, today: Date = Date()) -> AniListClient.EntryChange? {
+    static func afterPicking(_ status: ALListStatus, for media: ALMedia, on service: ServerKind = .anilist,
+                             today: Date = Date()) -> AniListClient.EntryChange? {
         let entry = media.mediaListEntry
         guard entry?.status != status else { return nil }
         var change = AniListClient.EntryChange(status: status)
@@ -72,20 +74,22 @@ nonisolated enum ListProgress {
             change.completedAt = .from(today)
         }
         if status == .current, entry?.startedAt?.year == nil { change.startedAt = .from(today) }
+        // Watching a finished show again begins at the first episode. AniList does that by itself.
+        if status == .repeating, entry?.status == .completed, service == .myAnimeList { change.progress = 0 }
         return change
     }
 
     /// What to ask before marking an episode (or everything, nil) unwatched: nil when it only takes
-    /// back the last episode watched. AniList keeps one number, so unmarking an earlier episode
+    /// back the last episode watched. The list keeps one number, so unmarking an earlier episode
     /// also unmarks every one after it.
-    static func unwatchWarning(episode: Int?, of media: ALMedia, title: String) -> String? {
+    static func unwatchWarning(episode: Int?, of media: ALMedia, title: String, on service: ServerKind = .anilist) -> String? {
         guard let entry = media.mediaListEntry, let status = entry.status,
               let change = episode.map({ afterUnwatching(episode: $0, of: media) }) ?? afterUnwatchingAll(of: media),
               let progress = change.progress else { return nil }
         let before = status == .completed ? (media.episodes ?? entry.progress ?? 0) : (entry.progress ?? 0)
         let moves = change.status != nil && change.status != status
         guard before - progress > 1 || (status == .completed && moves) else { return nil }
-        var text = "This sets \(title) to \(progress)/\(media.episodes.map(String.init) ?? "?") on AniList"
+        var text = "This sets \(title) to \(progress)/\(media.episodes.map(String.init) ?? "?") on \(service.displayName)"
         if moves, let new = change.status { text += " and moves it from \(status.label) to \(new.label)" }
         return text + "."
     }
