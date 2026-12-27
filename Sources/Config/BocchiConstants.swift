@@ -26,7 +26,7 @@ enum BocchiConstants {
         ///
         /// Register it at https://myanimelist.net/apiconfig (Create ID): app type "other", which has no client
         /// secret, and `redirectURL` as the App Redirect URL. Its "Client ID" goes here; it isn't a secret.
-        private static let registeredClientID = ""
+        private static let registeredClientID = "2994f101bd2d1c7987513606c32d0a08"
         static let redirectURL = URL(string: "bocchiplayer://mal-auth")!
         static let site = URL(string: "https://myanimelist.net")!
         static var authorize: URL { (testServer ?? site).appending(path: "v1/oauth2/authorize") }

@@ -8,9 +8,9 @@ Website and guides: [bocchiplayer.holo.ovh](https://bocchiplayer.holo.ovh)
 
 ## Features
 
-- AniList Integration:
+- AniList and MyAnimeList Integration:
   - Browse trending, seasonal, and top anime
-  - Manage your AniList watchlist
+  - Manage your watchlist on AniList or MyAnimeList
   - Syncs episode progress automatically
 - Instant BitTorrent Streaming: Streams episodes directly over BitTorrent via `libtorrent`
 - Online Streaming: Watch anime from online sources via Seanime extensions
