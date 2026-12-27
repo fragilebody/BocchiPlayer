@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import KitaCore
 
 nonisolated struct ALTitle: Codable, Hashable, Sendable {
     var romaji: String?
@@ -318,6 +319,13 @@ nonisolated struct ALViewer: Codable, Hashable, Sendable {
     var avatar: Avatar?
     var options: Options?
     var mediaListOptions: MediaListOptions?
+    /// Whose account it is when it isn't AniList's.
+    var service: ServerKind?
+
+    /// Tells accounts apart: the same number may be somebody else on the other service.
+    var account: String { Self.account(service ?? .anilist, String(id)) }
+
+    static func account(_ service: ServerKind, _ id: String) -> String { service == .myAnimeList ? "mal\(id)" : id }
 }
 
 nonisolated struct ALListGroup: Codable, Hashable, Sendable {

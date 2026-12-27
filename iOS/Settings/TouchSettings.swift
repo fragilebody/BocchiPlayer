@@ -12,6 +12,7 @@ import KitaCore
 
 struct AccountSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.listService) private var service
 
     var body: some View {
         NavigationStack {
@@ -29,7 +30,7 @@ struct AccountSheet: View {
                     LabeledContent("Version", value: AppConstants.App.clientVersion)
                     LabeledContent("Playback Engine", value: "AetherEngine \(AetherEngine.version)")
                 } footer: {
-                    Text("Lists, titles and descriptions come from AniList. Backdrops come from Crunchyroll, Netflix or Kitsu, found by BocchiPlayer's own server, which is told the anime. Episode titles, pictures, logos, cast and other backdrops come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                    Text("\(service == .myAnimeList ? "Titles" : "Lists, titles") and descriptions come from AniList. Backdrops come from Crunchyroll, Netflix or Kitsu, found by BocchiPlayer's own server, which is told the anime. Episode titles, pictures, logos, cast and other backdrops come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.")
                 }
             }
             .navigationTitle("Settings")
@@ -44,25 +45,26 @@ struct AccountSheet: View {
 private struct AccountSection: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.isBrowsingAsGuest) private var isGuest
-    @State private var auth = AniListAuth()
+    @Environment(\.listService) private var service
+    @State private var auth = AccountSignIn()
 
     var body: some View {
         Section {
             HStack(spacing: 14) {
                 AccountPicture(size: 52)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isGuest ? "Guest" : settings.session?.userName ?? "AniList").font(.headline)
-                    Text(isGuest ? "Not signed in" : "AniList").font(.subheadline).foregroundStyle(.secondary)
+                    Text(isGuest ? "Guest" : settings.session?.userName ?? service.displayName).font(.headline)
+                    Text(isGuest ? "Not signed in" : service.displayName).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             if isGuest {
-                Button("Sign In to AniList…") { Task { await auth.signInReportingErrors() } }
+                SignInButtons(auth: auth) { "Sign In to \($0)…" }
             } else {
                 Button("Sign Out", role: .destructive) { auth.signOut() }
             }
         } footer: {
             Text(isGuest ? "Sign in to see your lists, and to keep your progress up to date as you watch."
-                         : "Your lists and progress are kept on AniList and updated as you watch.")
+                         : "Your lists and progress are kept on \(service.displayName) and updated as you watch.")
         }
     }
 }

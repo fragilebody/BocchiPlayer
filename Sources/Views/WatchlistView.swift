@@ -2,7 +2,7 @@
 //  WatchlistView.swift
 //  BocchiPlayer
 //
-//  One of the signed-in user's AniList lists, picked in the sidebar.
+//  One of the signed-in user's lists, picked in the sidebar.
 //
 
 import SwiftUI
@@ -13,7 +13,8 @@ struct WatchlistView: View {
     @Environment(\.isBrowsingAsGuest) private var isGuest
     @Environment(\.isPageCovered) private var isCovered
     @Environment(\.titleLanguage) private var titleLanguage
-    @State private var auth = AniListAuth()
+    @Environment(\.listService) private var service
+    @State private var auth = AccountSignIn()
     @State private var filters = WatchlistFilters()
     @State private var isShowingFilters = false
     /// One order for every list.
@@ -36,7 +37,7 @@ struct WatchlistView: View {
                 .pageSearch(text: $filters.text, prompt: "Filter by title")
                 .toolbar { if !isCovered { toolbar(years: WatchlistFilters.years(in: all)) } }
                 .onChange(of: status) { filters = WatchlistFilters() }
-                // AniList is only asked when the kept lists are too old.
+                // The service is only asked when the kept lists are too old.
                 .task(id: status) { await watchlist.load(refreshToken: BocchiNavigation.shared.refreshToken) }
         }
     }
@@ -91,7 +92,7 @@ struct WatchlistView: View {
                 }
             Menu {
                 Picker("Sort By", selection: $sort.key) {
-                    ForEach(WatchlistSort.Key.allCases) { Text($0.label).tag($0) }
+                    ForEach(WatchlistSort.Key.choices(on: service)) { Text($0.label).tag($0) }
                 }
                 Picker("Order", selection: $sort.isAscending) {
                     Text("Ascending").tag(true)
@@ -106,14 +107,7 @@ struct WatchlistView: View {
     }
 
     private var signInPrompt: some View {
-        ContentUnavailableView {
-            Label("Sign In to AniList", systemImage: "person.crop.circle.badge.plus")
-        } description: {
-            Text("Your lists and progress live on AniList. Sign in to see them here and keep them up to date as you watch.")
-        } actions: {
-            Button("Sign In…") { Task { await auth.signInReportingErrors() } }
-                .buttonStyle(.borderedProminent)
-        }
+        SignInPrompt(auth: auth)
     }
 }
 

@@ -58,7 +58,7 @@ struct GeneralSettingsTab: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var bocchiSettings = BocchiSettings.shared
     @ObservedObject private var updater = AppUpdater.shared
-    @State private var auth = AniListAuth()
+    @State private var auth = AccountSignIn()
     @State private var isWorking = false
     @State private var error: String?
 
@@ -101,23 +101,20 @@ struct GeneralSettingsTab: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                SettingsInfoCard(title: "AniList", rows: aniListRows) {
+                SettingsInfoCard(title: accountTitle, rows: accountRows) {
                     HStack(alignment: .center, spacing: 16) {
                         Text(isGuest
                              ? "Sign in to see your lists on Home and Watchlist, and to keep your progress up to date as you watch."
-                             : "Your lists and progress are kept on AniList and updated as you watch.")
+                             : "Your lists and progress are kept on \(AppState.shared.listService.displayName) and updated as you watch.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.leading, 4)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 16)
                         if isGuest {
-                            Button("Sign In with AniList…") {
-                                isWorking = true
-                                error = nil
-                                Task {
-                                    defer { isWorking = false }
-                                    do { try await auth.signIn() } catch { self.error = error.localizedDescription }
+                            VStack(alignment: .trailing) {
+                                ForEach(AccountSignIn.services) { service in
+                                    Button("Sign In with \(service.displayName)…") { signIn(to: service) }
                                 }
                             }
                             .disabled(isWorking)
@@ -138,12 +135,25 @@ struct GeneralSettingsTab: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var aniListRows: [(String, String)] {
+    private func signIn(to service: ServerKind) {
+        isWorking = true
+        error = nil
+        Task {
+            defer { isWorking = false }
+            do { try await auth.signIn(to: service) } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private var accountTitle: String {
+        isGuest && AccountSignIn.services.count > 1 ? "Account" : AppState.shared.listService.displayName
+    }
+
+    private var accountRows: [(String, String)] {
         guard !isGuest, let session = settings.session else {
             return [("Status", "Not signed in")]
         }
         return [
-            ("Service", "AniList"),
+            ("Service", session.kind.displayName),
             ("User", session.userName),
             ("User ID", session.userId),
         ]
@@ -324,7 +334,7 @@ struct NotificationSettingsTab: View {
             }
             GridRow {
                 RowLabel()
-                Note("For anime you're watching on AniList, or have watched here when not signed in. From AniList and AniSchedule, checked every 5 minutes.")
+                Note("For anime you're watching on \(AppState.shared.listService.displayName), or have watched here when not signed in. From AniList and AniSchedule, checked every 5 minutes.")
             }
 
             GroupDivider()

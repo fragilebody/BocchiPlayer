@@ -32,7 +32,7 @@ struct AccountPicture: View {
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
-        // The picture's address comes with AniList's answer about the account.
+        // The picture's address comes with the service's answer about the account.
         .onReceive(NotificationCenter.default.publisher(for: .viewerChanged).receive(on: RunLoop.main)) { _ in ask() }
         .onChange(of: appState.serverID, initial: true) { ask() }
     }

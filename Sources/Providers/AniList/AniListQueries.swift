@@ -88,6 +88,11 @@ nonisolated enum AniListQueries {
     }
     """
 
+    /// The anime with these MyAnimeList ids, for a list kept there.
+    static let cardsByMyAnimeListID = """
+    query($ids: [Int]) { Page(perPage: 50) { media(type: ANIME, idMal_in: $ids) { \(card) } } }
+    """
+
     static let schedule = """
     query($page: Int, $from: Int, $to: Int) {
       Page(page: $page, perPage: 50) {

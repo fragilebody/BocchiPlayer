@@ -16,6 +16,11 @@ nonisolated struct WatchlistSort: Equatable, Hashable, Sendable, RawRepresentabl
 
         var id: String { rawValue }
 
+        /// The orders to choose from. MyAnimeList doesn't say when an anime was put on a list.
+        static func choices(on service: ServerKind) -> [Key] {
+            service == .myAnimeList ? allCases.filter { $0 != .added } : allCases
+        }
+
         var label: String {
             switch self {
             case .title: return "Title"

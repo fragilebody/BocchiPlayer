@@ -17,6 +17,7 @@ enum AppLaunch {
     static func setUp() {
         // The provider this app signs in to; servers are only made at sign-in, after this.
         ServerRegistry.register(.anilist) { AnimeServer() }
+        ServerRegistry.register(.myAnimeList) { AnimeServer() }
         // First, so the engine's lines from launch on reach its log file.
         BocchiDiagnostics.install()
         PlaybackOrigin.install()
@@ -71,7 +72,7 @@ enum AppLaunch {
         return .guestKeepingAccount
     }
 
-    /// The saved AniList sign-in, or a guest session: BocchiPlayer always has a server, so browsing
+    /// The saved sign-in, or a guest session: BocchiPlayer always has a server, so browsing
     /// and playing work before signing in.
     static func signIn() {
         let appState = AppState.shared
@@ -82,7 +83,7 @@ enum AppLaunch {
             appState.useSessionForThisLaunch(kind: .anilist, session: sample.session, token: BocchiConstants.guestToken)
             return
         }
-        // `BOCCHI_GUEST=1`: a guest for this launch, so that what plays leaves the AniList account alone.
+        // `BOCCHI_GUEST=1`: a guest for this launch, so that what plays leaves the account alone.
         if ProcessInfo.processInfo.environment["BOCCHI_GUEST"] != nil {
             appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession, token: BocchiConstants.guestToken)
             return
@@ -96,10 +97,10 @@ enum AppLaunch {
                 // The account is saved but its token couldn't be read (the Keychain refused, or
                 // the entry is gone). Saving the guest here would replace both for good, so the
                 // guest is used for this launch only and the next launch tries again.
-                Log.network.error("The saved AniList sign-in's token couldn't be read; browsing as a guest for this launch")
+                Log.network.error("The saved sign-in's token couldn't be read; browsing as a guest for this launch")
                 appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession,
                                                  token: BocchiConstants.guestToken)
-                appState.errorMessage = "BocchiPlayer couldn't read your AniList sign-in from the Keychain, so you're browsing as a guest for now. Quit and reopen to try again, or sign in again in Settings › General."
+                appState.errorMessage = "BocchiPlayer couldn't read your \(SettingsStore.shared.session?.kind.displayName ?? "AniList") sign-in from the Keychain, so you're browsing as a guest for now. Quit and reopen to try again, or sign in again in Settings › General."
             }
         }
     }

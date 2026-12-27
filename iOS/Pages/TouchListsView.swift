@@ -2,7 +2,7 @@
 //  TouchListsView.swift
 //  BocchiPlayer (iOS)
 //
-//  The user's AniList lists, one at a time, picked in the row at the top.
+//  The user's lists, one at a time, picked in the row at the top.
 //
 
 import SwiftUI
@@ -11,19 +11,13 @@ import KitaCore
 struct TouchListsView: View {
     @Bindable var navigation: TouchNavigation
     @Environment(\.isBrowsingAsGuest) private var isGuest
-    @State private var auth = AniListAuth()
+    @State private var auth = AccountSignIn()
     @State private var filters = WatchlistFilters()
 
     var body: some View {
         Group {
             if isGuest {
-                ContentUnavailableView {
-                    Label("Sign In to AniList", systemImage: "person.crop.circle.badge.plus")
-                } description: {
-                    Text("Your lists and progress live on AniList. Sign in to see them here and keep them up to date as you watch.")
-                } actions: {
-                    Button("Sign In…") { Task { await auth.signInReportingErrors() } }.buttonStyle(.borderedProminent)
-                }
+                SignInPrompt(auth: auth)
             } else {
                 // Each list starts at its top, without the last one's filters.
                 ListPage(status: navigation.list, filters: $filters)
@@ -84,6 +78,7 @@ private struct ListPicker: View {
 private struct ListPage: View {
     let status: ALListStatus
     @Environment(\.titleLanguage) private var titleLanguage
+    @Environment(\.listService) private var service
     @Binding var filters: WatchlistFilters
     @State private var position = ScrollPosition()
     @State private var isShowingFilters = false
@@ -135,7 +130,7 @@ private struct ListPage: View {
                 Button("Filter", systemImage: "line.3.horizontal.decrease") { isShowingFilters = true }
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
                     Picker("Sort By", selection: $sort.key) {
-                        ForEach(WatchlistSort.Key.allCases) { Text($0.label).tag($0) }
+                        ForEach(WatchlistSort.Key.choices(on: service)) { Text($0.label).tag($0) }
                     }
                     Picker("Order", selection: $sort.isAscending) {
                         Text("Ascending").tag(true)
@@ -147,7 +142,7 @@ private struct ListPage: View {
         .sheet(isPresented: $isShowingFilters) {
             FilterSheet { WatchlistFilterForm(filters: $filters, years: WatchlistFilters.years(in: all)) }
         }
-        // AniList is only asked when the kept lists are too old.
+        // The service is only asked when the kept lists are too old.
         .task { await load() }
     }
 

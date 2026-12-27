@@ -2,8 +2,8 @@
 //  AnimeServer.swift
 //  BocchiPlayer
 //
-//  BocchiPlayer's `MediaServer`: AniList says what there is to watch and remembers what was
-//  watched; the video comes from BitTorrent (`SourceResolver`). KitaCore's player, detail page and
+//  BocchiPlayer's `MediaServer`: AniList says what there is to watch, and it or MyAnimeList remembers
+//  what was watched; the video comes from BitTorrent (`SourceResolver`). KitaCore's player, detail page and
 //  play queue only see this. Resume points stay on this Mac (`WatchHistory`).
 //
 
@@ -13,19 +13,22 @@ import KitaCore
 import TorrentKit
 
 nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaServerKnownPages, @unchecked Sendable {
-    let kind: ServerKind = .anilist
+    var kind: ServerKind { lock.withLock { session?.kind } ?? .anilist }
 
     private let catalog: AnimeCatalog
     private let history: WatchHistory
     private let torrents: TorrentService
     /// The app's, unless a test brings its own.
     private let edits: ListEdits?
+    private let makeMyAnimeList: @Sendable (ServerSession, String) -> MyAnimeListClient
     private let lock = NSLock()
     private var session: ServerSession?
 
     init(catalog: AnimeCatalog = .shared, history: WatchHistory = .shared, torrents: TorrentService = .shared,
-         edits: ListEdits? = nil) {
+         edits: ListEdits? = nil,
+         myAnimeList: @escaping @Sendable (ServerSession, String) -> MyAnimeListClient = { AccountSignIn.myAnimeListClient(of: $0, token: $1) }) {
         self.catalog = catalog
+        makeMyAnimeList = myAnimeList
         self.edits = edits
         self.history = history
         self.torrents = torrents
@@ -37,22 +40,32 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
 
     var isGuest: Bool { lock.withLock { session?.userId ?? BocchiConstants.guestUserID } == BocchiConstants.guestUserID }
 
+    /// Whose list this server's changes are for. The catalog may be someone else's by the time one waiting is sent.
+    private var account: String? { lock.withLock { session.map { ALViewer.account($0.kind, $0.userId) } } }
+
     private var language: TitleLanguage { BocchiSettings.titleLanguage }
 
     // MARK: - Authenticating
 
     func signIn(serverURL: URL, username: String, password: String) async throws -> (session: ServerSession, token: String) {
-        // AniList signs in through the browser (`AniListAuth`), never with a password.
+        // Accounts sign in through the browser (`AccountSignIn`), never with a password.
         throw AnimeServerError.passwordSignInUnsupported
     }
 
     func restore(session: ServerSession, token: String) {
         lock.withLock { self.session = session }
         let isGuest = session.userId == BocchiConstants.guestUserID
-        catalog.client.token = isGuest ? nil : token
+        // MyAnimeList's account is a guest at AniList, which is asked about the anime all the same.
+        catalog.client.token = isGuest || session.kind != .anilist ? nil : token
         guard !isGuest, let id = Int(session.userId) else {
+            catalog.useAniList()
             catalog.viewer = nil
             return
+        }
+        if session.kind == .myAnimeList {
+            catalog.useMyAnimeList(makeMyAnimeList(session, token), accountId: id)
+        } else {
+            catalog.useAniList()
         }
         #if DEBUG
         // Its picture is known, and the user's own settings aren't adjusted to it.
@@ -63,8 +76,8 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         #endif
         catalog.restoreViewer(id: id, name: session.userName)
         // The avatar and preferences may have changed since.
-        Task { [catalog] in
-            if let viewer = try? await catalog.client.viewer(), viewer.id == id {
+        Task { [catalog, service = catalog.service] in
+            if let viewer = try? await service.viewer(), viewer.id == id, catalog.service === service {
                 catalog.viewer = viewer
                 let needsRefresh = await MainActor.run { BocchiSettings.shared.syncScoreFormat(from: viewer) }
                 if needsRefresh {
@@ -79,6 +92,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         lock.withLock { session = nil }
         catalog.client.token = nil
         catalog.forgetAccount()
+        catalog.useAniList()
         Task { @MainActor in BocchiSettings.shared.clearScoreFormat() }
     }
 
@@ -133,7 +147,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         return Array(await episodeItems(candidates).compactMap { $0 }.prefix(limit))
     }
 
-    /// The next episode of each show being watched: from the AniList list when signed in, else from
+    /// The next episode of each show being watched: from the user's list when signed in, else from
     /// what was watched here.
     func nextUp(limit: Int) async throws -> [MediaItem] {
         var candidates: [(ALMedia, Int)] = []
@@ -280,7 +294,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         try await setPlayed(played, itemId: itemId, waitingSince: nil)
     }
 
-    /// Watched episodes move the AniList entry forward (never back, unless marked unwatched).
+    /// Watched episodes move the entry on the user's list forward (never back, unless marked unwatched).
     /// - Parameter waitingSince: When it was marked, if it couldn't be sent then. A list change made
     ///   since wins over a waiting "unwatched".
     func setPlayed(_ played: Bool, itemId: String, waitingSince: Date?) async throws {
@@ -306,16 +320,16 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         }
         let edits = await listEdits()
         let mark = await edits.mark(itemId)
-        let language = language
+        let language = language, kind = kind
         do {
-            let edit = try await catalog.edit(parsed.mediaId, by: played ? .watching : .user) { media in
+            let edit = try await catalog.edit(parsed.mediaId, by: played ? .watching : .user, for: account) { media in
                 let change: AniListClient.EntryChange?
                 if played {
                     change = parsed.episode.map { ListProgress.afterWatching(episode: $0, of: media) }
                         ?? ListProgress.afterWatchingAll(of: media)
                 } else {
                     try Self.checkUnwatching(parsed.episode, of: media, title: media.title.display(language),
-                                             mark: mark, waitingSince: waitingSince)
+                                             on: kind, mark: mark, waitingSince: waitingSince)
                     change = parsed.episode.map { ListProgress.afterUnwatching(episode: $0, of: media) }
                         ?? ListProgress.afterUnwatchingAll(of: media)
                 }
@@ -324,7 +338,9 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             if !played, let historyId { history.setPlayed(false, historyId) }
             if let mark, let edit { await edits.marked(itemId, mark, edit) }
         } catch let refusal as ListChangeRefused {
-            if mark != nil, case .changedElsewhere = refusal { await edits.refused(itemId) }
+            // It can't be on the user's list at all: remembered here alone, like a guest's.
+            if refusal == .notOnMyAnimeList, !played, let historyId { history.setPlayed(false, historyId) }
+            if mark != nil, refusal == .changedElsewhere || refusal == .notOnMyAnimeList { await edits.refused(itemId, refusal) }
             throw refusal
         } catch {
             // It waits to be sent; this Mac's own record needn't.
@@ -334,13 +350,13 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
     }
 
     /// Refuses an "unwatched" that would do something else than the user agreed to.
-    private static func checkUnwatching(_ episode: Int?, of media: ALMedia, title: String,
+    private static func checkUnwatching(_ episode: Int?, of media: ALMedia, title: String, on service: ServerKind,
                                         mark: ListEdits.Mark?, waitingSince: Date?) throws {
         if let waitingSince, let changed = media.mediaListEntry?.updatedAt,
            TimeInterval(changed) > waitingSince.timeIntervalSince1970 + 2 {
             throw ListChangeRefused.superseded
         }
-        if let mark, let warning = ListProgress.unwatchWarning(episode: episode, of: media, title: title),
+        if let mark, let warning = ListProgress.unwatchWarning(episode: episode, of: media, title: title, on: service),
            warning != mark.warning {
             throw ListChangeRefused.changedElsewhere
         }
@@ -436,7 +452,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         await record(report, saveWithin: 0)
     }
 
-    /// The stop report only keeps the resume point here: AniList's progress moves on through `setPlayed`.
+    /// The stop report only keeps the resume point here: the list's progress moves on through `setPlayed`.
     var marksPlayedFromStopReport: Bool { false }
 
     /// AniList has none; they are in `WatchHistory`.
@@ -469,7 +485,7 @@ nonisolated enum AnimeServerError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .passwordSignInUnsupported: return "Sign in to AniList in the browser."
+        case .passwordSignInUnsupported: return "Sign in in the browser."
         case .notFound: return "That anime could not be found."
         case .noVideoInTorrent: return "The torrent has no video file."
         }

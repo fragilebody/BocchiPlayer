@@ -59,6 +59,6 @@ extension LibraryModel {
     /// What choosing an anime for `file` does.
     func choiceExplanation(for file: LibraryFile) -> String {
         let count = filesSharingChoice(with: file).count
-        return "“\(file.name)”" + (count > 1 ? " and \(count - 1) more of the same show." : ".") + " Watching it updates the anime you choose on AniList."
+        return "“\(file.name)”" + (count > 1 ? " and \(count - 1) more of the same show." : ".") + " Watching it updates the anime you choose on \(AppState.shared.listService.displayName)."
     }
 }

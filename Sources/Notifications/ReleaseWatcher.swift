@@ -3,7 +3,7 @@
 //  BocchiPlayer
 //
 //  New episodes, as Shiru finds them: every 5 minutes it reads AniList's airing notifications (when
-//  signed in), AniSchedule's sub (and, if asked, dub) release feeds, and the RSS feeds in Settings.
+//  signed in there), AniSchedule's sub (and, if asked, dub) release feeds, and the RSS feeds in Settings.
 //  Episodes of anime being watched (or planned, if asked) become a macOS notification with a Play
 //  button, and a row in the Schedule page's "New Episodes". The first check of each source only
 //  records where it is, so nothing old is announced.
@@ -105,7 +105,7 @@ final class ReleaseWatcher: ObservableObject {
     /// AniList's own airing notifications, for the anime the account follows.
     private func checkAniList() async {
         let catalog = AnimeCatalog.shared
-        guard catalog.isSignedIn else { return }
+        guard catalog.isSignedIn, catalog.service.kind == .anilist else { return }
         do {
             let notifications = try await catalog.client.notifications().filter { $0.type == "AIRING" }
             let newest = notifications.map(\.id).max()

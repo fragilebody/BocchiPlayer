@@ -2,7 +2,7 @@
 //  SidebarView.swift
 //  BocchiPlayer
 //
-//  The sidebar: the pages, the user's AniList lists in a group that folds away, what is on disk,
+//  The sidebar: the pages, the user's lists in a group that folds away, what is on disk,
 //  and the account at the bottom.
 //
 
@@ -91,8 +91,9 @@ private struct SidebarFooter: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var reachability = ServerReachability.shared
     @Environment(\.isBrowsingAsGuest) private var isGuest
+    @Environment(\.listService) private var service
     @Environment(\.openSettings) private var openSettings
-    @State private var auth = AniListAuth()
+    @State private var auth = AccountSignIn()
     @State private var avatar = SidebarFooter.avatarRequest
 
     var body: some View {
@@ -108,9 +109,9 @@ private struct SidebarFooter: View {
             }
             Menu {
                 if isGuest {
-                    Button("Sign In to AniList…") { Task { await auth.signInReportingErrors() } }
+                    SignInButtons(auth: auth) { "Sign In to \($0)…" }
                 } else {
-                    Button("Sign Out of AniList") { auth.signOut() }
+                    Button("Sign Out of \(service.displayName)") { auth.signOut() }
                 }
                 Divider()
                 Button("Settings…") { openSettings() }
@@ -118,10 +119,10 @@ private struct SidebarFooter: View {
                 HStack(spacing: 10) {
                     picture
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isGuest ? "Guest" : accountName ?? "AniList")
+                        Text(isGuest ? "Guest" : accountName ?? service.displayName)
                             .font(.subheadline)
                             .fontWeight(.medium)
-                        Text(isGuest ? "Not signed in" : "AniList")
+                        Text(isGuest ? "Not signed in" : service.displayName)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -136,7 +137,7 @@ private struct SidebarFooter: View {
             .accessibilityLabel("Account")
         }
         .padding(12)
-        // The picture's address comes with AniList's answer about the account.
+        // The picture's address comes with the service's answer about the account.
         .onReceive(NotificationCenter.default.publisher(for: .viewerChanged).receive(on: RunLoop.main)) { _ in
             avatar = Self.avatarRequest
         }

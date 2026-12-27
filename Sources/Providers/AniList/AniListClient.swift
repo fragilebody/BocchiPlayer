@@ -247,6 +247,15 @@ nonisolated final class AniListClient: Sendable {
         return r.MediaListCollection?.lists ?? []
     }
 
+    /// The anime with these MyAnimeList ids, 50 at most; those AniList doesn't have are left out.
+    func cards(myAnimeList ids: [Int]) async throws -> [ALMedia] {
+        struct R: Decodable {
+            struct Page: Decodable { var media: [ALMedia] }
+            var Page: Page
+        }
+        return try await request(AniListQueries.cardsByMyAnimeListID, variables: ["ids": .list(ids.map(GQLValue.int))], as: R.self).Page.media
+    }
+
     /// Episodes airing between two moments, every page of them.
     func schedule(from: Date, to: Date) async throws -> [ALScheduleEntry] {
         struct R: Decodable {

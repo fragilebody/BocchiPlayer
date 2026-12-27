@@ -19,6 +19,7 @@ struct AnimeDetailView: View {
     @ObservedObject private var navigation = BocchiNavigation.shared
     @State private var seenRefresh = BocchiNavigation.shared.refreshToken
     @Environment(\.isPageCovered) private var isCovered
+    @Environment(\.listService) private var service
     /// The hero's height, from the page's. Kept here rather than read through a GeometryReader around
     /// the page: that redrew the whole page on every frame of a window resize, though the clamped
     /// height often doesn't change.
@@ -109,6 +110,7 @@ struct AnimeDetailView: View {
         }
         .environment(\.offersDownloads, false)
         .environment(\.offersEpisodeFavorites, false)
+        .environment(\.offersFavorites, service != .myAnimeList)
         .navigationTitle(model.item?.title ?? "")
         // Its own below: the window's can't fade in, or be white over the artwork.
         .toolbar(removing: .title)
@@ -263,7 +265,7 @@ struct AnimeActionBar: View {
     }
 }
 
-/// Low-key inline AniList rating trigger (no pill at rest) that opens a minimal rating popover.
+/// Low-key inline rating trigger (no pill at rest) that opens a minimal rating popover.
 private struct RatingButton: View {
     let media: ALMedia
     @Environment(\.scoreFormat) private var scoreFormat
@@ -300,7 +302,7 @@ private struct RatingButton: View {
     }
 }
 
-/// Minimal popover for editing or clearing an AniList score in the user's chosen `ALScoreFormat`.
+/// Minimal popover for editing or clearing the user's score in the user's chosen `ALScoreFormat`.
 private struct RatingPopover: View {
     let media: ALMedia
     let scoreFormat: ALScoreFormat
