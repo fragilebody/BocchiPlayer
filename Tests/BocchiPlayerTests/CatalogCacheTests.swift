@@ -405,9 +405,17 @@ func makeCatalog(clock: TestClock, folder: URL? = nil) -> AnimeCatalog {
         clock.advance(60)
         _ = try await catalog.lists()
         try await catalog.edit(7, by: .user) { _ in .change(AniListClient.EntryChange(status: .completed, progress: 12)) }
-        try await Task.sleep(for: .milliseconds(300))
-        let relaunched = makeCatalog(clock: clock, folder: folder)
-        relaunched.viewer = ALViewer(id: 5, name: "kita")
+        func relaunch() -> AnimeCatalog {
+            let catalog = makeCatalog(clock: clock, folder: folder)
+            catalog.viewer = ALViewer(id: 5, name: "kita")
+            return catalog
+        }
+        // Written in the background, which can take a while when the Mac is busy.
+        var relaunched = relaunch()
+        for _ in 0..<100 where relaunched.cached(7)?.mediaListEntry?.progress != 12 {
+            try await Task.sleep(for: .milliseconds(50))
+            relaunched = relaunch()
+        }
         #expect(relaunched.cached(7)?.mediaListEntry?.progress == 12)
         #expect(relaunched.cached(7)?.studios?.nodes?.first?.name == "CloverWorks")
     }

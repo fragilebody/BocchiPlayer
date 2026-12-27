@@ -72,6 +72,8 @@ enum BocchiConstants {
     nonisolated enum TMDB {
         /// How long a page or row waits for TMDB data not kept yet before showing AniList's.
         static let wait: Duration = .seconds(3)
+        /// How long our server may take to say which tall picture it is, before the app looks itself.
+        static let serverWait: Duration = .milliseconds(1500)
         /// Cast members shown on a page.
         static let castLimit = 20
     }

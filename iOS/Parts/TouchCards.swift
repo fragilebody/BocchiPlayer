@@ -23,6 +23,8 @@ enum TouchLayout {
     /// Cards are wider with the largest letters, or only a few would fit below them.
     static func scale(_ type: DynamicTypeSize) -> CGFloat { type.isAccessibilitySize ? 1.35 : 1 }
 
+    /// Pixels of a card's cover. An anime's page asks for the same one, which is then there at once.
+    static let coverWidth = 480
     /// Whether artwork filling `size` is better one of `TallPictures`.
     nonisolated static func isTall(_ size: CGSize) -> Bool { size.width < size.height }
 }
@@ -178,7 +180,7 @@ struct CoverPicture: View {
         // The picture in an overlay: it takes the shape it is given, not its own.
         Color.clear
             .aspectRatio(2 / 3, contentMode: .fit)
-            .overlay { AnimeCover(media: media, width: 480) }
+            .overlay { AnimeCover(media: media, width: TouchLayout.coverWidth) }
             .clipShape(.rect(cornerRadius: TouchLayout.radius))
     }
 }

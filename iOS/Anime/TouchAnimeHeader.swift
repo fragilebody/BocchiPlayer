@@ -52,13 +52,15 @@ struct TouchAnimeHeader: View {
 }
 
 /// A tall picture where there is the room, else, or without one, the backdrop. Until it is known which, there is a plain
-/// colour, and what comes then stays: a better one is there the next time.
+/// colour, and what comes then stays: a better one is there the next time. An older season has its cover meanwhile, as its
+/// tall picture is the same artwork, only sharper.
 private struct HeaderPicture: View {
     @Shown var item: MediaItem
     let media: ALMedia?
     let size: CGSize
     /// Nil until it is known.
     @State private var found: String??
+    @State private var startsWithCover = false
 
     var body: some View {
         let id = AnimeID(item.id)?.mediaId
@@ -70,7 +72,8 @@ private struct HeaderPicture: View {
         let isKnown = !isTall || tall != nil
         AnimeBackdrop(request: isKnown ? picture ?? wide : nil,
                       fallback: !isKnown ? nil : picture == nil ? Artwork.request(item, .thumb, width: size.width) : wide,
-                      isTall: picture != nil, tint: Color(hex: media?.coverImage?.color))
+                      isTall: picture != nil, cover: isTall && startsWithCover ? media.flatMap { AnimeCover.request($0, width: TouchLayout.coverWidth) } : nil,
+                      tint: Color(hex: media?.coverImage?.color))
             .task(id: [media?.id ?? 0, media?.relations == nil ? 0 : 1, isTall ? 1 : 0]) {
                 guard isTall else { return }
                 if found == nil, let tall { found = .some(tall) }
@@ -80,8 +83,10 @@ private struct HeaderPicture: View {
                 if !isSettled { try? await Task.sleep(for: .seconds(2)) }
                 guard !Task.isCancelled else { return }
                 guard let media else { return found = found ?? .some(nil) }
+                if found == nil { startsWithCover = await TallPictures.shared.startsWithCover(media) }
                 let address = await TallPictures.shared.address(for: media)
-                if !Task.isCancelled, found == nil { found = .some(address) }
+                // Not another picture in place of the cover when it takes too long.
+                if !Task.isCancelled, found == nil { found = .some(address ?? (startsWithCover ? media.coverImage?.best : nil)) }
             }
     }
 }
@@ -92,12 +97,17 @@ private struct AnimeBackdrop: View {
     let fallback: ArtworkRequest?
     /// Tall ones have the faces at the top.
     let isTall: Bool
+    /// Behind the picture, until that is there.
+    let cover: ArtworkRequest?
     let tint: Color?
 
     private var colour: Color { (tint ?? .gray).opacity(0.5) }
 
     var body: some View {
         Color.clear
+            .overlay(alignment: .top) {
+                if let cover { CachedImage(cover) { FadingImage(image: $0.image) } }
+            }
             .overlay(alignment: isTall ? .top : .center) {
                 CachedImage(request) { phase in
                     if phase.image == nil, case .failure = phase, let fallback, fallback != request {
