@@ -99,7 +99,7 @@ private struct AnimeTitle: View {
     var body: some View {
         CachedImage(logo) { phase in
             if let image = phase.image {
-                image.resizable().scaledToFit()
+                LogoImage(image, of: logo)
                     .frame(maxWidth: 280, maxHeight: 96)
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 2)
                     .accessibilityLabel(title)

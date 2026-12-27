@@ -208,7 +208,7 @@ private struct BannerTitle: View {
     var body: some View {
         CachedImage(logo) { phase in
             if let image = phase.image {
-                image.resizable().scaledToFit().frame(maxWidth: 200, maxHeight: 46, alignment: .leading).accessibilityLabel(title)
+                LogoImage(image, of: logo).frame(maxWidth: 200, maxHeight: 46, alignment: .leading).accessibilityLabel(title)
             } else {
                 Text(title).font(.headline).lineLimit(2).minimumScaleFactor(0.85)
             }
