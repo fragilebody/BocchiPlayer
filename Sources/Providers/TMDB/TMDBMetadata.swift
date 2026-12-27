@@ -6,7 +6,8 @@
 //  for skip segments (Fribb/anime-lists: series, season and episode offset, or the film), so a
 //  second cour TMDB keeps in season 1 gets episodes 13 onwards.
 //
-//  Its backdrop is TMDB's while only one season is out. Of several, it comes from elsewhere first (`BackdropClient`):
+//  Its backdrop is TMDB's while only one season is out, the one from when that was over. Of several, it comes from
+//  elsewhere first (`BackdropClient`):
 //  Crunchyroll's or Netflix's picture of the show for the newest, or the season's own at Kitsu.
 //
 
@@ -27,7 +28,7 @@ nonisolated struct TMDBDetails: Equatable, Sendable {
     var isShared = false
     /// The season at TVDB.
     var tvdbSeason: Int?
-    /// The address of a backdrop from another service, when that goes before TMDB's.
+    /// The address of a backdrop from another service, when that goes before TMDB's; or a token, of one TMDB had before.
     var otherBackdrop: String?
 
     /// TMDB's episode for the entry's episode `number`.
@@ -82,15 +83,14 @@ nonisolated enum TMDBMetadata {
     /// By the anime id list.
     static let placed: Placement = { try await AnimeIDMap.shared.tmdbPlacement(aniList: $0) }
 
-    /// The address of an entry's backdrop at another service, by where the anime id list places the entry and whether
-    /// TMDB has one.
-    typealias Backdrop = @Sendable (ALMedia, TMDBPlacement?, Bool, TMDBClient.Use) async -> String?
+    /// The address of the backdrop that goes before TMDB's current one, by where the anime id list places the entry.
+    typealias Backdrop = @Sendable (ALMedia, TMDBPlacement?, TMDBClient.Use) async -> String?
     static let otherBackdrop: Backdrop = {
         #if DEBUG
         // Tests run in the app: their made-up anime are neither asked for nor kept.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
         #endif
-        return await BackdropClient.shared.backdrop(for: $0, placed: $1, hasTMDBs: $2, $3)
+        return await BackdropClient.shared.backdrop(for: $0, placed: $1, $2)
     }
 
     /// `media`'s TMDB data, or nil when TMDB is off or has nothing for it.
@@ -125,7 +125,7 @@ nonisolated enum TMDBMetadata {
 
     /// - Returns: `isAnswer` is false when something couldn't be asked, so what is missing may be there.
     private static func look(up media: ALMedia, mappings: AniZipMappings?, includesEpisodes: Bool, client: TMDBClient,
-                             placement: Placement, backdrop: Backdrop, use: TMDBClient.Use, needing episode: Int?) async -> (details: TMDBDetails?, isAnswer: Bool) {
+                             placement: Placement, backdrop: @escaping Backdrop, use: TMDBClient.Use, needing episode: Int?) async -> (details: TMDBDetails?, isAnswer: Bool) {
         var placed: TMDBPlacement?
         var isListKnown = true
         do { placed = try await placement(media.id) } catch { isListKnown = false }
@@ -138,23 +138,26 @@ nonisolated enum TMDBMetadata {
         } else {
             guard let placed, let tvID = placed.tvID else {
                 // Mostly a season so new that the list doesn't have it yet.
-                details.otherBackdrop = isListKnown ? await backdrop(media, nil, false, use) : nil
+                details.otherBackdrop = isListKnown ? await backdrop(media, nil, use) : nil
                 return (details.isEmpty ? nil : details, isListKnown)
             }
             details.seasonNumber = placed.season
             details.episodeOffset = placed.episodeOffset
             details.isShared = placed.isShared
             details.tvdbSeason = placed.tvdbSeason
-            // With one season out, TMDB's goes first, and nobody else is asked when it has one.
             let isOnlySeason = BackdropClient.Question.season(media, placed) == .only
-            async let other = isOnlySeason ? nil : backdrop(media, placed, false, use)
+            // TMDB's current one is nearly as good then, so it isn't waited for long.
+            async let other = isOnlySeason ? withTimeLimit(BocchiConstants.TMDB.serverWait) { await backdrop(media, placed, use) } ?? nil
+                : backdrop(media, placed, use)
             async let show = client.show(tvID, use)
             if includesEpisodes, let number = placed.season {
                 details.season = await client.season(number, of: tvID, use,
                                                      needing: episode.map { $0 + placed.episodeOffset })
             }
             details.show = await show
-            details.otherBackdrop = isOnlySeason ? await backdrop(media, placed, details.tmdbBackdrop != nil, use) : await other
+            let found = await other, saved = found.flatMap { TMDBImage.token(address: $0, .backdrop) }
+            // With one season out, TMDB's goes before other services'.
+            details.otherBackdrop = saved ?? (isOnlySeason && details.tmdbBackdrop != nil ? nil : found)
         }
         return (details.isEmpty ? nil : details, details.show != nil || details.movie != nil)
     }

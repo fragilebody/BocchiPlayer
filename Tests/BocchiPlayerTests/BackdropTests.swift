@@ -67,21 +67,34 @@ import Testing
         #expect(season(media(nil), older) == .older && season(media(nil, status: "RELEASING"), older) == .newest)
     }
 
-    /// The user's choice: nobody else is asked, as TMDB's picture can't be of another season.
+    /// The user's choice: TMDB's, and our server knows whether that is still the one it had when the season was over.
     @Test func withOneSeasonOutTMDBsGoesFirst() async {
         let backdrops = client()
         #expect(BackdropClient.Question.season(media(sequel: "NOT_YET_RELEASED"), first) == .only)
         #expect(BackdropClient.Question.season(media(status: "RELEASING"), first) == .only)
         #expect(BackdropClient.Question.season(media(sequel: "FINISHED"), first) == .older)
-        #expect(await backdrops.backdrop(for: media(), placed: show, hasTMDBs: true) == nil)
-        #expect(await backdrops.backdrop(for: media(sequel: "NOT_YET_RELEASED"), placed: first, hasTMDBs: true) == nil)
-        // A card can't tell, and shows what the page does, however long ago that was.
+        // None saved: its current one.
+        StubServer.state.withLock { $0.url = nil }
+        #expect(await backdrops.backdrop(for: media(sequel: "NOT_YET_RELEASED"), placed: first) == nil)
+        #expect(asked == ["anilist=5&season=only&mal=9&tv=7&saved=1"])
+        // A card can't tell that the next season is only announced, and shows what the page does.
         #expect(await backdrops.backdrop(for: media(nil), placed: first) == nil)
-        clock.advance(100 * 24 * 3600)
-        #expect(await backdrops.backdrop(for: media(nil), placed: first) == nil)
-        #expect(asked.isEmpty)
-        #expect(await backdrops.backdrop(for: media(), placed: show) == "https://img/1.jpg")
-        #expect(await backdrops.backdrop(for: media(), placed: newest, hasTMDBs: true) == "https://img/1.jpg")
+        #expect(asked.count == 1)
+        // Asked again after a day, which nothing waits for.
+        let saved = "https://image.tmdb.org/t/p/original/a.jpg"
+        StubServer.state.withLock { $0.url = saved }
+        clock.advance(BocchiConstants.Cache.backdropMissing + 60)
+        await confirmation { renewed in
+            let (told, tell) = AsyncStream<Void>.makeStream()
+            #expect(await backdrops.backdrop(for: media(nil), placed: first, .init(prefersKept: true) { tell.finish() }) == nil)
+            for await _ in told {}
+            renewed()
+        }
+        #expect(await backdrops.backdrop(for: media(nil), placed: first) == saved)
+        #expect(asked.count == 2 && asked.allSatisfy { $0.hasSuffix("season=only&mal=9&tv=7&saved=1") })
+        // The next season has begun.
+        _ = await backdrops.backdrop(for: media(sequel: "RELEASING"), placed: first)
+        #expect(asked.last == "anilist=5&season=older&mal=9&tv=7")
     }
 
     @Test func anAnswerIsKept() async {

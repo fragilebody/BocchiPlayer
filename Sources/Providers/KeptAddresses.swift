@@ -48,14 +48,15 @@ actor KeptAddresses {
     ///     and asks the same as last time when that is old.
     ///   - use: As for TMDB. An old address comes at once, and `renewed` is told when there is another.
     ///   - waitsWhenAskedAnew: Whether the answer to another question doesn't come at once.
-    func answer(_ id: Int, question: String? = nil, _ use: TMDBClient.Use, waitsWhenAskedAnew: Bool = false,
+    ///   - waitsForNone: Whether an old "there is none" to a question doesn't come at once either.
+    func answer(_ id: Int, question: String? = nil, _ use: TMDBClient.Use, waitsWhenAskedAnew: Bool = false, waitsForNone: @Sendable (_ question: String?) -> Bool = { _ in true },
                 fetch: @escaping @Sendable (_ question: String?) async throws -> Answer) async -> Answer? {
         let known = kept[id], question = question ?? known?.question
         let old = known.map { Answer(address: $0.banner) }
         if use.keptOnly { return old }
         if use.policy == .fresh, let known {
             if isFresh(known), question == known.question { return old }
-            if use.prefersKept, known.banner != nil, !waitsWhenAskedAnew || question == known.question {
+            if use.prefersKept, known.banner != nil || !waitsForNone(question), !waitsWhenAskedAnew || question == known.question {
                 Task {
                     if let new = await ask(id, question, fetch), new.banner != known.banner { use.renewed() }
                 }

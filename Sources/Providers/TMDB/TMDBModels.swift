@@ -155,6 +155,12 @@ nonisolated enum TMDBImage {
         return "tmdb:\(kind.rawValue):\(path)"
     }
 
+    /// Of a picture's address there, so it is fetched at the size it is shown at; nil for one elsewhere.
+    static func token(address: String, _ kind: Kind) -> String? {
+        guard address.hasPrefix(base), let slash = address.dropFirst(base.count).firstIndex(of: "/") else { return nil }
+        return token(String(address[slash...]), kind)
+    }
+
     /// The image URL for a "tmdb:" token, at the smallest size at least `pixelWidth` wide; nil for
     /// anything else.
     static func url(token: String, pixelWidth: Int) -> URL? {

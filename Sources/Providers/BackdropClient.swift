@@ -2,8 +2,9 @@
 //  BackdropClient.swift
 //  BocchiPlayer
 //
-//  The backdrop of a series from another service than TMDB, whose own goes first while only one season is out.
-//  Our server picks it and says where it is; the picture itself comes from that service.
+//  The backdrop of a series that goes before TMDB's current one. While only one season is out that is the one TMDB had
+//  when the season was over, which our server remembers: TMDB changes it for the next season. Of several seasons, it is
+//  mostly from another service. The server picks it and says where it is; the picture itself comes from that service.
 //  Crunchyroll and Netflix have one for a whole show, mostly of its newest season, so an older season takes
 //  Kitsu's banner, which is its own.
 //
@@ -41,25 +42,20 @@ nonisolated struct BackdropClient: Sendable {
     /// - Parameters:
     ///   - placed: Where the series is at TMDB; nil when the anime id list doesn't have it, mostly as its season
     ///     is new.
-    ///   - hasTMDBs: Whether TMDB has one.
-    /// - Returns: Nil when there is none, or TMDB's is better.
-    func backdrop(for media: ALMedia, placed: TMDBPlacement?, hasTMDBs: Bool = false, _ use: TMDBClient.Use = .init()) async -> String? {
-        let question = Question(media, placed)
-        if question.season == .only, hasTMDBs {
-            // A card can't tell that the next season is only announced: kept for it, as "none".
-            if placed?.hasNewerSeason == true, media.relations != nil, !use.keptOnly {
-                _ = await kept.answer(media.id, question: Self.tmdbs, .init()) { _ in .init(address: nil) }
-            }
-            return nil
-        }
+    /// - Returns: Nil when there is none, or TMDB's current one is the one to show.
+    func backdrop(for media: ALMedia, placed: TMDBPlacement?, _ use: TMDBClient.Use = .init()) async -> String? {
+        let question = Question(media, placed), isOnly = question.season == .only
+        let query = isOnly ? question.query + "&saved=1" : question.query
+        // While only one season is out, "none" stands for TMDB's current one, which nothing should wait for.
+        let waitsForNone = { @Sendable (asked: String?) in asked?.contains("season=only") != true }
         // A card knows neither all links nor the sequels: what the page found out is better.
-        let answer = await kept.answer(media.id, question: media.relations == nil ? nil : question.query, use) { [session] asked in
-            // Old, but the page's question: as the card's, it might be answered with another season's picture.
-            if asked == Self.tmdbs { return .init(address: nil) }
-            return try await Self.fetch(server, asked ?? question.query, session)
+        let answer = await kept.answer(media.id, question: media.relations == nil ? nil : query, use, waitsForNone: waitsForNone) { [session] asked in
+            // From before 2.3, and about a season that was the only one: another question might get another season's picture.
+            if asked == "tmdb" { return .init(address: nil) }
+            return try await Self.fetch(server, asked ?? query, session)
         }
         if let answer { return answer.address }
-        guard question.season != .only, let id = media.idMal else { return nil }
+        guard !isOnly, let id = media.idMal else { return nil }
         return await kitsu(id, use)
     }
 
@@ -68,9 +64,6 @@ nonisolated struct BackdropClient: Sendable {
         if Question.season(media, placed) == .newest { return await backdrop(for: media, placed: placed, .init(prefersKept: true)) }
         return try await Self.fetch(server, question, session).address
     }
-
-    /// Kept instead of a question to the server, when the page found that TMDB's picture goes first.
-    private static let tmdbs = "tmdb"
 
     func clearCache() async { await kept.clear() }
 

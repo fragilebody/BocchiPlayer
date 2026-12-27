@@ -263,7 +263,7 @@ private final class StubTMDB: URLProtocol {
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: fails ? 503 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"id":1,"name":"\#(name)"}"#.utf8))
+        client?.urlProtocol(self, didLoad: Data(#"{"id":1,"name":"\#(name)","backdrop_path":"/now.jpg"}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -321,7 +321,7 @@ private final class StubTMDB: URLProtocol {
         let tmdb = client(TestClock()), media = makeMedia()
         let place = TMDBPlacement(tvID: 1, season: nil, episodeOffset: 0, movieID: nil)
         func look(_ media: ALMedia, _ placement: @escaping TMDBMetadata.Placement) async -> TMDBDetails? {
-            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, backdrop: { _, _, _, _ in nil }, changed: { _ in })
+            await TMDBMetadata.details(for: media, mappings: nil, client: tmdb, placement: placement, backdrop: { _, _, _ in nil }, changed: { _ in })
         }
         StubTMDB.state.withLock { $0.fails = true }
         #expect(await look(media) { _ in place } == nil)
@@ -341,6 +341,24 @@ private final class StubTMDB: URLProtocol {
         #expect(TMDBMetadata.inMemory(media.id, client: tmdb)??.show?.name == "One")
     }
 
+    /// The one TMDB had when the season was over goes before its current one, and while only one season is out nothing else does.
+    @Test func aSavedBackdropGoesFirst() async {
+        let only = TMDBPlacement(tvID: 1, season: nil, episodeOffset: 0, movieID: nil)
+        let newest = TMDBPlacement(tvID: 1, season: nil, episodeOffset: 0, movieID: nil, isShared: true, hasOlderSeason: true)
+        func token(_ place: TMDBPlacement, _ backdrop: @escaping TMDBMetadata.Backdrop) async -> String? {
+            await TMDBMetadata.details(for: makeMedia(), mappings: nil, client: client(TestClock()), placement: { _ in place },
+                                       backdrop: backdrop, changed: { _ in })?.backdropToken
+        }
+        let other = "https://img.example/a.jpg"
+        #expect(await token(only) { _, _, _ in "https://image.tmdb.org/t/p/original/then.jpg" } == "tmdb:backdrop:/then.jpg")
+        #expect(await token(only) { _, _, _ in nil } == "tmdb:backdrop:/now.jpg")
+        #expect(await token(only) { _, _, _ in other } == "tmdb:backdrop:/now.jpg")
+        #expect(await token(newest) { _, _, _ in other } == other)
+        // Our server hangs.
+        #expect(await token(only) { _, _, _ in try? await Task.sleep(for: .seconds(20)); return other } == "tmdb:backdrop:/now.jpg")
+        #expect(TMDBImage.token(address: "https://image.tmdb.org.evil.example/t/p/original/a.jpg", .backdrop) == nil)
+    }
+
     /// TMDB answers for the series but hangs for the season. The page goes on without it and hears once of
     /// what did come; as it asks again then, a second notice would have it ask forever.
     @Test func aSeasonThatNeverComesDoesNotReloadThePageForever() async throws {
@@ -349,7 +367,7 @@ private final class StubTMDB: URLProtocol {
         let page = { @Sendable in
             await TMDBMetadata.details(for: makeMedia(), mappings: nil, client: tmdb,
                                        placement: { _ in TMDBPlacement(tvID: 1, season: 1, episodeOffset: 0, movieID: nil) },
-                                       backdrop: { _, _, _, _ in nil }, waitingAtMost: .milliseconds(100), changed: { _ in told.withLock { $0 += 1 } })
+                                       backdrop: { _, _, _ in nil }, waitingAtMost: .milliseconds(100), changed: { _ in told.withLock { $0 += 1 } })
         }
         _ = await page()
         try await Task.sleep(for: .milliseconds(500))
