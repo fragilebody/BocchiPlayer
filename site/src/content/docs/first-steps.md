@@ -30,7 +30,7 @@ An episode counts as watched at 85% of its length. You can change that in **Sett
 | **Home** | What to watch next, your lists, and popular anime |
 | **Search** | Find anime |
 | **Schedule** | When episodes air |
-| **History** | What you've played on this Mac |
+| **History** | What you've played, also on [your other devices](/devices/) if you sync them |
 | **Watchlist** | Your AniList lists |
 | **Torrents** | What is downloading and seeding |
 | **Library** | Videos on your Mac |

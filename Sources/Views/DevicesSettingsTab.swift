@@ -39,7 +39,7 @@ struct DevicesSettingsTab: View {
                     }
                 }
             }
-            if let text = error ?? devices.problem { ProblemText(text) }
+            if let text = error ?? devices.problem { DeviceProblem(text).font(.caption).padding(.leading, 4) }
             if devices.isOn {
                 SettingsCard(title: "Library") {
                     SwitchRow("Play this Mac's Library on my devices", isOn: $devices.sharesLibrary)
@@ -49,7 +49,7 @@ struct DevicesSettingsTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let problem = devices.sharingProblem { ProblemText(problem) }
+                if let problem = devices.sharingProblem { DeviceProblem(problem).font(.caption).padding(.leading, 4) }
                 list
             }
         }
@@ -116,16 +116,6 @@ struct DevicesSettingsTab: View {
     }
 }
 
-private struct ProblemText: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text).font(.caption).foregroundStyle(.red).padding(.leading, 4).fixedSize(horizontal: false, vertical: true)
-    }
-}
-
 private struct SwitchRow: View {
     let title: String
     @Binding var isOn: Bool
@@ -137,7 +127,8 @@ private struct SwitchRow: View {
 
     var body: some View {
         HStack {
-            Text(title)
+            // The switch says it too.
+            Text(title).accessibilityHidden(true)
             Spacer(minLength: 16)
             Toggle(title, isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
@@ -185,7 +176,7 @@ private struct EnterCodeSheet: View {
             Text("On the other Mac, choose Add a Device, then Copy Code, and paste it here.").foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("Code", text: $text).onSubmit(lookUp)
-            if let error { Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if let error { DeviceProblem(error).font(.caption) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

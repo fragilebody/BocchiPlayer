@@ -137,6 +137,7 @@ private struct AnimeFacts: View {
 }
 
 private struct PlayButton: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject var model: ItemDetailModel
     @Shown var focus: MediaItem
 
@@ -157,7 +158,8 @@ private struct PlayButton: View {
             }
         }
         .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
+        // Several lines of large text don't fit into a capsule's round ends.
+        .buttonBorderShape(typeSize.isAccessibilitySize ? .roundedRectangle(radius: 28) : .capsule)
         .controlSize(.large)
         .disabled(!model.canPlay)
     }

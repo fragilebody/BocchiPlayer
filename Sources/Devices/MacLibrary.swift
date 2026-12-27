@@ -6,6 +6,7 @@
 //  waits for one that sleeps.
 //
 
+import Accessibility
 import Combine
 import Foundation
 import Network
@@ -217,7 +218,9 @@ final class MacLibrary {
                 if hasRunOut, player.playbackState != .paused, self?.isSaying == false {
                     self?.isSaying = true
                     self?.stoppedAt = now
-                    playback.preparationMessage = "Your Mac isn't answering. Waiting for it…"
+                    let message = "Your Mac isn't answering. Waiting for it…"
+                    playback.preparationMessage = message
+                    AccessibilityNotification.Announcement(message).post()
                     playback.preparationAction = .init(title: "Use Another Source") { self?.goOnFromElsewhere() }
                 }
                 last = now

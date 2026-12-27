@@ -6,15 +6,17 @@
 //  before joining others.
 //
 
+import Accessibility
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct PairedDeviceRow: View {
     let device: SyncedDevices.Device
+    @ScaledMetric(relativeTo: .title3) private var iconWidth = 28
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28).accessibilityHidden(true)
+            Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: iconWidth).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(device.name)
                 Text("Last here \(device.seen, format: .relative(presentation: .named))").font(.caption).foregroundStyle(.secondary)
@@ -32,6 +34,21 @@ struct PairedDeviceRow: View {
     }
 }
 
+/// What went wrong. Only the sign is red, as small red text is hard to read. VoiceOver says it at once.
+struct DeviceProblem: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+            Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: text, initial: true) { AccessibilityNotification.Announcement(text).post() }
+    }
+}
+
 /// Syncs often while it is shown, so that it is over as soon as the new device is there.
 struct PairingCodeView: View {
     private let devices = PairedDevices.shared
@@ -45,7 +62,9 @@ struct PairingCodeView: View {
             } else if let code = devices.code {
                 QRCode(text: code.text)
                     .frame(width: 210, height: 210)
+                    .accessibilityElement()
                     .accessibilityLabel("Pairing code")
+                    .accessibilityAddTraits(.isImage)
                 Text("On your iPhone or iPad, open BocchiPlayer's Settings, choose Devices, and scan this code. It works once, for 10 minutes.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

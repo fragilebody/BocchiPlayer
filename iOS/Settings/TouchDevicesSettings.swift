@@ -52,7 +52,7 @@ struct TouchDevicesSettings: View {
                     Text(PairedDevices.explanation + "\n\nOn your Mac, open BocchiPlayer's Settings and turn it on in Devices. It shows a code to scan here.")
                 }
             }
-            if let text = error ?? (devices.isOn ? nil : devices.problem) { Section { Text(text).foregroundStyle(.red) } }
+            if let text = error ?? (devices.isOn ? nil : devices.problem) { Section { DeviceProblem(text) } }
         }
         .navigationTitle("Devices")
         .sheet(isPresented: $isPairing) { PairSheet() }
@@ -118,6 +118,7 @@ private struct PairSheet: View {
                         CodeScanner(isPaused: isWorking || offer != nil) { lookUp($0) }
                             .frame(height: 300)
                             .listRowInsets(EdgeInsets())
+                            .accessibilityElement()
                             .accessibilityLabel("Camera, looking for the code")
                     case .refused:
                         Text("BocchiPlayer may not use the camera. Allow it in the Settings app, or paste the code.")
@@ -125,7 +126,7 @@ private struct PairSheet: View {
                     case .missing: Text("This device can't scan codes. Paste the code instead.").foregroundStyle(.secondary)
                     }
                 } footer: {
-                    if let error { Text(error).foregroundStyle(.red) } else { Text("Point the camera at the code in BocchiPlayer's Settings on your Mac.") }
+                    if let error { DeviceProblem(error) } else { Text("Point the camera at the code in BocchiPlayer's Settings on your Mac.") }
                 }
                 Section("Or Paste the Code") {
                     TextField("Code", text: $text).textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit { lookUp(text) }
