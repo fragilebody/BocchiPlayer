@@ -26,6 +26,8 @@ struct DevicesSettingsTab: View {
                     SwitchRow("History and resume points", isOn: $devices.syncsHistory)
                     Divider()
                     SwitchRow("Sources and their order", isOn: $devices.syncsSources)
+                    Divider()
+                    SwitchRow("Play this Mac's Library on my devices", isOn: $devices.sharesLibrary)
                 }
             } footer: {
                 HStack(alignment: .firstTextBaseline, spacing: 16) {

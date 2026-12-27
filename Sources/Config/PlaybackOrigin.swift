@@ -25,6 +25,7 @@ enum PlaybackOrigin {
         if let row = torrents.first(where: { id.hasPrefix($0.hash + ":") }) {
             return StatsSection("Torrent", torrent(row.status, isStreamed: source.input != nil))
         }
+        if id.hasPrefix(MacLibrary.sourcePrefix) { return StatsSection("File", [StatsRow("From", "File on your Mac")]) }
         if source.input != nil { return StatsSection("Torrent", [StatsRow("From", "Torrent")]) }
         if source.url.isFileURL { return StatsSection("File", [StatsRow("From", "File on this Mac")]) }
         // "<provider>:<server>".

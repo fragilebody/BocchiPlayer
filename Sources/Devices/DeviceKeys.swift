@@ -17,6 +17,8 @@ nonisolated struct DeviceKeys: Sendable, Equatable {
     let token: String
     private let records: SymmetricKey
     private let names: SymmetricKey
+    /// For connections between the devices themselves (`DeviceLink`).
+    let link: Data
 
     init?(secret: Data) {
         guard secret.count == 32 else { return nil }
@@ -25,6 +27,7 @@ nonisolated struct DeviceKeys: Sendable, Equatable {
         token = Self.derive(key, "server token").hex
         records = Self.derive(key, "records")
         names = Self.derive(key, "record names")
+        link = Self.derive(key, "local network").bytes
     }
 
     static func random() -> DeviceKeys { DeviceKeys(secret: SymmetricKey(size: .bits256).bytes)! }

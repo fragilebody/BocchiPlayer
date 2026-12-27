@@ -22,6 +22,7 @@ final class PairedDevices {
     static let shared = PairedDevices()
 
     /// Kept in `devices.json`; the devices' key is in the Keychain.
+    /// New fields must be optional, or an update unpairs the device.
     nonisolated struct Saved: Codable {
         /// This device's own.
         var id = UUID().uuidString
@@ -32,6 +33,7 @@ final class PairedDevices {
         var lastSync: Date?
         var engine = SyncEngine.State()
         var sources = SyncedSources.State()
+        var sharesLibrary: Bool?
     }
 
     private(set) var isOn = false
@@ -48,6 +50,13 @@ final class PairedDevices {
     var syncsHistory: Bool { didSet { choiceChanged(oldValue != syncsHistory) } }
     var syncsSources: Bool { didSet { choiceChanged(oldValue != syncsSources) } }
 
+    /// Whether the others can play this Mac's Library over the local network.
+    var sharesLibrary: Bool { didSet { if oldValue != sharesLibrary { sharingChanged() } } }
+    /// Why they can't at the moment.
+    private(set) var sharingProblem: String?
+
+    @ObservationIgnored private var sharer: FileSharer?
+    @ObservationIgnored private var awake: (sharing: NSObjectProtocol, reading: NSObjectProtocol?)?
     @ObservationIgnored private var saved: Saved
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private let secrets: any SecureStore
@@ -79,6 +88,7 @@ final class PairedDevices {
         syncsHistory = saved.syncsHistory
         syncsSources = saved.syncsSources
         lastSync = saved.lastSync
+        sharesLibrary = saved.sharesLibrary ?? false
     }
 
     nonisolated static var defaultFile: URL? {
@@ -146,9 +156,12 @@ final class PairedDevices {
         isOn = true
         problem = nil
         others = saved.others.values.sorted { $0.name < $1.name }
-        devices = SyncedDevices(own: .init(id: saved.id, name: Self.deviceName, kind: Self.deviceKind, seen: .distantPast),
+        devices = SyncedDevices(own: .init(id: saved.id, name: Self.deviceName, kind: Self.deviceKind, seen: .distantPast,
+                                           sharesLibrary: sharesLibrary ? true : nil),
                                 others: saved.others) { [weak self] in self?.othersChanged() }
         makeEngine()
+        startSharing()
+        lookForMacs()
     }
 
     private func makeEngine() {
@@ -205,7 +218,7 @@ final class PairedDevices {
         secrets.set(secret, forKey: Self.keyName)
         guard secrets.string(forKey: Self.keyName) == secret else { throw KeychainRefused() }
         // Another id than last time: that one may have left.
-        saved = Saved(isOn: true, syncsHistory: syncsHistory, syncsSources: syncsSources)
+        saved = Saved(isOn: true, syncsHistory: syncsHistory, syncsSources: syncsSources, sharesLibrary: sharesLibrary)
         save()
         connect(keys)
         syncNow()
@@ -248,8 +261,10 @@ final class PairedDevices {
             LogScrubber.unregister(keys.secret.base64EncodedString())
         }
         secrets.set(nil, forKey: Self.keyName)
+        stopSharing()
+        MacLibrary.shared.stop()
         (keys, server, engine, devices, sources, code) = (nil, nil, nil, nil, nil, nil)
-        saved = Saved(syncsHistory: syncsHistory, syncsSources: syncsSources)
+        saved = Saved(syncsHistory: syncsHistory, syncsSources: syncsSources, sharesLibrary: sharesLibrary)
         (isOn, isSyncing, others, lastSync, problem, waitingSources) = (false, false, [], nil, nil, [])
         save()
     }
@@ -352,9 +367,84 @@ final class PairedDevices {
         saved.others = devices.others
         let before = Set(others.map(\.id))
         others = devices.others.values.sorted { $0.name < $1.name }
+        lookForMacs()
         // The code was used.
         if code != nil, others.contains(where: { !before.contains($0.id) }) { code = nil }
         save()
+    }
+
+    // MARK: - The Mac's files
+
+    private func sharingChanged() {
+        saved.sharesLibrary = sharesLibrary
+        save()
+        devices?.share(sharesLibrary)
+        stopSharing()
+        startSharing()
+        syncSoon()
+    }
+
+    /// The Mac's side: goes on without a window. macOS slows down an app that shows none, and the others would
+    /// hardly reach it, so it says that it is busy; an unused Mac may sleep all the same.
+    private func startSharing() {
+        #if os(macOS)
+        guard isOn, sharesLibrary, sharer == nil, let keys else { return }
+        let sharer = FileSharer(keys: keys, name: keys.linkName(of: saved.id)) { [weak self] problem in
+            Task { @MainActor in self?.sharingProblem = problem }
+        }
+        self.sharer = sharer
+        awake = (ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Sharing the Library"), nil)
+        let library = LibraryModel.shared
+        library.onPlayableChange = { [weak self] in self?.shareFiles() }
+        shareFiles()
+        sharer.start()
+        Task { [weak self, weak sharer] in
+            while let sharer, self?.sharer === sharer {
+                self?.stayAwake(for: sharer)
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+        #endif
+    }
+
+    private func shareFiles() {
+        guard let sharer, let keys else { return }
+        sharer.share(LibraryModel.shared.playableFiles.compactMap { file in
+            guard let mediaId = file.mediaId, let episode = file.episode else { return nil }
+            return (SharedFile(id: keys.fileID(file.path), mediaId: mediaId, episode: episode, size: file.size, added: file.added,
+                               quality: file.quality, kind: file.url.pathExtension.lowercased()), file.url)
+        })
+    }
+
+    /// The Mac doesn't fall asleep while another device watches, nor during a short pause.
+    private func stayAwake(for sharer: FileSharer) {
+        let isRead = sharer.lastRead.map { Date().timeIntervalSince($0) < 600 } ?? false
+        if isRead, awake?.reading == nil {
+            awake?.reading = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "Another device plays a file")
+        } else if !isRead, let reading = awake?.reading {
+            ProcessInfo.processInfo.endActivity(reading)
+            awake?.reading = nil
+        }
+    }
+
+    private func stopSharing() {
+        sharer?.stop()
+        sharer = nil
+        if let awake {
+            ProcessInfo.processInfo.endActivity(awake.sharing)
+            awake.reading.map(ProcessInfo.processInfo.endActivity)
+        }
+        awake = nil
+        sharingProblem = nil
+    }
+
+    /// iOS's side.
+    private func lookForMacs() {
+        #if os(iOS)
+        guard let keys else { return }
+        LibraryModel.shared.elsewhere = { MacLibrary.shared.source(for: $0) }
+        MacLibrary.shared.look(for: others.filter { $0.sharesLibrary == true }.map(\.id), keys)
+        #endif
     }
 
     private func save() {

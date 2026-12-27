@@ -25,6 +25,12 @@
 			<string>Viewer</string>
 		</dict>
 	</array>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bocchiplayer._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BocchiPlayer lets your paired iPhone and iPad play the episodes on this Mac.</string>
 	<key>NSUserNotificationsUsageDescription</key>
 	<string>BocchiPlayer tells you when new episodes of the anime you watch are out.</string>
 </dict>

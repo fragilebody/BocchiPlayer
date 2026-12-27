@@ -1,0 +1,163 @@
+//
+//  DeviceFilesTests.swift
+//  BocchiPlayerTests
+//
+//  The Mac's files on the user's other devices, over a real connection on this machine.
+//
+
+import AetherEngine
+import Foundation
+import Network
+import os
+import Testing
+@testable import BocchiPlayer
+
+@Suite(.serialized)
+struct DeviceFilesTests {
+    /// A sharer with one file of made-up bytes.
+    private final class Mac {
+        let keys = DeviceKeys.random(), folder: URL, bytes: Data, sharer: FileSharer, file: SharedFile
+
+        init(size: Int = 9_000_000) async throws {
+            folder = FileManager.default.temporaryDirectory.appendingPathComponent("DeviceFiles-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var state: UInt64 = 42
+            bytes = Data((0..<size).map { _ in
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return UInt8(truncatingIfNeeded: state >> 33)
+            })
+            let url = folder.appendingPathComponent("A private name.mkv")
+            try bytes.write(to: url)
+            file = SharedFile(id: keys.fileID(url.path), mediaId: 7, episode: 1, size: Int64(size), added: .now, quality: "1080p", kind: "mkv")
+            sharer = FileSharer(keys: keys, name: "test-\(UUID().uuidString.prefix(8))")
+            sharer.share([(file, url)])
+            sharer.start()
+            for _ in 0..<100 where (sharer.port?.rawValue ?? 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        }
+
+        deinit {
+            sharer.stop()
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        var endpoint: NWEndpoint { .hostPort(host: "127.0.0.1", port: sharer.port!) }
+        func link() -> DeviceConnection { DeviceConnection(to: endpoint, keys) }
+        func reader(patience: TimeInterval = 5, connected: @escaping @Sendable (DeviceConnection) -> Void = { _ in }) -> MacFileReader {
+            let (endpoint, keys) = (endpoint, keys)
+            return MacFileReader(file: file, patience: patience) {
+                let link = DeviceConnection(to: endpoint, keys)
+                connected(link)
+                return link
+            }
+        }
+    }
+
+    /// Off the main thread, as the player reads.
+    @concurrent private func read(_ reader: IOReader, _ count: Int) async -> Data {
+        var out = Data(), buffer = [UInt8](repeating: 0, count: 65_536)
+        while out.count < count {
+            let got = reader.read(&buffer, size: Int32(min(buffer.count, count - out.count)))
+            guard got > 0 else { break }
+            out += buffer[0..<Int(got)]
+        }
+        return out
+    }
+
+    @Test func aPairedDeviceHearsWhatIsSharedAndOfChanges() async throws {
+        let mac = try await Mac(size: 1000), link = mac.link()
+        defer { link.close() }
+        try await link.open()
+        try await link.send(DeviceLink.Request(kind: .watch))
+        #expect(try await link.receive(DeviceLink.Reply.self, most: 1 << 20).files == [mac.file])
+        mac.sharer.share([])
+        #expect(try await link.receive(DeviceLink.Reply.self, most: 1 << 20).files == [])
+    }
+
+    @Test func neitherNameNorPathIsSent() async throws {
+        let mac = try await Mac(size: 1000)
+        let sent = String(decoding: try JSONEncoder().encode(DeviceLink.Reply(files: [mac.file])), as: UTF8.self)
+        #expect(!sent.contains("private") && !sent.contains(mac.folder.lastPathComponent))
+    }
+
+    @Test func aStrangerCannotConnect() async throws {
+        let mac = try await Mac(size: 1000), link = DeviceConnection(to: mac.endpoint, DeviceKeys.random())
+        await #expect(throws: (any Error).self) {
+            try await link.open()
+            try await link.send(DeviceLink.Request(kind: .watch))
+            _ = try await link.receive(DeviceLink.Reply.self, most: 1 << 20)
+        }
+    }
+
+    @Test func onlySharedFilesCanBeRead() async throws {
+        let mac = try await Mac(size: 1000), link = mac.link()
+        defer { link.close() }
+        try await link.open()
+        #expect(try await link.read(mac.file.id, at: 990, 100) == mac.bytes.suffix(10))
+        for wrong in ["/etc/hosts", mac.folder.appendingPathComponent("A private name.mkv").path, "../x", ""] {
+            await #expect(throws: DeviceLink.Refused.self) { try await link.read(wrong, at: 0, 10) }
+        }
+        await #expect(throws: DeviceLink.Refused.self) { try await link.read(mac.file.id, at: -1, 10) }
+        await #expect(throws: DeviceLink.Refused.self) { try await link.read(mac.file.id, at: 0, 1 << 30) }
+        mac.sharer.share([])
+        await #expect(throws: DeviceLink.Refused.self) { try await link.read(mac.file.id, at: 0, 10) }
+    }
+
+    @Test func theReaderGivesTheFilesBytes() async throws {
+        let mac = try await Mac(), reader = mac.reader()
+        defer { reader.close() }
+        #expect(reader.seek(offset: 0, whence: 0x10000) == Int64(mac.bytes.count))
+        #expect(await read(reader, mac.bytes.count + 1) == mac.bytes)
+        // Forward, back, and near the end, as a player opening an MKV does.
+        for offset in [8_900_000, 100, 5_000_000, 4_999_000] {
+            #expect(reader.seek(offset: Int64(offset), whence: SEEK_SET) == Int64(offset))
+            #expect(await read(reader, 70_000) == mac.bytes[offset..<min(offset + 70_000, mac.bytes.count)])
+        }
+    }
+
+    @Test func aDroppedConnectionIsPickedUpAgain() async throws {
+        let mac = try await Mac(), links = OSAllocatedUnfairLock(uncheckedState: [DeviceConnection]())
+        let reader = mac.reader { link in links.withLockUnchecked { $0.append(link) } }
+        defer { reader.close() }
+        #expect(await read(reader, 1_000_000) == mac.bytes.prefix(1_000_000))
+        links.withLockUnchecked { $0 }.forEach { $0.close() }
+        _ = reader.seek(offset: 0, whence: SEEK_SET)
+        #expect(await read(reader, mac.bytes.count) == mac.bytes)
+        _ = reader.seek(offset: 6_000_000, whence: SEEK_SET)
+        #expect(await read(reader, 1000) == mac.bytes[6_000_000..<6_001_000])
+    }
+
+    @Test func readingFailsOnceTheMacIsGoneForGood() async throws {
+        let mac = try await Mac(), reader = mac.reader(patience: 1)
+        defer { reader.close() }
+        let late = mac.reader(patience: 1)
+        defer { late.close() }
+        #expect(await read(reader, 1000).count == 1000)
+        mac.sharer.stop()
+        _ = reader.seek(offset: 8_999_000, whence: SEEK_SET)
+        // Fetched before it went, or not at all; it must end either way.
+        _ = await read(reader, 1000)
+        #expect(await read(late, 1000).isEmpty)
+    }
+
+    @Test func cancelWakesAWaitingReadOnly() async throws {
+        let mac = try await Mac(size: 200_000)
+        // Nobody listens there: the read waits.
+        let keys = mac.keys, file = mac.file
+        let reader = MacFileReader(file: file, patience: 30) { DeviceConnection(to: .hostPort(host: "127.0.0.1", port: 9), keys) }
+        defer { reader.close() }
+        let waiting = Task { await read(reader, 1000) }
+        try await Task.sleep(for: .milliseconds(300))
+        let asked = Date()
+        reader.cancel()
+        #expect(await waiting.value.isEmpty)
+        #expect(Date().timeIntervalSince(asked) < 2)
+        // The reader itself is still good.
+        #expect(reader.seek(offset: 5, whence: SEEK_SET) == 5)
+    }
+
+    @Test func namesOnTheNetworkSayNothing() {
+        let keys = DeviceKeys.random(), name = keys.linkName(of: "Someone's Mac")
+        #expect(name.count == 24 && name.allSatisfy(\.isHexDigit))
+        #expect(name == keys.linkName(of: "Someone's Mac") && name != DeviceKeys.random().linkName(of: "Someone's Mac"))
+    }
+}

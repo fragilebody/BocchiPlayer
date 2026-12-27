@@ -117,6 +117,9 @@ final class LibraryModel {
     @ObservationIgnored private var loaded: [Int: ALMedia] = [:]
     /// Episode id → its files on disk, complete and in reach.
     private var playable: [String: [LibraryFile]] = [:]
+    @ObservationIgnored var onPlayableChange: (() -> Void)?
+    /// Asked for an episode that isn't on this device (`MacLibrary`).
+    @ObservationIgnored var elsewhere: ((_ itemId: String) -> PlaybackSource?)?
     @ObservationIgnored private var asked: (episodeId: String, path: String)?
     /// Path → "hash:index", what the player knows a torrent's file by.
     @ObservationIgnored private var torrentIDs: [String: String] = [:]
@@ -611,6 +614,7 @@ final class LibraryModel {
         }
         if index != playable {
             playable = index
+            onPlayableChange?()
             // Pages show what plays offline.
             if isStarted { DownloadManager.shared.otherFiles = localFiles }
         }
@@ -633,6 +637,9 @@ final class LibraryModel {
         DownloadManager.OtherFiles(source: { [weak self] in self?.source(for: $0, isOffline: $1) },
                                    contains: { [weak self] in LocalFileID($0) != nil || self?.files(for: $0).isEmpty == false })
     }
+
+    /// Every episode there is, for the user's other devices (`FileSharer`).
+    var playableFiles: [LibraryFile] { playable.values.flatMap { $0 }.sorted { $0.path < $1.path } }
 
     /// The files of an episode (`al:<id>:<n>`, or a film's `al:<id>`), newest first.
     func files(for itemId: String) -> [LibraryFile] {
@@ -660,7 +667,9 @@ final class LibraryModel {
         guard let id = AnimeID(itemId), !TorrentService.forcesStreaming else { return nil }
         let episode = id.episode ?? 1
         let files = files(for: itemId)
-        guard let newest = files.first else { return nil }
+        guard let newest = files.first else {
+            return !isOffline && around.hasPick(id.mediaId, episode) ? nil : elsewhere?(itemId)
+        }
         if let asked, asked.episodeId == AnimeID.episode(id.mediaId, episode).string {
             self.asked = nil
             if let file = files.first(where: { $0.path == asked.path }), FileManager.default.fileExists(atPath: file.path) { return source(of: file) }

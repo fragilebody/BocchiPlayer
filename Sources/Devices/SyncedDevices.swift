@@ -19,6 +19,8 @@ final class SyncedDevices: SyncedData {
         var seen: Date
         /// The user turned it off there.
         var hasLeft = false
+        /// Its Library can be played by the others.
+        var sharesLibrary: Bool?
     }
 
     private static let prefix = "device/"
@@ -40,6 +42,8 @@ final class SyncedDevices: SyncedData {
     }
 
     func leave() { own.hasLeft = true }
+
+    func share(_ shares: Bool) { own.sharesLibrary = shares ? true : nil }
 
     var prefixes: [String] { [Self.prefix] }
 

@@ -35,6 +35,12 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>BocchiPlayer scans the code your Mac shows to pair with it.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bocchiplayer._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BocchiPlayer finds your paired Mac to play the episodes on it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
