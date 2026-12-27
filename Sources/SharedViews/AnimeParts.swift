@@ -42,6 +42,18 @@ struct SignInButtons: View {
     }
 }
 
+/// Signing out of an account whose service has ended the sign-in, which is saved until then.
+struct EndedSignOutButton: View {
+    let auth: AccountSignIn
+    @ObservedObject private var settings = SettingsStore.shared
+
+    var body: some View {
+        if let ended = AccountSignIn.ended {
+            Button("Sign Out of \(ended.kind.displayName)", role: .destructive) { auth.requestSignOut() }
+        }
+    }
+}
+
 /// In place of the lists while nobody is signed in.
 struct SignInPrompt: View {
     let auth: AccountSignIn

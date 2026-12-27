@@ -157,7 +157,7 @@ struct TouchBrowseView: View {
         .toolbarTitleDisplayMode(.inline)
         .task(id: filters) { if model.results.isEmpty { await model.run(filters.search(text: "")) } }
         .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
-            if let id = note.object as? Int { model.refreshEntry(mediaId: id) }
+            model.refreshEntry(mediaId: note.object as? Int)
         }
     }
 }

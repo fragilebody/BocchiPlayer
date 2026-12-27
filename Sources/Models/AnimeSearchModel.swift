@@ -117,7 +117,13 @@ final class AnimeSearchModel: ObservableObject {
         Task { await load(reset: false) }
     }
 
-    func refreshEntry(mediaId: Int) {
+    /// - Parameter mediaId: nil when any may have changed.
+    func refreshEntry(mediaId: Int?) {
+        guard let mediaId else {
+            let fresh = catalog.withEntries(results)
+            if fresh.map(\.mediaListEntry) != results.map(\.mediaListEntry) { results = fresh }
+            return
+        }
         guard let fresh = catalog.inMemory(mediaId),
               let index = results.firstIndex(where: { $0.id == mediaId }),
               results[index] != fresh else { return }

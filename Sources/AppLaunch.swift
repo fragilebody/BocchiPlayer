@@ -89,6 +89,11 @@ enum AppLaunch {
             return
         }
         #endif
+        // Its service would refuse it again. The user was told, and Settings says so.
+        if AccountSignIn.ended != nil {
+            appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession, token: BocchiConstants.guestToken)
+            return
+        }
         if !appState.restoreSession() {
             switch fallback(saved: SettingsStore.shared.session) {
             case .guest:

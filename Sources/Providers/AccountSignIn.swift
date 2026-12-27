@@ -8,6 +8,7 @@
 
 import AuthenticationServices
 import Foundation
+import SwiftUI
 import os
 import KitaCore
 #if os(macOS)
@@ -17,8 +18,11 @@ import UIKit
 #endif
 
 @MainActor
+@Observable
 final class AccountSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
+    @ObservationIgnored private var session: ASWebAuthenticationSession?
+    /// Signing out would forget changes that wait to be sent: the user is asked first (`signOutQuestion`).
+    var isAskingToSignOut = false
 
     /// The services there are to choose from.
     static var services: [ServerKind] { BocchiConstants.MyAnimeList.isOffered ? [.anilist, .myAnimeList] : [.anilist] }
@@ -51,8 +55,18 @@ final class AccountSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         }
     }
 
+    /// `signOut`, but asking first when that would lose changes MyAnimeList hasn't got yet.
+    func requestSignOut() {
+        guard let saved = SettingsStore.shared.session, saved.kind == .myAnimeList else { return signOut() }
+        Task {
+            let waiting = (try? await OfflineStore.shared?.pending(account: saved.accountKey)) ?? []
+            if waiting.isEmpty { signOut() } else { isAskingToSignOut = true }
+        }
+    }
+
     /// Signs out and carries on as a guest.
     func signOut() {
+        Self.endedAccount = nil
         AppState.shared.logout()
         AppState.shared.signIn(kind: .anilist, session: AnimeServer.guestSession, token: BocchiConstants.guestToken)
     }
@@ -79,6 +93,7 @@ final class AccountSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         BocchiSettings.shared.syncScoreFormat(from: viewer)
         let session = ServerSession(kind: .myAnimeList, serverURL: BocchiConstants.MyAnimeList.site,
                                     userId: String(viewer.id), userName: viewer.name)
+        Self.endedAccount = nil
         AppState.shared.signIn(kind: .myAnimeList, session: session, token: tokens.stored)
         AnimeCatalog.shared.viewer = viewer
     }
@@ -121,14 +136,47 @@ final class AccountSignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         })
     }
 
+    /// The saved account whose sign-in its service has ended (`ServerSession.accountKey`), across launches.
+    private static var endedAccount: String? {
+        get { UserDefaults.standard.string(forKey: "EndedSignIn") }
+        set { UserDefaults.standard.set(newValue, forKey: "EndedSignIn") }
+    }
+
+    /// The saved account that has to sign in again, while the app goes on as a guest. It can be signed out of too.
+    static var ended: ServerSession? { ended(saved: SettingsStore.shared.session, endedAccount: endedAccount) }
+
+    nonisolated static func ended(saved: ServerSession?, endedAccount: String?) -> ServerSession? {
+        saved.flatMap { $0.accountKey == endedAccount ? $0 : nil }
+    }
+
+    /// For Settings.
+    static func endedNote(_ session: ServerSession) -> String {
+        "\(session.kind.displayName) has ended your sign-in as \(session.userName). Sign in again to see your lists. Watched episodes that couldn't be sent yet are sent then."
+    }
+
     /// MyAnimeList no longer takes the sign-in: its refresh token lasts a month. Browsing goes on as a guest; the
-    /// account stays saved, with the changes that wait to be sent to it, until the user signs in again.
+    /// account stays saved, with the changes that wait to be sent to it, until the user signs in again or out.
+    /// They are told once.
     private static func signInEnded(_ session: ServerSession) {
         let appState = AppState.shared
         guard SettingsStore.shared.session == session, !appState.isBrowsingAsGuest else { return }
+        endedAccount = session.accountKey
         AnimeCatalog.shared.signInEnded(ALViewer.account(session.kind, session.userId))
         appState.useSessionForThisLaunch(kind: .anilist, session: AnimeServer.guestSession, token: BocchiConstants.guestToken)
         appState.errorMessage = "MyAnimeList has ended your sign-in, so you're browsing as a guest for now. Sign in again in Settings. Watched episodes that couldn't be sent to your list yet are sent then."
+    }
+}
+
+extension View {
+    /// Asks before signing out loses changes that wait to be sent (`AccountSignIn.requestSignOut`).
+    func signOutQuestion(_ auth: AccountSignIn) -> some View {
+        @Bindable var auth = auth
+        return alert("Sign Out of MyAnimeList?", isPresented: $auth.isAskingToSignOut) {
+            Button("Sign Out", role: .destructive) { auth.signOut() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Some changes haven't been sent to your list yet, such as episodes you watched. Signing out forgets them.")
+        }
     }
 }
 

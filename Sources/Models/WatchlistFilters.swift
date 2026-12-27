@@ -43,6 +43,9 @@ nonisolated struct WatchlistSort: Equatable, Hashable, Sendable, RawRepresentabl
 
     static let `default` = WatchlistSort(key: .updated, isAscending: false)
 
+    /// This order, or the usual one where `service` doesn't have it.
+    func offered(on service: ServerKind) -> WatchlistSort { Key.choices(on: service).contains(key) ? self : .default }
+
     init(key: Key, isAscending: Bool) {
         self.key = key
         self.isAscending = isAscending

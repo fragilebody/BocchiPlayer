@@ -64,7 +64,8 @@ nonisolated enum ListProgress {
     }
 
     /// The change when a status is picked from the menu; nil for the one it already has.
-    static func afterPicking(_ status: ALListStatus, for media: ALMedia, today: Date = Date()) -> AniListClient.EntryChange? {
+    static func afterPicking(_ status: ALListStatus, for media: ALMedia, on service: ServerKind = .anilist,
+                             today: Date = Date()) -> AniListClient.EntryChange? {
         let entry = media.mediaListEntry
         guard entry?.status != status else { return nil }
         var change = AniListClient.EntryChange(status: status)
@@ -73,6 +74,8 @@ nonisolated enum ListProgress {
             change.completedAt = .from(today)
         }
         if status == .current, entry?.startedAt?.year == nil { change.startedAt = .from(today) }
+        // Watching a finished show again begins at the first episode. AniList does that by itself.
+        if status == .repeating, entry?.status == .completed, service == .myAnimeList { change.progress = 0 }
         return change
     }
 

@@ -110,8 +110,9 @@ private struct SidebarFooter: View {
             Menu {
                 if isGuest {
                     SignInButtons(auth: auth) { "Sign In to \($0)…" }
+                    EndedSignOutButton(auth: auth)
                 } else {
-                    Button("Sign Out of \(service.displayName)") { auth.signOut() }
+                    Button("Sign Out of \(service.displayName)") { auth.requestSignOut() }
                 }
                 Divider()
                 Button("Settings…") { openSettings() }
@@ -122,7 +123,7 @@ private struct SidebarFooter: View {
                         Text(isGuest ? "Guest" : accountName ?? service.displayName)
                             .font(.subheadline)
                             .fontWeight(.medium)
-                        Text(isGuest ? "Not signed in" : service.displayName)
+                        Text(isGuest ? AccountSignIn.ended.map { "\($0.kind.displayName) sign-in ended" } ?? "Not signed in" : service.displayName)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -135,6 +136,7 @@ private struct SidebarFooter: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .accessibilityLabel("Account")
+            .signOutQuestion(auth)
         }
         .padding(12)
         // The picture's address comes with the service's answer about the account.

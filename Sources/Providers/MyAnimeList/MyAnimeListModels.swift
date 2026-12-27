@@ -83,10 +83,7 @@ nonisolated extension AniListClient.EntryChange {
             }
             form += [("status", name), ("is_rewatching", String(status == .repeating))]
         }
-        // Watching again begins at the first episode. AniList does that by itself.
-        if let progress = progress ?? (status == .repeating && before?.status != .repeating ? 0 : nil) {
-            form.append(("num_watched_episodes", String(progress)))
-        }
+        if let progress { form.append(("num_watched_episodes", String(progress))) }
         if let repeatCount { form.append(("num_times_rewatched", String(repeatCount))) }
         if let score { form.append(("score", String(Int(ALScoreFormat.point10.normalized(score))))) }
         if let startedAt { form.append(("start_date", startedAt.myAnimeList)) }

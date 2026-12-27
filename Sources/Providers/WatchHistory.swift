@@ -121,12 +121,13 @@ nonisolated final class WatchHistory: @unchecked Sendable {
         if changed { save(within: saveWithin) }
     }
 
-    func setPlayed(_ played: Bool, _ id: String) {
+    /// - Parameter date: When it was marked.
+    func setPlayed(_ played: Bool, _ id: String, at date: Date = Date()) {
         state.withLock { entries in
-            var entry = entries[id] ?? Entry(positionSeconds: 0, durationSeconds: 0, isPlayed: false, updatedAt: Date())
+            var entry = entries[id] ?? Entry(positionSeconds: 0, durationSeconds: 0, isPlayed: false, updatedAt: date)
             entry.isPlayed = played
             entry.positionSeconds = 0
-            entry.updatedAt = Date()
+            entry.updatedAt = date
             entries[id] = entry
         }
         save(within: 0)

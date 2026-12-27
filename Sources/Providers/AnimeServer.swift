@@ -307,7 +307,8 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
         }
         if played {
             if let historyId {
-                history.setPlayed(true, historyId)
+                // Not as of now: a mark still waiting after this would pass for older than the history, and be dropped.
+                history.setPlayed(true, historyId, at: waitingSince ?? Date())
             } else {
                 // The whole show: none of its episodes is left partway.
                 history.entries(of: parsed.mediaId).keys.forEach(history.clearPosition)
@@ -339,7 +340,7 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             if let mark, let edit { await edits.marked(itemId, mark, edit) }
         } catch let refusal as ListChangeRefused {
             // It can't be on the user's list at all: remembered here alone, like a guest's.
-            if refusal == .notOnMyAnimeList, !played, let historyId { history.setPlayed(false, historyId) }
+            if refusal == .notOnMyAnimeList { await markHere(played, parsed, historyId: historyId) }
             if mark != nil, refusal == .changedElsewhere || refusal == .notOnMyAnimeList { await edits.refused(itemId, refusal) }
             throw refusal
         } catch {
@@ -347,6 +348,14 @@ nonisolated final class AnimeServer: MediaServer, MediaServerLateMarking, MediaS
             if !played, let historyId { history.setPlayed(false, historyId) }
             throw error
         }
+    }
+
+    /// Marks an episode, a film or every episode of a show on this device alone.
+    private func markHere(_ played: Bool, _ id: AnimeID, historyId: String?) async {
+        if let historyId { return history.setPlayed(played, historyId) }
+        guard played else { return history.entries(of: id.mediaId).keys.forEach { history.setPlayed(false, $0) } }
+        let count = await knownMedia(id.mediaId)?.playableEpisodeCount ?? 0
+        for episode in 0..<count { history.setPlayed(true, AnimeID.episode(id.mediaId, episode + 1).string) }
     }
 
     /// Refuses an "unwatched" that would do something else than the user agreed to.

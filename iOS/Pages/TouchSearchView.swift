@@ -66,7 +66,7 @@ struct TouchSearchView: View {
             await model.run(navigation.searchFilters.search(text: navigation.searchText))
         }
         .onReceive(NotificationCenter.default.publisher(for: .animeChanged)) { note in
-            if let mediaId = note.object as? Int { model.refreshEntry(mediaId: mediaId) }
+            model.refreshEntry(mediaId: note.object as? Int)
         }
     }
 }

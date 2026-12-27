@@ -104,7 +104,7 @@ struct GeneralSettingsTab: View {
                 SettingsInfoCard(title: accountTitle, rows: accountRows) {
                     HStack(alignment: .center, spacing: 16) {
                         Text(isGuest
-                             ? "Sign in to see your lists on Home and Watchlist, and to keep your progress up to date as you watch."
+                             ? endedNote ?? "Sign in to see your lists on Home and Watchlist, and to keep your progress up to date as you watch."
                              : "Your lists and progress are kept on \(AppState.shared.listService.displayName) and updated as you watch.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -116,13 +116,15 @@ struct GeneralSettingsTab: View {
                                 ForEach(AccountSignIn.services) { service in
                                     Button("Sign In with \(service.displayName)…") { signIn(to: service) }
                                 }
+                                EndedSignOutButton(auth: auth)
                             }
                             .disabled(isWorking)
                         } else {
-                            Button("Sign Out") { auth.signOut() }
+                            Button("Sign Out") { auth.requestSignOut() }
                         }
                     }
                 }
+                .signOutQuestion(auth)
                 if let error {
                     Text(error)
                         .font(.caption)
@@ -144,13 +146,16 @@ struct GeneralSettingsTab: View {
         }
     }
 
+    private var endedNote: String? { AccountSignIn.ended.map(AccountSignIn.endedNote) }
+
     private var accountTitle: String {
         isGuest && AccountSignIn.services.count > 1 ? "Account" : AppState.shared.listService.displayName
     }
 
     private var accountRows: [(String, String)] {
         guard !isGuest, let session = settings.session else {
-            return [("Status", "Not signed in")]
+            return AccountSignIn.ended.map { [("Status", "\($0.kind.displayName) sign-in ended"), ("User", $0.userName)] }
+                ?? [("Status", "Not signed in")]
         }
         return [
             ("Service", session.kind.displayName),

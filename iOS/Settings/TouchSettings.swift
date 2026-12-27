@@ -48,24 +48,28 @@ private struct AccountSection: View {
     @Environment(\.listService) private var service
     @State private var auth = AccountSignIn()
 
+    private var ended: ServerSession? { AccountSignIn.ended }
+
     var body: some View {
         Section {
             HStack(spacing: 14) {
                 AccountPicture(size: 52)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isGuest ? "Guest" : settings.session?.userName ?? service.displayName).font(.headline)
-                    Text(isGuest ? "Not signed in" : service.displayName).font(.subheadline).foregroundStyle(.secondary)
+                    Text(isGuest ? ended.map { "\($0.kind.displayName) sign-in ended" } ?? "Not signed in" : service.displayName).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             if isGuest {
                 SignInButtons(auth: auth) { "Sign In to \($0)…" }
+                EndedSignOutButton(auth: auth)
             } else {
-                Button("Sign Out", role: .destructive) { auth.signOut() }
+                Button("Sign Out", role: .destructive) { auth.requestSignOut() }
             }
         } footer: {
-            Text(isGuest ? "Sign in to see your lists, and to keep your progress up to date as you watch."
+            Text(isGuest ? ended.map(AccountSignIn.endedNote) ?? "Sign in to see your lists, and to keep your progress up to date as you watch."
                          : "Your lists and progress are kept on \(service.displayName) and updated as you watch.")
         }
+        .signOutQuestion(auth)
     }
 }
 

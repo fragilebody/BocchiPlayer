@@ -232,12 +232,15 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
     /// there yet. MyAnimeList is asked about this one, and the page told, without the page waiting for it.
     private func checkEntry(of page: ALMedia, isRefresh: Bool) {
         let service = service
+        let asked = now()
         guard let account = viewer?.account, service.kind != .anilist,
-              isRefresh || service.listed([], asked: now()).asOf == .distantPast else { return }
+              isRefresh || service.listed([], asked: asked).asOf == .distantPast else { return }
         Task {
             do {
                 let entry = try await service.entry(of: page)
-                guard viewer?.account == account, entry != inMemory(page.id)?.mediaListEntry else { return }
+                // Changed since it was asked for: the answer is from before that.
+                let newest = known.withLock { $0[page.id]?.listFetched } ?? .distantPast
+                guard viewer?.account == account, newest <= asked, entry != inMemory(page.id)?.mediaListEntry else { return }
                 update(page.id) { $0.mediaListEntry = entry }
             } catch {
                 Log.network.info("MyAnimeList didn't say what it has of an anime: \(error.localizedDescription, privacy: .public)")
@@ -338,13 +341,11 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
         let stored = try await query("lists-\(viewer.account)", maxAge: BocchiConstants.Cache.lists, policy: policy) {
             Self.byStatus(try await service.lists(of: viewer.id))
         } received: { lists, asked in
+            // First: what has the new entries already isn't told to the pages.
+            if service.kind != .anilist { self.relist() }
             self.remember(lists.values.flatMap { $0 }, full: false, fetched: asked, listed: asked)
-            guard service.kind == .anilist else {
-                // `MyAnimeListService` has put the newer changes in already.
-                self.relist()
-                return lists
-            }
-            return self.withNewerChanges(lists, asked: asked)
+            // `MyAnimeListService` has put the newer changes in already.
+            return service.kind == .anilist ? self.withNewerChanges(lists, asked: asked) : lists
         } shown: { lists, fetched in
             self.rememberKept(lists.values.flatMap { $0 }, fetched: fetched)
             return lists
@@ -384,9 +385,19 @@ nonisolated final class AnimeCatalog: @unchecked Sendable {
                 return isChanged ? media.id : nil
             }
         }
-        guard !changed.isEmpty else { return }
+        // The account's first list is news to results shown since before it signed in, which aren't known any more.
+        guard !changed.isEmpty || keptLists() == nil else { return }
         changed.forEach { postAnimeChanged($0) }
         postAnimeChanged(nil)
+    }
+
+    /// Results on screen with the user's entries as they are now: they may have come in before the list did.
+    /// AniList's come with their entries.
+    func withEntries(_ media: [ALMedia]) -> [ALMedia] {
+        let service = service
+        guard service.kind != .anilist else { return media }
+        let (listed, asOf) = service.listed(media, asked: .distantPast)
+        return asOf == .distantPast ? media : listed.map { current($0, asked: asOf) }
     }
 
     private func postAnimeChanged(_ mediaId: Int?) {

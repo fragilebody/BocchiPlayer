@@ -16,7 +16,10 @@ import AppKit
 enum ListActions {
     static func setStatus(_ status: ALListStatus, for media: ALMedia) {
         guard status != media.mediaListEntry?.status else { return }
-        edit(media, undo: "Status Change", failure: "Couldn't update your list") { ListProgress.afterPicking(status, for: $0) }
+        let service = AnimeCatalog.shared.service.kind
+        edit(media, undo: "Status Change", failure: "Couldn't update your list") {
+            ListProgress.afterPicking(status, for: $0, on: service)
+        }
     }
 
     static func setScore(_ score: Double, format: ALScoreFormat, for media: ALMedia) {

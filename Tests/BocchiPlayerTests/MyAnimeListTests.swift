@@ -43,11 +43,24 @@ private func fields(_ change: Change, before: ALListEntry?) -> [String: String] 
         #expect(MALListStatus(status: "completed", is_rewatching: true).entry(animeId: 1).status == .repeating)
         #expect(MALListStatus(status: "watching", is_rewatching: true).entry(animeId: 1).status == .repeating)
         #expect(MALListStatus(status: "on_hold", is_rewatching: true).entry(animeId: 1).status == .paused)
-        // It begins at the first episode, and goes on from where it is.
-        #expect(fields(Change(status: .repeating), before: ALListEntry(id: 1, status: .completed, progress: 12))["num_watched_episodes"] == "0")
+        // Only what the change says is sent: an unnamed progress stays, also when the change is an Undo.
+        #expect(fields(Change(status: .repeating), before: ALListEntry(id: 1, status: .completed, progress: 12))
+                == ["status": "completed", "is_rewatching": "true"])
         #expect(fields(Change(status: .repeating, progress: 4), before: ALListEntry(id: 1, status: .repeating, progress: 3))["num_watched_episodes"] == "4")
         // Another status ends it.
         #expect(fields(Change(status: .completed), before: ALListEntry(id: 1, status: .repeating))["is_rewatching"] == "false")
+    }
+
+    /// Watching a finished show again begins at the first episode; anything else goes on from where it is. AniList
+    /// is sent what it always was.
+    @Test func pickingRewatchingStartsAFinishedShowOver() {
+        func progress(_ status: ALListStatus, on service: ServerKind) -> Int? {
+            let media = makeMedia(entry: ALListEntry(id: 9, status: status, progress: 5))
+            return ListProgress.afterPicking(.repeating, for: media, on: service)?.progress
+        }
+        #expect(progress(.completed, on: .myAnimeList) == 0)
+        #expect([.current, .paused, .dropped, .planning].allSatisfy { progress($0, on: .myAnimeList) == nil })
+        #expect(ALListStatus.allCases.allSatisfy { progress($0, on: .anilist) == nil })
     }
 
     @Test func onlyWhatChangesIsSent() {
@@ -83,9 +96,22 @@ private func fields(_ change: Change, before: ALListEntry?) -> [String: String] 
     @Test func onlyWhatMyAnimeListKnowsCanBeSortedBy() {
         #expect(!WatchlistSort.Key.choices(on: .myAnimeList).contains(.added))
         #expect(WatchlistSort.Key.choices(on: .anilist) == WatchlistSort.Key.allCases)
+        // Chosen while on AniList.
+        let added = WatchlistSort(key: .added, isAscending: true), title = WatchlistSort(key: .title, isAscending: true)
+        #expect(added.offered(on: .myAnimeList) == .default && added.offered(on: .anilist) == added)
+        #expect(title.offered(on: .myAnimeList) == title)
     }
 
     // MARK: Signing in
+
+    @Test func onlyTheSavedAccountCanHaveEnded() {
+        let saved = ServerSession(kind: .myAnimeList, serverURL: BocchiConstants.MyAnimeList.site, userId: "5", userName: "kita")
+        let other = ServerSession(kind: .anilist, serverURL: BocchiConstants.AniList.site, userId: "5", userName: "kita")
+        #expect(AccountSignIn.ended(saved: saved, endedAccount: saved.accountKey) == saved)
+        #expect(AccountSignIn.ended(saved: saved, endedAccount: nil) == nil)
+        #expect(AccountSignIn.ended(saved: other, endedAccount: saved.accountKey) == nil)
+        #expect(AccountSignIn.ended(saved: nil, endedAccount: nil) == nil)
+    }
 
     @Test func theAnswerHasToBeToThisRequest() throws {
         let request = MyAnimeListAuth()
@@ -326,8 +352,8 @@ nonisolated private enum Action: CaseIterable {
         case .watchNext: try await setup.mark(7, played: true)
         case .finish: try await setup.mark(12, played: true)
         case .unwatch: try await setup.mark(6, played: false)
-        case .pickPaused: try await setup.edits.perform("", mediaId: 7) { ListProgress.afterPicking(.paused, for: $0, today: today) }
-        case .pickRewatching: try await setup.edits.perform("", mediaId: 7) { ListProgress.afterPicking(.repeating, for: $0, today: today) }
+        case .pickPaused: try await setup.edits.perform("", mediaId: 7) { ListProgress.afterPicking(.paused, for: $0, on: .myAnimeList, today: today) }
+        case .pickRewatching: try await setup.edits.perform("", mediaId: 7) { ListProgress.afterPicking(.repeating, for: $0, on: .myAnimeList, today: today) }
         case .rate: try await setup.edits.perform("", mediaId: 7) { _ in Change(score: 9) }
         }
     }
@@ -342,7 +368,7 @@ nonisolated private enum Action: CaseIterable {
             expected.finish = row.finish
         case .unwatch: expected.progress = 5
         case .pickPaused: expected.status = "on_hold"
-        case .pickRewatching: (expected.status, expected.isRewatching, expected.progress) = ("completed", true, 0)
+        case .pickRewatching: (expected.status, expected.isRewatching) = ("completed", true)
         case .rate: expected.score = 9
         }
         #expect(row == expected)
@@ -439,6 +465,27 @@ extension CatalogCacheTests {
         #expect(FakeMyAnimeList.changes.isEmpty)
     }
 
+    /// The whole show at once: its episodes are marked here, as the message says, and unmarked again.
+    @MainActor @Test func aWholeShowMyAnimeListDoesNotHaveIsMarkedHere() async throws {
+        let setup = Setup(without: [8])
+        setup.history.record("al:8:3", position: 300, duration: 1400)
+        let show = MediaItem(id: "al:8", title: "", kind: .series)
+        func mark(_ played: Bool) async throws {
+            let done = setup.edits.markingHooks.willMark(show, played)
+            defer { done?() }
+            try await setup.server.setPlayed(played, itemId: show.id)
+        }
+        await #expect(throws: ListChangeRefused.notOnMyAnimeList) { try await mark(true) }
+        #expect(AppState.shared.errorMessage?.contains("only marked on this device") == true)
+        AppState.shared.errorMessage = nil
+        #expect((1...12).allSatisfy { setup.history.entry("al:8:\($0)")?.isPlayed == true })
+        #expect(setup.history.entries(of: 8).count == 12 && setup.history.viewings.map(\.id) == ["al:8:3"])
+        await #expect(throws: ListChangeRefused.notOnMyAnimeList) { try await mark(false) }
+        AppState.shared.errorMessage = nil
+        #expect(setup.history.entries(of: 8).values.allSatisfy { !$0.isPlayed })
+        #expect(FakeMyAnimeList.changes.isEmpty)
+    }
+
     /// The id list can't be had: that isn't "MyAnimeList doesn't have it", for a change or for the lists.
     @MainActor @Test func notKnowingTheIDIsNotHavingNone() async throws {
         let isDown = OSAllocatedUnfairLock(initialState: true)
@@ -504,6 +551,48 @@ extension CatalogCacheTests {
         #expect(setup.catalog.cachedLists()?[.current]?.first?.mediaListEntry?.progress == 9)
     }
 
+    /// The page was refreshed, and rated before MyAnimeList's slow answer about the entry came: that is from before.
+    @MainActor @Test func aSlowAnswerDoesNotUndoAChange() async throws {
+        let setup = Setup([107: Self.watching])
+        _ = try await setup.catalog.lists()
+        FakeMyAnimeList.state.withLock { $0.delay = 0.4 }
+        let before = FakeMyAnimeList.requests.count
+        _ = try await setup.catalog.media(7, policy: .refresh)
+        for _ in 0..<200 where FakeMyAnimeList.requests.count == before { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(FakeMyAnimeList.requests.last == "GET anime/107")
+        FakeMyAnimeList.state.withLock { $0.delay = 0 }
+        setup.clock.advance(1)
+        try await setup.step { try await Action.rate.run(setup) }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(setup.catalog.inMemory(7)?.mediaListEntry?.score == 9)
+        #expect(setup.catalog.cachedLists()?[.current]?.first?.mediaListEntry?.score == 9)
+        // What MyAnimeListService remembers, which goes on every answer.
+        #expect(setup.catalog.withEntries([makeMedia(id: 7)]).first?.mediaListEntry?.score == 9)
+    }
+
+    /// Results shown before the list was there: asked for since signing in, or left from a guest.
+    @MainActor @Test(arguments: [false, true]) func openResultsTakeUpTheList(_ fromAGuest: Bool) async throws {
+        let setup = Setup([107: Self.watching])
+        if fromAGuest { setup.catalog.useAniList() }
+        let model = AnimeSearchModel(catalog: setup.catalog)
+        await model.run(ALSearch())
+        #expect(model.results.map(\.id) == [7, 8] && model.results.allSatisfy { $0.mediaListEntry == nil })
+        if fromAGuest { setup.server.restore(session: Setup.session, token: "") }
+
+        let told = OSAllocatedUnfairLock(initialState: false)
+        let observer = NotificationCenter.default.addObserver(forName: .animeChanged, object: nil, queue: .main) { note in
+            // As the search pages do.
+            let mediaId = note.object as? Int
+            told.withLock { $0 = true }
+            MainActor.assumeIsolated { model.refreshEntry(mediaId: mediaId) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        _ = try await setup.catalog.lists()
+        for _ in 0..<200 where model.results.first?.mediaListEntry == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(told.withLock { $0 })
+        #expect(model.results.map(\.mediaListEntry?.progress) == [6, nil])
+    }
+
     // MARK: Changes
 
     /// Each kind of change does what it says to the entry and nothing else, and Undo puts back just that.
@@ -524,6 +613,28 @@ extension CatalogCacheTests {
         #expect(FakeMyAnimeList.rows[108] == .init(status: "plan_to_watch"))
         #expect(AppState.shared.errorMessage == nil)
         #expect(FakeMyAnimeList.changes.count == 2)
+    }
+
+    /// Undoing a change made from a rewatch goes on from the same episode, whatever the status was meanwhile.
+    @MainActor @Test(arguments: [(ALListStatus.paused, 5), (.current, 5), (.completed, 5), (.completed, 12)])
+    func undoingAChangeToARewatchKeepsItsProgress(_ picked: ALListStatus, _ progress: Int) async throws {
+        let rewatch = FakeMyAnimeList.Row(status: "completed", progress: progress, isRewatching: true, timesRewatched: 1, start: "2026-01-02")
+        let setup = Setup([107: rewatch])
+        try await setup.step {
+            try await setup.edits.perform("", mediaId: 7) { ListProgress.afterPicking(picked, for: $0, on: .myAnimeList, today: today) }
+        }
+        #expect(FakeMyAnimeList.rows[107]?.isRewatching == false)
+        await setup.undoLast()
+        #expect(FakeMyAnimeList.rows[107] == rewatch)
+    }
+
+    @MainActor @Test func startingARewatchAndUndoingIt() async throws {
+        let finished = FakeMyAnimeList.Row(status: "completed", score: 8, progress: 12, start: "2026-01-02", finish: "2026-02-02")
+        let setup = Setup([107: finished])
+        try await setup.step { try await Action.pickRewatching.run(setup) }
+        #expect(FakeMyAnimeList.rows[107]?.isRewatching == true && FakeMyAnimeList.rows[107]?.progress == 0)
+        await setup.undoLast()
+        #expect(FakeMyAnimeList.rows[107] == finished)
     }
 
     @MainActor @Test func finishingARewatchCountsIt() async throws {
@@ -662,6 +773,32 @@ extension CatalogCacheTests {
         await server.setPlayed(true, itemId: "al:8:1")
         await server.syncPending()
         #expect(try await Set(store.pending(account: Setup.session.accountKey).map(\.itemId)) == ["al:7:7", "al:8:1"])
+    }
+
+    /// A waiting episode is tried and fails again, as when the sign-in has ended, and is sent all the same once
+    /// it works: trying isn't watching.
+    @MainActor @Test(arguments: [false, true]) func aWaitingEpisodeOutlivesAFailedTry(_ isMarkedAlready: Bool) async throws {
+        let setup = Setup([107: Self.watching])
+        let store = try OfflineStore()
+        let account = Setup.session.accountKey, marked = Date().addingTimeInterval(-3600)
+        if isMarkedAlready { setup.history.setPlayed(true, "al:7:7", at: marked) }
+        store.activate(account: account)
+        try await store.savePending(PendingWatchState(itemId: "al:7:7", played: true, changedAt: marked), account: account)
+        // Each a launch of its own.
+        func launch() async {
+            let server = CachingMediaServer(base: setup.server, store: store, gate: ReachabilityGate())
+            server.restore(session: Setup.session, token: "")
+            await server.syncPending()
+        }
+        FakeMyAnimeList.state.withLock { $0.status = 500 }
+        await launch()
+        #expect(FakeMyAnimeList.changes.isEmpty)
+        #expect(try await store.pending(account: account).count == 1)
+        FakeMyAnimeList.state.withLock { $0.status = nil }
+        await launch()
+        #expect(FakeMyAnimeList.rows[107]?.progress == 7)
+        #expect(try await store.pending(account: account).isEmpty)
+        #expect(setup.history.entry("al:7:7")?.isPlayed == true)
     }
 
     /// An AniList account's requests are the ones it always made.

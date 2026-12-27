@@ -84,11 +84,13 @@ private struct ListPage: View {
     @State private var isShowingFilters = false
     /// One order for every list.
     @AppStorage("watchlistSort") private var sort = WatchlistSort.default
+    /// `sort` where the service has it. The other account's choice stays saved until another is made.
+    private var order: Binding<WatchlistSort> { Binding { sort.offered(on: service) } set: { sort = $0 } }
     private let watchlist = WatchlistModel.shared
 
     var body: some View {
         let all = watchlist.lists[status] ?? []
-        let shown = sort.sorted(filters.apply(to: all), language: titleLanguage)
+        let shown = order.wrappedValue.sorted(filters.apply(to: all), language: titleLanguage)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 let chips = filters.chips
@@ -129,10 +131,10 @@ private struct ListPage: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Filter", systemImage: "line.3.horizontal.decrease") { isShowingFilters = true }
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    Picker("Sort By", selection: $sort.key) {
+                    Picker("Sort By", selection: order.key) {
                         ForEach(WatchlistSort.Key.choices(on: service)) { Text($0.label).tag($0) }
                     }
-                    Picker("Order", selection: $sort.isAscending) {
+                    Picker("Order", selection: order.isAscending) {
                         Text("Ascending").tag(true)
                         Text("Descending").tag(false)
                     }

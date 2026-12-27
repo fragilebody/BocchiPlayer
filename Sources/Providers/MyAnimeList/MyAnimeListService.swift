@@ -253,28 +253,32 @@ nonisolated final class MyAnimeListService: ListService {
 
     func entry(of media: ALMedia) async throws -> ALListEntry? {
         let id = try await animeId(of: media)
+        let asked = now()
         let entry = try await client.entry(animeId: id)
-        note(entry, id)
+        note(entry, id, asOf: asked)
         return entry
     }
 
     func save(_ change: AniListClient.EntryChange, to media: ALMedia) async throws -> ALListEntry {
         let id = try await animeId(of: media)
         let entry = try await client.save(change, animeId: id, before: media.mediaListEntry)
-        note(entry, id)
+        note(entry, id, asOf: now())
         return entry
     }
 
     func remove(_ entry: ALListEntry, of media: ALMedia) async throws {
         let id = try await animeId(of: media)
         try await client.delete(animeId: id)
-        note(nil, id)
+        note(nil, id, asOf: now())
     }
 
-    private func note(_ entry: ALListEntry?, _ id: Int) {
+    /// An entry as it was at `asOf`, unless something newer is known: an answer can take longer than a change made
+    /// after it was asked for.
+    private func note(_ entry: ALListEntry?, _ id: Int, asOf: Date) {
         _ = keptEntries()
-        let entries = state.withLock { state in
-            state.changes[id] = (entry, now())
+        let entries: Entries? = state.withLock { state in
+            guard max(state.changes[id]?.at ?? .distantPast, state.entries?.fetched ?? .distantPast) <= asOf else { return nil }
+            state.changes[id] = (entry, asOf)
             state.entries?.byId[id] = entry
             return state.entries
         }
