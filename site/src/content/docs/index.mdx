@@ -1,10 +1,10 @@
 ---
 title: BocchiPlayer
-description: A native macOS player for anime, with BitTorrent and online streaming, AniList, styled subtitles and real-time upscaling.
+description: A native anime player for macOS, iPhone and iPad, with BitTorrent and online streaming, AniList, styled subtitles and real-time upscaling.
 template: splash
 head:
   - tag: title
-    content: BocchiPlayer – anime player for macOS
+    content: BocchiPlayer – anime player for macOS and iOS
 editUrl: false
 hero:
   tagline: A native macOS player for anime. Streams through extensions or plays your local files, and keeps your AniList up to date.
@@ -21,8 +21,29 @@ hero:
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
+import { SoftwareApplicationJsonLd } from 'astro-aeo/components';
 import SiteFooter from '../../components/SiteFooter.astro';
 import Demo from '../../components/Demo.astro';
+
+<SoftwareApplicationJsonLd
+	entity={{
+		name: 'BocchiPlayer',
+		description:
+			'A native anime player for macOS, iPhone and iPad, with BitTorrent and online streaming, AniList, styled subtitles and real-time upscaling.',
+		url: 'https://bocchiplayer.holo.ovh/',
+		downloadUrl: 'https://github.com/fragilebody/BocchiPlayer/releases/latest',
+		applicationCategory: 'MultimediaApplication',
+		operatingSystem: 'macOS 15+, iOS 27',
+		screenshot: 'https://bocchiplayer.holo.ovh/social.png',
+		softwareRequirements: 'Apple silicon Mac with macOS 15 or later, or iPhone or iPad with iOS 27',
+		sameAs: 'https://github.com/fragilebody/BocchiPlayer',
+		offers: {
+			'@type': 'Offer',
+			price: 0,
+			priceCurrency: 'USD',
+		},
+	}}
+/>
 
 <Demo
 	download="https://github.com/fragilebody/BocchiPlayer/releases/latest"
