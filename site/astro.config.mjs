@@ -54,7 +54,7 @@ export default defineConfig({
 				{ tag: 'meta', attrs: { name: 'twitter:image', content: `${site}/social.png` } },
 				{ tag: 'meta', attrs: { name: 'twitter:image:alt', content: 'BocchiPlayer — native anime player for macOS, iPhone and iPad' } },
 			],
-			sidebar: ['install', 'first-steps', 'sources', 'player', 'devices', 'shortcuts', 'troubleshooting', 'credits'],
+			sidebar: ['install', 'first-steps', 'sources', 'player', 'devices', 'shortcuts', 'troubleshooting', 'privacy', 'credits'],
 		}),
 	],
 });
