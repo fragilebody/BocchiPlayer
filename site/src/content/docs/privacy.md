@@ -1,26 +1,22 @@
 ---
 title: Privacy
-description: What BocchiPlayer sends when device sync is turned on.
+description: What BocchiPlayer sends to the sync server when device sync is enabled.
 ---
 
-## Sync and what it sends
+## Device sync
 
-Sync is in **Settings ▸ Devices** and off by default. While it is off, none of this is sent.
+Device sync lives in **Settings ▸ Devices** and is off by default. While it's off, nothing is sent to the sync server.
 
-While it is on, BocchiPlayer's own server keeps, so that your other devices can fetch it:
+When sync is enabled, BocchiPlayer's server stores the following so your other devices can stay up to date:
 
-- how far you got in each episode, whether you watched it, and when
-- the addresses, settings and order of your sources
-- the name and type of each device, and when it was last there
+- Episode progress, watch status, and timestamps
+- Source URLs, settings, and order
+- The name, type, and last-seen time of each paired device
 
-All of it is encrypted on your device with a key that only your paired devices have. The server can't read it. It does see
-how many records you have, how big they are, and when they change. Names of videos that don't belong to an anime are never
-sent, nor is your AniList sign-in.
+All of this data is end-to-end encrypted on your device with a key shared only by your paired devices. The server can't read what you watch or which sources you use—it only sees how many records you have, their sizes, and when they were updated. Unmatched local video filenames and your AniList login are never sent.
 
-So that nobody can fill it up, the server counts for a day how many times sync was turned on from an internet address. It
-keeps a scrambled form of the address for that, not the address.
+To prevent abuse, the server limits how many new sync groups can be created from the same IP address each day. It stores a daily hash of the IP for this, not the IP address itself.
 
-It is sent when you open, return to or leave the app, before an episode plays, when you pause or stop, every two minutes
-while you watch, and after you mark an episode. **Reset Pairing** deletes it from the server, and so does half a year without use.
+Your device syncs when you open, return to, or leave the app, before starting an episode, when you pause or stop playback, every two minutes while watching, and after marking an episode. **Reset Pairing** deletes your data from the server immediately, and unused data is automatically deleted after six months.
 
-Playing a Mac's Library on an iPhone or iPad goes directly between the two over your own network, not through the server.
+Streaming or copying episodes from your Mac's Library to an iPhone or iPad happens directly over your local network and never goes through the server.
